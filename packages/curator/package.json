@@ -1,0 +1,9 @@
+{
+  "name": "@superwiki/curator",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": { "build": "tsc -p tsconfig.json" },
+  "dependencies": { "@superwiki/core": "workspace:*" }
+}

@@ -1,3 +1,9 @@
 node_modules/
 .superwiki/
 *.tgz
+.pnpm-store/
+dist/
+release/
+artifacts/
+apps/cli/README.md
+.DS_Store

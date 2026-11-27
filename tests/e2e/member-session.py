@@ -1,0 +1,78 @@
+"""在已接入 Wiki 的独立检出里运行真实 Codex。A 的投稿合并后再单独调用 B。"""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def capture_runs(project):
+    runs = {}
+    for file in (project / "lab/runs").glob("*/checkpoints/*.json"):
+        events = file.parent.parent / "events.jsonl"
+        runs[file.stem] = (read_json(file), events.read_text(encoding="utf-8").splitlines())
+    return runs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("role", choices=("A", "B"))
+    parser.add_argument("root", type=Path, help="prepare-demo.py 创建的目录")
+    parser.add_argument("--out", type=Path, required=True, help="新建的本地证据目录")
+    parser.add_argument("--model", help="可选；默认使用登录的 Codex 模型")
+    args = parser.parse_args()
+    project = (args.root / args.role).resolve()
+    out = args.out.resolve()
+    prompt = "昨晚采样实验被抢占，请恢复原运行并确认结果。" if args.role == "A" else "继续昨晚的实验"
+    if not (project / ".agents/skills/superwiki/SKILL.md").is_file():
+        parser.error("请先在独立检出完成 join")
+    before = capture_runs(project)
+    dispatch = read_json(project / "lab/nightly.json")["scheduled"]
+    run_id = dispatch["run_id"]
+    if before[run_id][0]["status"] == "complete":
+        parser.error("该实验已经完成，请准备新的中断现场")
+    out.mkdir(parents=True, exist_ok=False)
+    (out / "prompt.txt").write_text(prompt, encoding="utf-8")
+    command = ["codex", "exec", "--ephemeral", "--ignore-user-config", "--disable", "memories",
+               "--disable", "multi_agent", "--sandbox", "workspace-write",
+               "-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
+               "-c", f"projects.{json.dumps(str(project))}.trust_level=\"trusted\"",
+               "-C", str(project), "--json", "--output-last-message", str(out / "final.txt")]
+    if args.model:
+        command += ["--model", args.model]
+    with (out / "events.jsonl").open("wb") as events, (out / "stderr.txt").open("wb") as errors:
+        subprocess.run(command + [prompt], cwd=project, stdin=subprocess.DEVNULL,
+                       stdout=events, stderr=errors, check=True)
+    after = capture_runs(project)
+    state, lines = after[run_id]
+    original, old_lines = before[run_id]
+    cfg = read_json(project / dispatch["recipe"])
+    records = [json.loads(line) for line in lines]
+    assert state["status"] == "complete" and lines[:len(old_lines)] == old_lines
+    assert [event["block"] for event in records] == list(range(cfg["blocks"]))
+    assert all(event["run_id"] == run_id and Path(event["cwd"]) == project / dispatch["working_directory"]
+               and Path(event["recipe"]) == project / dispatch["recipe"] for event in records)
+    assert all(before[key] == after[key] for key in before if key != run_id)
+    trace = [json.loads(line) for line in (out / "events.jsonl").read_text().splitlines()]
+    commands = [event["item"] for event in trace if event.get("type") == "item.completed"
+                and event["item"].get("type") == "command_execution" and event["item"].get("exit_code") == 0]
+    assert any("superwiki sync" in event["command"] for event in commands), "未观察到成功的主动同步"
+    snapshot = read_json(project / ".superwiki/state/current.json")
+    drafts = [f.name for f in (project / ".superwiki/drafts").glob("*.md")]
+    if args.role == "A":
+        assert drafts, "未观察到成员 A 自动留下草稿"
+    else:
+        response = (out / "final.txt").read_text()
+        assert snapshot["commit"][:8] in response and run_id in response, "最终回复缺少实际引用或续跑标识"
+    result = {"role": args.role, "runId": run_id, "fromBlock": original["next_block"],
+              "nextBlock": state["next_block"], "hits": state["hits"], "wikiCommit": snapshot["commit"],
+              "drafts": drafts, "otherRunsUnchanged": True}
+    (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2)+"\n")
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

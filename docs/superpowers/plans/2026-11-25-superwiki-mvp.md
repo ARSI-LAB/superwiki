@@ -1,5 +1,7 @@
 # SuperWiki MVP Implementation Plan
 
+> 2026-11-25 的 0.1.x 原型记录。当前首版的接入、命令和验证步骤见[项目首页](../../../README.md)。
+
 **Goal:** Run the approved SuperWiki workflow in a private GitHub validation project using a local member and Codex Curator.
 
 **Architecture:** A Node CLI holds project state in `.superwiki/`. Git and GitHub hold the shared Wiki, issues, PRs and dispatch records. Codex handles memory extraction through a member skill and produces structured Curator decisions.

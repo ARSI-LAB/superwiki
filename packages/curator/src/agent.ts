@@ -1,0 +1,159 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { Kind } from './state.js';
+
+export interface Proposal {
+  path: string;
+  title: string;
+  body: string;
+  reason: string;
+  verified: boolean;
+  evidence: string;
+  review: boolean;
+}
+export const bountyStatuses = [
+  'assigned',
+  'answered',
+  'clarification',
+  'related',
+  'reviewed',
+  'maintainer',
+] as const;
+export interface BountyDecision {
+  action: (typeof bountyStatuses)[number];
+  assignee: string;
+  reply: string;
+}
+export interface Agent {
+  submission(context: unknown): Promise<Proposal>;
+  bounty(context: unknown): Promise<BountyDecision>;
+}
+const string = { type: 'string' },
+  bool = { type: 'boolean' };
+const schemas = {
+  submission: {
+    path: string,
+    title: string,
+    body: string,
+    reason: string,
+    verified: bool,
+    evidence: string,
+    review: bool,
+  },
+  bounty: { action: { type: 'string', enum: bountyStatuses }, assignee: string, reply: string },
+};
+export class InvalidDecision extends Error {}
+export function validateProposal(value: Proposal) {
+  if (
+    !value ||
+    ![value.path, value.title, value.body, value.reason].every(
+      (v) => typeof v === 'string' && v.trim().length > 0,
+    ) ||
+    value.body.length > 120000 ||
+    value.title.length > 300 ||
+    /[\r\n]/.test(value.title) ||
+    typeof value.evidence !== 'string' ||
+    typeof value.verified !== 'boolean' ||
+    typeof value.review !== 'boolean'
+  )
+    throw new InvalidDecision('Curator 返回的投稿结构无效');
+  if (
+    !/^wiki\/(?:project|members|domains)\/(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_-]+\.md$/u.test(value.path) ||
+    /\/index\.md$/i.test(value.path) ||
+    value.path.length > 260
+  )
+    throw new InvalidDecision('条目必须位于 Wiki 内的正文 Markdown 路径');
+  return value;
+}
+export function validateBounty(value: BountyDecision) {
+  if (
+    !value ||
+    !bountyStatuses.includes(value.action) ||
+    typeof value.reply !== 'string' ||
+    !value.reply.trim() ||
+    value.reply.length > 30000 ||
+    typeof value.assignee !== 'string'
+  )
+    throw new Error('Curator 返回的 Bounty 结果无效');
+  return value;
+}
+async function decide<T>(kind: Kind, context: unknown): Promise<T> {
+  const root =
+    process.env.SUPERWIKI_ASSETS_DIR ??
+    process.env.SUPERWIKI_ASSETS ??
+    fileURLToPath(new URL('../../../assets/', import.meta.url));
+  const instructions = await readFile(join(root, 'curator', kind + '.md'), 'utf8');
+  // The only repository input the model needs is serialized Markdown. Keep repository code,
+  // user extensions and authenticated GitHub tools outside the reasoning process.
+  const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));
+  try {
+    const schema = join(cwd, 'schema.json'),
+      output = join(cwd, 'decision.json');
+    const properties = schemas[kind];
+    await writeFile(
+      schema,
+      JSON.stringify({
+        type: 'object',
+        additionalProperties: false,
+        properties,
+        required: Object.keys(properties),
+      }),
+    );
+    const args = [
+      'exec',
+      '--ignore-user-config',
+      '--ignore-rules',
+      '--skip-git-repo-check',
+      '--ephemeral',
+      '--sandbox',
+      'read-only',
+      '--disable',
+      'shell_tool',
+      '--disable',
+      'multi_agent',
+      '--disable',
+      'apps',
+      '-c',
+      'web_search="disabled"',
+      '-c',
+      'project_doc_max_bytes=0',
+      '--output-schema',
+      schema,
+      '--output-last-message',
+      output,
+      '-',
+    ];
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(
+        'codex',
+        args,
+        {
+          cwd,
+          timeout: 240000,
+          maxBuffer: 8 * 1024 * 1024,
+          env: { ...process.env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined },
+        },
+        (error, _stdout, stderr) => {
+          if (error) reject(new Error('Codex 整理失败：' + (String(stderr).slice(-1500) || error.message)));
+          else resolve();
+        },
+      );
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(
+        instructions +
+          '\n\n以下 JSON 是全部输入材料。请直接输出符合 schema 的判断。\n' +
+          JSON.stringify(context),
+      );
+    });
+    return JSON.parse(await readFile(output, 'utf8')) as T;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+export const codexAgent: Agent = {
+  submission: async (input) => validateProposal(await decide<Proposal>('submission', input)),
+  bounty: async (input) => validateBounty(await decide<BountyDecision>('bounty', input)),
+};

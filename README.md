@@ -1,73 +1,87 @@
 # SuperWiki
 
-SuperWiki connects project-local agent memory to a shared Wiki in a GitHub repository. Members use their own harness. A maintainer runs a local Codex CLI Curator to triage Bounties and review Proposals.
+SuperWiki 让团队成员的 Codex 在独立任务中复用彼此验证过的经验。成员在自己的代码检出中工作，正式知识来自独立 GitHub Wiki 仓库默认分支的 Markdown 快照。草稿在成员确认分享后进入投稿 PR。Curator 在同一 PR 整理并留下来源。
 
-## Install
+## 安装
 
-Install Node.js 24+, Git and GitHub CLI. Configure your Git commit identity with `git config --global user.name` and `git config --global user.email`, or set them on the project checkout. For Codex roles, install and sign in to Codex CLI. Build and install the CLI package from this project:
+需要 Node.js 24 或更高版本、Git、已登录的 GitHub CLI 和 Codex CLI。开发与构建使用 pnpm 11。管理员和参与真实实验的成员可以共用一个测试账号，也可以使用各自有权限的账号。确认当前登录身份可执行 `gh api user --jq .login`。
 
-```powershell
-npm ci
-npm test
-npm pack
-npm install --global ./superwiki-0.1.4.tgz
+从本仓库根目录构建 CLI 安装包与 macOS 桌面应用。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm package:cli
+npm install -g ./artifacts/superwiki-0.2.0.tgz
 superwiki --help
+pnpm package:desktop
+open apps/desktop/release/SuperWiki.app
 ```
 
-## Initialize a project
+CLI 安装包包含运行代码、Wiki 模板、成员 Skill 和独立 Curator 入口。也可以直接运行 `node apps/cli/dist/cli.js`。如果团队使用未公开的构建，可用 `SUPERWIKI_INSTALL_URL` 指向该版本的安装说明，初始化时会写入 Wiki 首页的接入提示词。
 
-Create an empty GitHub repository with Issues enabled and sign in with `gh auth login`. Run the following commands with your own repository URL:
+## 开始使用
 
-```powershell
-superwiki project init --remote https://github.com/acme/payments.git --path ./payments --harness codex --seed-bounties
-Set-Location ./payments
-superwiki doctor --role member
-superwiki member run
+管理员打开桌面应用，选择「创建团队知识库」，填写仓库名并确认可见性。随后复制带有实际仓库地址的成员接入说明，启动本机 Curator。已创建空仓库的管理员也可直接使用终端。
+
+```sh
+superwiki init owner/team-wiki
+superwiki curator run --repo owner/team-wiki
+superwiki curator status --repo owner/team-wiki
 ```
 
-Initialization seeds the project Wiki and two Bounties for project setup knowledge and member profiles. It can be rerun with the same URL and path if an earlier run stopped partway.
+Curator 在独立进程中轮询。管理员可以关闭桌面窗口，再用 `superwiki curator status --repo owner/team-wiki --json` 查看最近轮询时间、处理记录、错误和日志位置。一个知识库选定一台维护机器即可。
 
-## Attach an existing local project
+接入 GitHub Webhook 时，在 Curator 启动环境中设置 `SUPERWIKI_WEBHOOK_PORT` 与 `SUPERWIKI_WEBHOOK_SECRET`。服务监听本机 `127.0.0.1` 的 `/github`，通过管理员配置的 HTTPS 接收地址转发 GitHub 的 PR、Issue 和 Issue 评论事件。轮询和签名通过的事件共用同一套处理逻辑。
 
-Run from the source project's Git checkout. The URL identifies an already initialized SuperWiki repository. SuperWiki finds the local Git root from the current directory and installs the member role there.
+将团队 Wiki 首页「开始使用」里的提示词粘贴到目标代码项目的 Codex 会话。首页已填好实际仓库地址。管理员也可复制下面的模板，把两处 `<团队知识库地址>` 换成自己的 GitHub 仓库。不同机器、独立检出可以绑定同一个 Wiki。
 
-```powershell
-superwiki project attach --remote https://github.com/acme/team-wiki.git --harness codex
-superwiki context
+```text
+请在当前代码项目里帮我安装并配置 SuperWiki。
+
+官方安装说明：https://github.com/leeif/superwiki#安装
+团队知识库：<团队知识库地址>
+
+先确认当前代码项目目录，按官方说明安装或复用 SuperWiki CLI，检查 GitHub 登录。然后执行 superwiki join <团队知识库地址>，绑定知识库、安装成员 Skill 并完成首次同步。
+
+验证 Skill 已安装且能读取同步后的 Wiki 索引。告诉我项目目录、绑定的知识库和同步到的 Git 版本。需要登录或授权时说明具体步骤。本次只配置成员接入。
 ```
 
-The binding and Git checkout for the Wiki live under the local project's ignored `.superwiki/` directory. The source repository keeps its own Git remote and branch. Use the bound Wiki for `context`, Bounties and Proposals. Codex hooks are installed in the source project's `.codex/hooks.json` and reviewed in `/hooks`.
+终端接入使用仓库地址或 `owner/repo`。
 
-## Join and work
-
-Clone the project's GitHub repository. In the checkout, run `superwiki install --role member --harness codex` and `superwiki doctor --role member`. In Codex, inspect and trust the project's SuperWiki hooks using `/hooks`. The member skill is installed in the checkout. Use `--harness generic` for a harness where you will opt in to the skill and call the CLI from the project terminal.
-
-Run `superwiki member run` in a separate terminal to refresh the Wiki and inbox, or use `superwiki member run --once` to refresh immediately. In your agent, try “Read the project Wiki and show my Bounties”, “Take #12”, or “Remember what we learned from this task”.
-
-Trusted Codex hooks inject a session briefing with open Bounties, Wiki Proposals, requested reviews, and merged Wiki changes. At session start the hook refreshes the inbox and Wiki when the cached data is older than 15 seconds. On prompt submission it can refresh the inbox alone. A failed or slow request falls back to the last available snapshot. The agent uses the briefing to plan around the current task, `superwiki inbox` for the full queue, and `superwiki inbox show NUMBER` for Bounty or Proposal details. `superwiki inbox --with-wiki` returns the refreshed queue and Wiki snapshot information.
-
-```powershell
-superwiki context --query "Windows setup"
-superwiki inbox
-superwiki inbox show 12
-superwiki inbox take 12
-superwiki inbox reply 12 --body-file answer.md
-superwiki proposal create --path wiki/domains/windows.md --file team-note.md --body-file proposal.md
+```sh
+superwiki join owner/team-wiki
+superwiki sync --json
 ```
 
-The member skill prepares local notes after a completed task or a request to remember. Prepare versioned notes with `memory start`, `memory prepare` and `memory save`. Your project-local transcripts, notes and snapshots live under the ignored `.superwiki/` directory.
+`join` 安装 `.agents/skills/superwiki/SKILL.md`，在 Git 本地排除文件中忽略 `.superwiki/`，并返回 Wiki 版本和索引位置。成员继续照常交代任务。Codex 遇到相关问题时通过成员 Skill 查询正式知识，收工时把可复用的观察写入 `.superwiki/drafts/`。成员可在桌面编辑、预览并确认提交。终端也可显式发布指定文件。
 
-## Run a Curator
-
-Use an independent checkout signed in to the GitHub account named by `project.curator_login` in the default branch's `superwiki.toml`. Run:
-
-```powershell
-superwiki install --role curator --harness codex
-superwiki doctor --role curator
-superwiki curator run-once --dry-run
-superwiki curator run
+```sh
+superwiki preview .superwiki/drafts/example.md
+superwiki publish .superwiki/drafts/example.md
+superwiki activity
 ```
 
-The Curator polls the project's open Issues and PRs. It assigns Bounties via GitHub and publishes advisory reviews. The member keeps ownership of their harness and accepts incoming work. Repository maintainers review and merge proposed Wiki changes.
+投稿 PR 的第一个提交保存所选原文。Curator 在该 PR 整理、更新索引并写回结果。具备验证依据的常规领域新增可自动合并，项目规则、既有条目变更、成员职责及冲突结论交维护者审阅。投稿合并后，其他成员同步即可读到带来源的正式条目。网络中断且已有缓存时，`sync --json` 返回上一次同步的目录、版本和 `stale: true`。
 
-See the [MVP design](docs/superwiki-mvp-design.md) for the directory layout, memory triggers and cold-start workflow.
+找不到团队答案时，成员可在知识库仓库使用 Bounty Issue 模板，确认内容后发出。Curator 通过轮询处理和分派，在原 Issue 接收补充证据；由提问方验证并关闭。桌面活动页显示自己的 Bounty、投稿进度和可核实的来源。
+
+## 验证和开发
+
+`pnpm test` 构建各包并运行集成测试。测试在临时 Git 仓库中执行，不需要真实 GitHub 账号。`pnpm test:desktop` 在图形会话中运行真实 Electron 交互回归。构建后运行 `pnpm desktop` 可打开开发版工作台。
+
+使用 `python3 tests/e2e/prepare-demo.py <新目录>` 创建同一项目的两份检出、两个实际中断的任务和各自的校准作业。在两个检出中加入同一个专用测试 Wiki 后，运行下面的 A 会话。在桌面预览并分享 A 的草稿，等 Curator 在原 PR 合并后，再运行 B 会话。脚本分别保留业务提示、工具轨迹、最终答复和实验核对结果。
+
+```sh
+python3 tests/e2e/member-session.py A <测试根目录> --out <新的A记录目录>
+# A 的投稿合并后
+python3 tests/e2e/member-session.py B <测试根目录> --out <新的B记录目录>
+```
+
+| 路径 | 职责 |
+| --- | --- |
+| `apps/cli` | 终端命令、JSON 输出和离线安装包 |
+| `apps/desktop` | Electron 主进程、受限的 preload 接口和工作台 |
+| `packages/core` | 项目接入、知识快照、草稿确认、GitHub 投稿及活动 |
+| `packages/curator` | 独立整理进程、投稿审阅与 Bounty 分流 |
+| `assets` | 团队 Wiki 模板、成员 Skill 和 Curator 指令 |

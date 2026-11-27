@@ -1,0 +1,87 @@
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { init, join, sync, preview, publish, listActivity, getProject } from '@superwiki/core'
+import { curatorStatus, startCurator, runCurator } from '@superwiki/curator'
+
+const usage = `SuperWiki · 项目团队知识库
+
+  superwiki init <owner/repo>                 初始化一个空的团队 Wiki 仓库
+  superwiki join <owner/repo>                 绑定当前代码项目，安装 Skill 并同步
+  superwiki sync                              刷新可检索的正式知识快照
+  superwiki preview <草稿文件>                查看目标仓库和将分享的原文
+  superwiki publish <草稿文件>                确认将指定版本发布为投稿 PR
+  superwiki activity                          查看投稿和分派给我的 Bounty
+  superwiki curator run [--repo owner/repo]   启动本机独立 Curator
+  superwiki curator status [--repo owner/repo]
+  superwiki curator run --once --repo owner/repo
+
+  --project <目录>  选择成员的代码项目（默认当前目录）
+  --json            结构化输出，失败时错误写入 stderr
+  --help            显示帮助`
+
+type Result = Record<string, unknown>
+function printable(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+}
+function human(command: string, value: unknown): string {
+  const result = value as Result
+  switch (command) {
+    case 'init': return `团队知识库已初始化 · ${result.repo}\n\n成员接入说明\n${result.prompt}`
+    case 'join': {
+      const snapshot = result.snapshot as Result
+      return `已加入 ${result.repo}\n项目  ${result.projectDir}\nSkill  ${result.skillPath}\n知识版本  ${snapshot.commit}\n索引  ${snapshot.root}/index.md`
+    }
+    case 'sync': return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}`
+    case 'preview': return `目标仓库  ${result.repo}\n草稿  ${result.id}\nSHA-256  ${result.hash}\n\n${result.body}`
+    case 'publish': return `投稿 PR #${result.number} · ${result.repo}\n${result.url}`
+    case 'activity': {
+      const items = result.items as Result[]
+      const lines = items.map(i => `· ${i.title}  [${i.state}]\n  ${i.next}\n  ${i.entryUrl ?? i.url ?? ''}`)
+      return [result.stale ? '活动暂未刷新' : '项目活动', result.error, ...lines, items.length ? '' : '尚无活动记录'].filter(Boolean).join('\n')
+    }
+    case 'curator': return [`Curator · ${result.repo ?? ''}`, result.running ? `运行中 · PID ${result.pid}` : '本轮已结束或进程未启动', result.lastError, result.logFile].filter(Boolean).join('\n')
+    default: return printable(result)
+  }
+}
+
+export async function main(args: string[]): Promise<void> {
+  const { values, positionals: words } = parseArgs({
+    args, allowPositionals: true, options: {
+      help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+      json: { type: 'boolean' }, project: { type: 'string' }, repo: { type: 'string' }, once: { type: 'boolean' }
+    }
+  })
+  if (values.help || (!words.length && !values.version)) { console.log(usage); return }
+  if (values.version) { console.log('0.2.0'); return }
+  const [command, target, ...extra] = words
+  const project = path.resolve(values.project ?? '.')
+  if (extra.length) throw new Error('参数过多。使用 superwiki --help 查看用法。')
+  if (command !== 'curator' && (values.once || values.repo)) throw new Error('--once 和 --repo 仅用于 curator。')
+  let result: unknown
+  switch (command) {
+    case 'init': case 'join': case 'preview': case 'publish':
+      if (!target) throw new Error(`缺少 ${command} 的${['init','join'].includes(command) ? '仓库地址' : '草稿文件'}。`)
+      if (command === 'init') result = await init(target)
+      if (command === 'join') result = await join(project, target)
+      if (command === 'preview') result = await preview(project, target)
+      if (command === 'publish') result = await publish(project, target)
+      break
+    case 'sync': case 'activity':
+      if (target) throw new Error(`${command} 不接受位置参数。`)
+      result = command === 'sync' ? await sync(project) : await listActivity(project)
+      break
+    case 'curator': {
+      if (!['run','status'].includes(target) || (values.once && target !== 'run')) throw new Error('使用 curator run 或 curator status。')
+      const repo = values.repo || (await getProject(project)).repo
+      if (target === 'status') result = await curatorStatus(repo)
+      else if (values.once) {
+        const status = await runCurator(repo, {once: true})
+        if (status.lastError) throw new Error(status.lastError)
+        result = status
+      } else result = await startCurator(repo)
+      break
+    }
+    default: throw new Error(`未知命令 ${command}。使用 superwiki --help 查看用法。`)
+  }
+  console.log(values.json ? JSON.stringify(result) : human(command, result))
+}

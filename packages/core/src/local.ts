@@ -1,0 +1,89 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { git, repoSlug } from './adapters.js';
+
+export async function maybeRead(file: string): Promise<Buffer | null> {
+  try { return await readFile(file); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
+}
+
+export async function readJson<T>(file: string): Promise<T | null> {
+  const bytes = await maybeRead(file);
+  return bytes === null ? null : JSON.parse(bytes.toString()) as T;
+}
+
+export async function atomicWrite(file: string, body: string | Buffer) {
+  await mkdir(dirname(file), { recursive: true });
+  const stage = join(dirname(file), '.' + basename(file) + '.' + randomUUID());
+  try {
+    await writeFile(stage, body, { flag: 'wx', mode: 0o600 });
+    await rename(stage, file);
+  } finally { await rm(stage, { force: true }); }
+}
+
+export async function writeJson(file: string, value: unknown) {
+  await atomicWrite(file, JSON.stringify(value, null, 2) + '\n');
+}
+
+export async function scratch<T>(fn: (dir: string) => Promise<T>) {
+  const dir = await mkdtemp(join(tmpdir(), 'superwiki-'));
+  try { return await fn(dir); }
+  finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+// Existing project files and repository blobs must never redirect reads or writes through a symlink.
+export async function checked(root: string, ...parts: string[]) {
+  const target = resolve(root, ...parts);
+  const path = relative(root, target);
+  if (path === '..' || path.startsWith('..' + sep) || resolve(root, path) !== target) throw new Error('路径超出项目目录。');
+  let current = root;
+  for (const part of path.split(sep).filter(Boolean)) {
+    current = join(current, part);
+    try {
+      if ((await lstat(current)).isSymbolicLink()) throw new Error('路径含符号链接：' + current);
+    } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') break; throw e; }
+  }
+  return target;
+}
+
+export async function locked<T>(file: string, fn: () => Promise<T>) {
+  await mkdir(dirname(file), { recursive: true });
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file);
+  const deadline = Date.now() + 120_000;
+  try {
+    for (;;) {
+      try { db.exec('BEGIN IMMEDIATE'); break; }
+      catch (err) {
+        if (!String(err).includes('database is locked') || Date.now() >= deadline) throw err;
+        await delay(100);
+      }
+    }
+    return await fn();
+  } finally { db.close(); }
+}
+
+export interface Project { projectDir: string; repo: string; formatVersion: 1; skillPath: string }
+export async function projectRoot(cwd: string) {
+  return realpath(await git(resolve(cwd), ['rev-parse', '--show-toplevel']));
+}
+
+export const skillRelative = '.agents/skills/superwiki/SKILL.md';
+export async function binding(cwd: string): Promise<Project> {
+  const projectDir = await projectRoot(cwd);
+  const config = await readJson<{ formatVersion?: number; repo?: string }>(await checked(projectDir, '.superwiki/config.json'));
+  if (!config) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki join。');
+  if (config.formatVersion !== 1 || !config.repo) throw new Error('不支持本地项目配置，需要 formatVersion 1。');
+  return { projectDir, repo: repoSlug(config.repo), formatVersion: 1, skillPath: join(projectDir, skillRelative) };
+}
+
+export function local(p: Pick<Project,'projectDir'>, ...paths: string[]) {
+  return checked(p.projectDir, '.superwiki', ...paths);
+}
+
+export function sha(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+}

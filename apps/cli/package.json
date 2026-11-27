@@ -1,0 +1,11 @@
+{
+  "name": "superwiki",
+  "version": "0.2.0",
+  "description": "项目成员和 Curator 的团队知识库命令行",
+  "type": "module",
+  "bin": { "superwiki": "dist/cli.js" },
+  "files": ["dist", "README.md"],
+  "engines": { "node": ">=24" },
+  "scripts": { "build": "node scripts/build.mjs", "check": "tsc --noEmit -p tsconfig.json" },
+  "devDependencies": { "@superwiki/core": "workspace:*", "@superwiki/curator": "workspace:*", "esbuild": "0.25.12" }
+}

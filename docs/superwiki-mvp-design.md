@@ -1,5 +1,7 @@
 # SuperWiki MVP 技术设计
 
+> 2026-11-25 的 0.1.x 原型记录。当前首版的接入、命令和验证步骤见[项目首页](../README.md)。
+
 一个 GitHub 仓库对应一个项目。团队知识以该仓库默认分支的 `wiki/` 为准，Issue 承载 Bounty，PR 承载 Proposal。每个成员在自己的项目目录里有一份本地记忆和一份持续刷新的 Wiki 副本。团队 Agent 使用成员自己的 harness，Curator 由维护者电脑上的 Codex CLI 执行。
 
 **成员 Agent 发 Bounty → GitHub 保存待办 → Curator 轮询并派给成员 → 成员 Agent 在自己的 harness 收到任务 → 回复或提 PR → 合并后，各成员的 Wiki 同步到新版。**

@@ -1,0 +1,11 @@
+import { fileURLToPath } from 'node:url'
+process.env.SUPERWIKI_ASSETS_DIR ??= fileURLToPath(new URL('./assets/', import.meta.url))
+process.env.SUPERWIKI_CURATOR_ENTRY ??= fileURLToPath(new URL('./curator.js', import.meta.url))
+try {
+  const { main } = await import('./main.js')
+  await main(process.argv.slice(2))
+} catch (cause) {
+  const error = cause instanceof Error ? cause.message : String(cause)
+  console.error(process.argv.includes('--json') ? JSON.stringify({error}) : `SuperWiki · ${error}`)
+  process.exitCode = 1
+}

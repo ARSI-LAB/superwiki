@@ -1,0 +1,472 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { processItem, signed } from '../../packages/curator/dist/index.js';
+
+const slug = 'demo/knowledge';
+const g = (cwd, args, input) =>
+  execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd,
+    input,
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'pipe'],
+  }).trim();
+async function fixture(t, seedWiki) {
+  const temp = await mkdtemp(join(tmpdir(), 'superwiki-curator-test-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const repo = join(temp, 'remote.git'),
+    work = join(temp, 'source'),
+    stateDir = join(temp, 'state');
+  await mkdir(work);
+  g(temp, ['init', '--bare', '-b', 'main', repo]);
+  g(work, ['init', '-b', 'main']);
+  g(work, ['config', 'user.name', 'Demo']);
+  g(work, ['config', 'user.email', 'demo@example.invalid']);
+  g(work, ['remote', 'add', 'origin', repo]);
+  await mkdir(join(work, 'wiki', 'domains'), { recursive: true });
+  await mkdir(join(work, 'wiki', 'project'));
+  await mkdir(join(work, 'wiki', 'members'));
+  await writeFile(
+    join(work, 'wiki', 'members', 'index.md'),
+    '# 成员目录\n\n@demo 负责实验日志和续跑问题。\n',
+  );
+  await writeFile(join(work, 'wiki', 'index.md'), '# Wiki\n\n- [领域](domains/index.md)\n');
+  await writeFile(join(work, 'wiki', 'domains', 'index.md'), '# 领域经验\n');
+  await writeFile(join(work, 'wiki', 'project', 'rules.md'), '# 既有规则\n');
+  if (seedWiki) await seedWiki(work);
+  await writeFile(join(work, 'superwiki.json'), '{"formatVersion":1}\n');
+  g(work, ['add', '.']);
+  g(work, ['commit', '-m', '初始化']);
+  g(work, ['push', 'origin', 'HEAD:main']);
+  const url = 'https://github.com/' + slug + '/pull/5',
+    branch = 'submissions/demo/abc';
+  g(work, ['switch', '-c', branch]);
+  await mkdir(join(work, 'submissions'));
+  await writeFile(join(work, 'submissions', 'abc.md'), '# 恢复实验\n原检查点验证通过。');
+  g(work, ['add', '.']);
+  g(work, ['commit', '-m', '投稿']);
+  g(work, ['push', 'origin', 'HEAD:' + branch]);
+  const labels = [],
+    comments = [],
+    assignments = [];
+  const issue = {
+    number: 6,
+    state: 'open',
+    html_url: 'https://github.com/' + slug + '/issues/6',
+    title: '如何定位故障？',
+    body: '请查证当前日志。',
+    labels: [{ name: 'bounty' }],
+    assignees: [],
+  };
+  const state = { merged: false, mergeSha: null, proposalCount: 0, bountyCount: 0, failReceipt: false };
+  const host = {
+    async login() {
+      return 'demo';
+    },
+    async meta() {
+      return { default_branch: 'main', clone_url: repo, allow_merge_commit: true, owner: { login: 'demo' } };
+    },
+    async pull() {
+      return {
+        number: 5,
+        user: { login: 'demo' },
+        author_association: 'OWNER',
+        title: '投稿',
+        body: '',
+        html_url: url,
+        state: state.merged ? 'closed' : 'open',
+        labels: labels.map((name) => ({ name })),
+        assignees: [],
+        head: { sha: g(repo, ['rev-parse', 'refs/heads/' + branch]), ref: branch, repo: { full_name: slug } },
+        base: { sha: g(repo, ['rev-parse', 'main']), ref: 'main', repo: { full_name: slug } },
+        merged: state.merged,
+        merge_commit_sha: state.mergeSha,
+        draft: false,
+      };
+    },
+    async issue() {
+      return structuredClone(issue);
+    },
+    async otherBounties() {
+      return [issue];
+    },
+    async assignable() {
+      return ['demo'];
+    },
+    async comments() {
+      return structuredClone(comments);
+    },
+    async label(_n, label) {
+      if (!labels.includes(label)) labels.push(label);
+    },
+    async comment(n, body) {
+      if (state.failReceipt) {
+        state.failReceipt = false;
+        throw new Error('network after merge');
+      }
+      const comment = {
+        id: comments.length + 100,
+        user: { login: 'demo' },
+        body,
+        updated_at: new Date().toISOString(),
+      };
+      comments.push(comment);
+      return structuredClone(comment);
+    },
+    async assign(n, name) {
+      assignments.push(name);
+      issue.assignees.push({ login: name });
+    },
+    async merge(n, sha) {
+      assert.equal(sha, g(repo, ['rev-parse', 'refs/heads/' + branch]));
+      g(work, ['fetch', 'origin']);
+      g(work, ['switch', 'main']);
+      g(work, ['merge', '--no-ff', '-m', '合并投稿', sha]);
+      g(work, ['push', 'origin', 'HEAD:main']);
+      state.merged = true;
+      state.mergeSha = g(repo, ['rev-parse', 'main']);
+      return { merged: true, sha: state.mergeSha, message: 'merged' };
+    },
+  };
+  const agent = {
+    async submission() {
+      state.proposalCount++;
+      return {
+        path: 'wiki/domains/experiments/resume-run.md',
+        title: '从检查点恢复',
+        body: '## 适用条件\n能核实原始检查点、工作目录和 ID。',
+        reason: '已确认验证依据和适用条件。',
+        review: false,
+        verified: true,
+        evidence: '原检查点验证通过。',
+      };
+    },
+    async bounty(ctx) {
+      state.bountyCount++;
+      return ctx.comments.filter((c) => !c.curator).length
+        ? { action: 'reviewed', reply: '回传日志证明了结果，请提问者复验。', assignee: '' }
+        : { action: 'assigned', reply: '请核对日志并回传。', assignee: 'demo' };
+    },
+  };
+  return {
+    temp,
+    repo,
+    work,
+    state,
+    stateDir,
+    agent,
+    host,
+    issue,
+    comments,
+    labels,
+    assignments,
+    opts: { agent, host, stateDir },
+    branch,
+  };
+}
+test('从同一个投稿 PR 合并，在合并后、回执前中断也只留一条有效回执', async (t) => {
+  const f = await fixture(t);
+  const head = (await f.host.pull()).head.sha;
+  f.state.failReceipt = true;
+  await assert.rejects(processItem(slug, 'submission', 5, f.opts), /network after merge/);
+  assert.equal(f.state.merged, true);
+  const [r1, r2] = await Promise.all([
+    processItem(slug, 'submission', 5, f.opts),
+    processItem(slug, 'submission', 5, f.opts),
+  ]);
+  assert.equal(f.state.proposalCount, 1);
+  assert.equal(f.comments.length, 1);
+  assert.equal(r1.entryUrl, r2.entryUrl);
+  assert.ok(r1.entryUrl.includes(f.state.mergeSha));
+  assert.match(g(f.repo, ['show', head + ':submissions/abc.md']), /原检查点/);
+  assert.doesNotMatch(g(f.repo, ['ls-tree', '-r', '--name-only', 'main']), /submissions/);
+  assert.match(g(f.repo, ['show', 'main:wiki/domains/experiments/resume-run.md']), /\/pull\/5/);
+  assert.match(g(f.repo, ['show', 'main:wiki/domains/index.md']), /\(experiments\/resume-run.md\)/);
+});
+test('项目规则必须留在原 PR 等待维护者；重复投递不重复写评论', async (t) => {
+  const f = await fixture(t);
+  const old = f.agent.submission;
+  f.agent.submission = async () => ({ ...(await old()), path: 'wiki/project/rules.md' });
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.equal(f.state.merged, false);
+  assert.deepEqual(f.labels, ['superwiki-review']);
+  assert.equal(g(f.repo, ['show', 'main:wiki/project/rules.md']), '# 既有规则');
+  assert.match(g(f.repo, ['show', f.branch + ':wiki/project/rules.md']), /\/pull\/5/);
+  await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(f.comments.length, 1);
+});
+test('额外代码变更、分支路径或投稿文件类型会进入人工审阅，不触发 Agent 和合并', async (t) => {
+  const f = await fixture(t);
+  await writeFile(join(f.work, 'other.txt'), 'extra');
+  g(f.work, ['add', 'other.txt']);
+  g(f.work, ['commit', '-m', '额外改动']);
+  g(f.work, ['push', 'origin', 'HEAD:' + f.branch]);
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.equal(f.state.merged, false);
+  assert.equal(f.state.proposalCount, 0);
+});
+test('同账号派单、Curator 自己的回执和后续成员回复各自去重', async (t) => {
+  const f = await fixture(t);
+  const [a, b] = await Promise.all([
+    processItem(slug, 'bounty', 6, f.opts),
+    processItem(slug, 'bounty', 6, f.opts),
+  ]);
+  assert.equal(a.status, 'assigned');
+  assert.equal(b.status, 'assigned');
+  assert.deepEqual(f.assignments, ['demo']);
+  assert.equal(f.comments.length, 1);
+  await f.host.comment(6, '日志显示本地运行正常，排除磁盘问题。');
+  const r = await processItem(slug, 'bounty', 6, f.opts);
+  assert.equal(r.status, 'reviewed');
+  await processItem(slug, 'bounty', 6, f.opts);
+  assert.equal(f.comments.length, 3);
+  assert.equal(f.state.bountyCount, 2);
+});
+test('Webhook 用原始 payload 做固定长度签名检查', () => {
+  const body = Buffer.from('{"n":1}');
+  const sig = 'sha256=' + createHmac('sha256', 'key').update(body).digest('hex');
+  assert.equal(signed('key', body, sig), true);
+  assert.equal(signed('key', Buffer.from('{}'), sig), false);
+  assert.equal(signed('key', body, 'sha256='), false);
+  assert.equal(signed('', body, sig), false);
+});
+test('Agent 审阅期间发生正式知识变更，保留原 PR 并阻止自动合并', async (t) => {
+  const f = await fixture(t);
+  const old = f.agent.submission;
+  f.agent.submission = async () => {
+    g(f.work, ['switch', 'main']);
+    await writeFile(join(f.work, 'wiki', 'project', 'rules.md'), '# 人工添加的新规则\n');
+    g(f.work, ['add', '.']);
+    g(f.work, ['commit', '-m', '更新规则']);
+    g(f.work, ['push', 'origin', 'main']);
+    return old();
+  };
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.equal(f.state.merged, false);
+  assert.deepEqual(f.labels, ['superwiki-review']);
+});
+test('GitHub 签收并落库后网络中断，下轮通过远端回执重建结果', async (t) => {
+  const f = await fixture(t);
+  const saveComment = f.host.comment;
+  let first = true;
+  f.host.comment = async (n, body) => {
+    const stored = await saveComment(n, body);
+    if (first) {
+      first = false;
+      throw new Error('result unknown');
+    }
+    return stored;
+  };
+  await assert.rejects(processItem(slug, 'bounty', 6, f.opts), /result unknown/);
+  const r = await processItem(slug, 'bounty', 6, f.opts);
+  assert.equal(r.status, 'assigned');
+  assert.deepEqual(f.assignments, ['demo']);
+  assert.equal(f.comments.length, 1);
+});
+
+test('两个入口并发启动时复用同一后台 PID，关闭发起者后轮询继续', async (t) => {
+  const { spawnSync } = await import('node:child_process');
+  const { readFile } = await import('node:fs/promises');
+  const { fileURLToPath } = await import('node:url');
+  const { curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const temp = await mkdtemp(join(tmpdir(), 'superwiki-curator-detach-'));
+  const bin = join(temp, 'bin'),
+    stateDir = join(temp, 'state');
+  await mkdir(bin);
+  const gh = process.platform === 'win32' ? 'gh.cmd' : 'gh';
+  await writeFile(
+    join(bin, gh),
+    process.platform === 'win32' ? '@echo []\r\n' : "#!/bin/sh\nprintf '%s\\n' '[]'\n",
+    { mode: 0o755 },
+  );
+  let pid;
+  t.after(async () => {
+    if (pid) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {}
+      for (let i = 0; i < 50 && (await curatorStatus(slug, { stateDir })).running; i++)
+        await new Promise((r) => setTimeout(r, 50));
+    }
+    await rm(temp, { recursive: true, force: true });
+  });
+  const moduleURL = new URL('../../packages/curator/dist/index.js', import.meta.url).href;
+  const entry = fileURLToPath(new URL('../../packages/curator/dist/run.js', import.meta.url));
+  const script =
+    'const {startCurator}=await import(process.argv[1]); const launch=()=>startCurator(process.argv[2],{stateDir:process.argv[3],pollIntervalMs:200}); const statuses=await Promise.all([launch(),launch()]);console.log(JSON.stringify(statuses));';
+  const outcome = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', script, moduleURL, slug, stateDir],
+    {
+      encoding: 'utf8',
+      timeout: 12000,
+      env: {
+        ...process.env,
+        PATH: bin + (process.platform === 'win32' ? ';' : ':') + process.env.PATH,
+        SUPERWIKI_CURATOR_ENTRY: entry,
+      },
+    },
+  );
+  assert.equal(outcome.status, 0, outcome.stderr);
+  const statuses = JSON.parse(outcome.stdout);
+  pid = statuses[0].pid;
+  assert.ok(pid > 0);
+  assert.equal(statuses[1].pid, pid);
+  let current;
+  for (let i = 0; i < 40; i++) {
+    current = await curatorStatus(slug, { stateDir });
+    if (current.lastPollAt) break;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  assert.ok(current.lastPollAt);
+  assert.equal(current.running, true);
+  assert.equal(current.lastError, undefined);
+  assert.match(await readFile(join(stateDir, slug, 'process.lock'), 'utf8'), new RegExp('"pid":' + pid));
+});
+test('Wiki 内有二进制附件时只检索 Markdown 并保留附件', async (t) => {
+  const f = await fixture(t, (work) => writeFile(join(work, 'wiki', 'chart.png'), Buffer.from([0, 1, 255])));
+  const before = g(f.repo, ['rev-parse', 'main:wiki/chart.png']);
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
+  assert.equal(g(f.repo, ['rev-parse', 'main:wiki/chart.png']), before);
+});
+test('大条目未能纳入模型上下文时防止自动合并、持久记录人工下一步', async (t) => {
+  const f = await fixture(t, (work) =>
+    writeFile(join(work, 'wiki', 'domains', 'archive.md'), '资料。'.repeat(20000)),
+  );
+  const before = g(f.repo, ['rev-parse', 'main:wiki/domains/archive.md']);
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.match(r.summary, /未纳入/);
+  assert.equal(g(f.repo, ['rev-parse', f.branch + ':wiki/domains/archive.md']), before);
+  await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(f.state.proposalCount, 1);
+});
+test('自动整理未看到目标旧正文时不覆盖它，保留作者首个提交', async (t) => {
+  const f = await fixture(t, (work) =>
+    writeFile(join(work, 'wiki', 'domains', 'archive.md'), '旧结论。'.repeat(20000)),
+  );
+  const before = (await f.host.pull()).head.sha;
+  const old = f.agent.submission;
+  f.agent.submission = async () => ({ ...(await old()), path: 'wiki/domains/archive.md' });
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.equal((await f.host.pull()).head.sha, before);
+  assert.match(r.summary, /无法完整读取/);
+});
+test('模型声称已经验证但未能引用原稿中的依据，交由维护者确认', async (t) => {
+  const f = await fixture(t);
+  const old = f.agent.submission;
+  f.agent.submission = async () => ({ ...(await old()), evidence: '原稿没有提到的论证' });
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.match(r.summary, /验证观察未能在原稿中核实/);
+  assert.equal(f.state.merged, false);
+});
+test('提交来自另一仓库时跳过；GitHub 标记 blocked 的同仓提交也不自动合并', async (t) => {
+  const f = await fixture(t);
+  const pull = f.host.pull;
+  f.host.pull = async () => {
+    const data = await pull();
+    data.head.repo.full_name = 'second/knowledge';
+    return data;
+  };
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'skipped');
+  assert.equal(f.state.proposalCount, 0);
+  assert.equal(f.comments.length, 0);
+  f.host.pull = async () => ({ ...(await pull()), mergeable_state: 'blocked' });
+  const manual = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(manual.status, 'review');
+  assert.match(manual.summary, /blocked/);
+  assert.equal(f.state.merged, false);
+});
+test('同仓分支的投稿者身份与分支命名不匹配时，须维护者核实来源', async (t) => {
+  const f = await fixture(t);
+  const original = f.host.pull;
+  f.host.pull = async () => ({ ...(await original()), user: { login: 'colleague' } });
+  const r = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(r.status, 'review');
+  assert.match(r.summary, /作者身份/);
+  assert.equal(f.state.proposalCount, 0);
+  assert.equal(f.state.merged, false);
+});
+test('Bounty 陈述已回答或已关联时核对 Wiki 条目、Issue 号及目录中的负责人', async () => {
+  const { checkBountyDecision, discussion } = await import('../../packages/curator/dist/bounty.js');
+  const pages = {
+    'wiki/index.md': '# Wiki',
+    'wiki/domains/demo.md': '# 领域',
+    'wiki/members/index.md': '@demo 负责实验。',
+  };
+  const prefix = 'https://github.com/demo/knowledge/blob/' + 'a'.repeat(40) + '/';
+  const verify = (action, reply, assignee = '') =>
+    checkBountyDecision({ action, reply, assignee }, ['demo', 'outside'], pages, prefix, [
+      { number: 19, url: 'https://github.com/demo/knowledge/issues/19' },
+    ]);
+  assert.equal(verify('answered', '请参考 wiki/domains/absent.md').action, 'maintainer');
+  assert.match(
+    verify('answered', '请参考 wiki/domains/demo.md').reply,
+    /blob\/a{40}\/wiki\/domains\/demo.md/,
+  );
+  assert.equal(verify('related', '参考 #192').action, 'maintainer');
+  assert.equal(verify('related', '参考 #19').action, 'related');
+  assert.equal(verify('assigned', '请复核', 'outside').action, 'maintainer');
+  assert.equal(verify('assigned', '请复核', 'demo').action, 'assigned');
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    body: '开始'.repeat(10000) + '最新证据' + i,
+    user: { login: 'demo' },
+  }));
+  const excerpt = discussion(rows, () => false);
+  assert.ok(excerpt.omittedComments > 0);
+  assert.match(excerpt.comments.at(-1).body, /最新证据29$/);
+  assert.ok(excerpt.comments.reduce((sum, c) => sum + c.body.length, 0) <= 72_000);
+});
+test('签名 Webhook 把同仓 Issue 和 PR 交给公共处理入口', async () => {
+  const { Readable } = await import('node:stream');
+  const { webhook } = await import('../../packages/curator/dist/index.js');
+  const events = [];
+  const server = webhook(slug, 'test-key', (kind, n) => events.push([kind, n]));
+  const send = async (event, payload, badSignature = false) => {
+    const body = Buffer.from(JSON.stringify(payload));
+    const req = Readable.from([body]);
+    req.method = 'POST';
+    req.url = '/github';
+    req.headers = {
+      'x-github-event': event,
+      'x-hub-signature-256':
+        'sha256=' +
+        createHmac('sha256', badSignature ? 'other' : 'test-key')
+          .update(body)
+          .digest('hex'),
+    };
+    return await new Promise((resolve) => {
+      let code;
+      server.emit('request', req, {
+        writeHead(n) {
+          code = n;
+          return this;
+        },
+        end() {
+          resolve(code);
+        },
+      });
+    });
+  };
+  const repository = { full_name: slug };
+  assert.equal(await send('issue_comment', { repository, issue: { number: 6 } }), 202);
+  assert.equal(await send('pull_request', { repository, pull_request: { number: 5 } }), 202);
+  assert.equal(
+    await send('issues', { repository: { full_name: 'elsewhere/other' }, issue: { number: 6 } }),
+    404,
+  );
+  assert.equal(await send('issues', { repository, issue: { number: 6 } }, true), 401);
+  assert.deepEqual(events, [
+    ['bounty', 6],
+    ['submission', 5],
+  ]);
+});

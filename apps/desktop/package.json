@@ -1,0 +1,24 @@
+{
+  "name": "@superwiki/desktop",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.mjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "electron .",
+    "package": "node scripts/package.mjs",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@superwiki/core": "workspace:*",
+    "@superwiki/curator": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "40.10.2",
+    "esbuild": "0.25.12",
+    "playwright-core": "1.57.0",
+    "markdown-it": "14.1.0",
+    "@types/markdown-it": "14.1.2"
+  }
+}

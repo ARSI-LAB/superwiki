@@ -1,0 +1,123 @@
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, readdir } from 'node:fs/promises';
+import { dirname, join as pathJoin, resolve } from 'node:path';
+import { assetsRoot, command, commitIdentity, currentLogin, defaultHead, git, github, memberPrompt, repoSlug, repoURL } from './adapters.js';
+import { cached, checkFormat, syncBound } from './knowledge.js';
+import { atomicWrite, binding, checked, local, locked, maybeRead, projectRoot, readJson, scratch, skillRelative, writeJson, type Project } from './local.js';
+
+const labels = [
+  ['bounty', '007F85', '团队知识缺口和证据征集'],
+  ['superwiki-submission', '4168AF', '成员确认分享的知识投稿'],
+  ['superwiki-review', 'C07923', '需要维护者审阅的知识变更'],
+];
+
+export async function projectPrompt(projectDir: string): Promise<string> {
+  const p = await binding(projectDir);
+  const snapshot = await cached(p);
+  if (snapshot) {
+    try {
+      const readme = await git(await local(p, 'wiki-git'), ['show', snapshot.commit + ':README.md']);
+      const section = readme.split(/^## 开始使用[ \t]*\r?$/m)[1]?.split(/^## /m)[0] ?? '';
+      const block = /^`{3}text\r?\n([\s\S]*?)\r?\n`{3}(?:\r?$)/m.exec(section)?.[1] ?? '';
+      const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1] ?? '';
+      const guide = /^官方安装说明：[ \t]*(https:\/\/\S+)\s*$/m.exec(block)?.[1];
+      if (guide && new URL(guide).protocol === 'https:' && repoSlug(target).toLowerCase() === p.repo.toLowerCase()) return memberPrompt(p.repo, guide);
+    } catch { /* Repositories created before the onboarding prompt can use the shipped guide. */ }
+  }
+  return memberPrompt(p.repo);
+}
+
+export async function init(input: string) {
+  const repo = repoSlug(input);
+  const url = repoURL(repo);
+  const details = JSON.parse(await github(repo, ['repo','view',repo,'--json','isEmpty,hasIssuesEnabled,defaultBranchRef']));
+  if (!details.hasIssuesEnabled) throw new Error('请为团队 Wiki 仓库启用 GitHub Issues。');
+  const prompt = memberPrompt(repo);
+  const branch = await scratch(async dir => {
+    await git(dir, ['init','--quiet']);
+    await git(dir, ['remote','add','origin',url + '.git']);
+    const refs = await git(dir, ['ls-remote','--refs','origin']);
+    if (refs) {
+      const name = await defaultHead(dir);
+      await git(dir, ['fetch','--depth=1','origin','refs/heads/' + name]);
+      await checkFormat(dir, 'FETCH_HEAD');
+      await git(dir, ['cat-file','-e','FETCH_HEAD:wiki/index.md']);
+      return name;
+    }
+    const name: string = details.defaultBranchRef?.name || 'main';
+    await git(dir, ['check-ref-format','refs/heads/' + name]);
+    await git(dir, ['symbolic-ref','HEAD','refs/heads/' + name]);
+    await cp(pathJoin(assetsRoot(), 'wiki-template'), dir, { recursive: true });
+    await atomicWrite(pathJoin(dir, 'README.md'), '# 团队知识库\n\n[阅读正式知识](wiki/index.md)\n\n## 开始使用\n\n在你的代码项目里打开 Agent，复制以下文字。\n\n```text\n' + prompt + '\n```\n');
+    await commitIdentity(dir, await currentLogin());
+    await git(dir, ['add','--','.github','wiki','superwiki.json','README.md']);
+    await git(dir, ['commit','-m','初始化团队 Wiki']);
+    await git(dir, ['push','origin','HEAD:refs/heads/' + name]);
+    return name;
+  });
+  for (const [name,color,description] of labels) {
+    await github(repo, ['label','create',name!,'--color',color!,'--description',description!,'--force']);
+  }
+  return { repo, url, branch, prompt };
+}
+
+export async function createWiki(name: string, visibility: 'private'|'public' = 'private') {
+  if (!['private','public'].includes(visibility)) throw new Error('请选择 private 或 public。');
+  const repo = repoSlug(name.includes('/') ? name : (await currentLogin()) + '/' + name);
+  await command('gh', ['repo','create',repo,'--' + visibility]);
+  try { return await init(repo); }
+  catch (err) { throw new Error(`已创建 ${repo}。初始化未完成，可用 superwiki init ${repo} 继续。\n${err instanceof Error ? err.message : String(err)}`, { cause: err }); }
+}
+
+async function excludeLocal(projectDir: string) {
+  if (await git(projectDir, ['ls-files','--','.superwiki'])) throw new Error('代码仓库已经跟踪 .superwiki 文件，请先处理这些文件。');
+  const file = resolve(projectDir, await git(projectDir, ['rev-parse','--git-path','info/exclude']));
+  // Multiple worktrees may share this file; append a complete line, preserving user entries.
+  const { appendFile } = await import('node:fs/promises');
+  const body = (await maybeRead(file))?.toString() || '';
+  if (!body.split(/\r?\n/).includes('/.superwiki/')) {
+    await mkdir(dirname(file), { recursive: true });
+    await appendFile(file, (body && !body.endsWith('\n') ? '\n' : '') + '/.superwiki/\n');
+  }
+}
+
+function contentHash(data: Buffer) { return createHash('sha256').update(data).digest('hex'); }
+
+async function installSkill(project: Project) {
+  const source = pathJoin(assetsRoot(), 'skills/superwiki');
+  const file = await local(project, 'state/skill-files.json');
+  const previous = await readJson<Record<string,string>>(file) || {};
+  const installed: Record<string,string> = {};
+  for (const item of await readdir(source, { withFileTypes: true })) {
+    if (!item.isFile()) continue;
+    const target = await checked(project.projectDir, '.agents/skills/superwiki', item.name);
+    const origin = await readFile(pathJoin(source,item.name));
+    const existing = await maybeRead(target);
+    if (existing && !existing.equals(origin) && contentHash(existing) !== previous[item.name]) throw new Error('本地成员 Skill 有独立修改：' + target);
+    if (!existing?.equals(origin)) await atomicWrite(target, origin);
+    installed[item.name] = contentHash(origin);
+  }
+  await writeJson(file, installed);
+}
+
+export async function join(projectDir: string, input: string) {
+  const root = await projectRoot(projectDir);
+  const candidate = repoSlug(input);
+  const state = await checked(root, '.superwiki/state/join.lock');
+  await excludeLocal(root);
+  return locked(state, async () => {
+    const config = await checked(root, '.superwiki/config.json');
+    const prior = await readJson<{ formatVersion?: number; repo?: string }>(config);
+    if (prior && (prior.formatVersion !== 1 || prior.repo?.toLowerCase() !== candidate.toLowerCase())) {
+      throw new Error('本项目已绑定其他知识库或配置版本不兼容。请检查 ' + config);
+    }
+    const repo = prior?.repo ?? candidate;
+    const project: Project = { projectDir: root, repo, formatVersion: 1, skillPath: pathJoin(root, skillRelative) };
+    await mkdir(await local(project, 'drafts'), { recursive: true });
+    await mkdir(await local(project, 'memory'), { recursive: true });
+    const snapshot = await syncBound(project);
+    await writeJson(config, { repo, formatVersion: 1 });
+    await installSkill(project);
+    return { ...project, snapshot };
+  });
+}
