@@ -290,6 +290,15 @@ function renderKnowledge() {
   const matches = entries.filter((e) =>
     (e.title + '\n' + e.path + '\n' + e.body).toLocaleLowerCase().includes(term)
   );
+  if (term) {
+    const relevance = (entry: (typeof entries)[number]) => {
+      const title = entry.title.toLocaleLowerCase();
+      if (title === term) return 3;
+      if (title.includes(term)) return 2;
+      return Number(entry.path.toLocaleLowerCase().includes(term));
+    };
+    matches.sort((a, b) => relevance(b) - relevance(a));
+  }
   const active = matches.find((e) => e.path === activeArticle) || matches[0];
   activeArticle = active?.path || '';
   const items = matches
@@ -526,6 +535,7 @@ document.addEventListener('input', (event) => {
   const target = event.target as HTMLTextAreaElement;
   if (target.id === 'search') {
     query = target.value;
+    activeArticle = '';
     const caret = target.selectionStart;
     renderKnowledge();
     const search = document.querySelector<HTMLInputElement>('#search')!;

@@ -98,6 +98,8 @@ test(
     assert.notEqual(await page.locator('.detail .source').innerText(), 'index.md');
     await page.getByRole('searchbox').fill('没有这一项-zzzz');
     await page.getByText('没有匹配的条目').waitFor();
+    await page.getByRole('searchbox').fill('项目规则');
+    assert.equal(await page.locator('.detail .source').innerText(), 'project/rules.md');
     await page.getByRole('searchbox').fill('');
 
     await button('管理员').click();

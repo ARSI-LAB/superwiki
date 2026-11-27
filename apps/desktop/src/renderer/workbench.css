@@ -613,6 +613,8 @@ dialog::backdrop {
   margin-top: 18px;
 }
 .modal .preview-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 43vh;
   overflow: auto;
   border: 1px solid var(--line);
