@@ -17,6 +17,11 @@ export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
             {(dirs.length ? dirs : [null]).map(dir => {
               const current = home.team?.repo === repo && (home.project?.dir ?? null) === dir;
               return <button key={dir ?? repo} type="button" className="choice" disabled={busy}
+                ref={button => {
+                  // Chromium reads the native attribute when opening a popover.
+                  // React's autoFocus only requests focus when the button mounts.
+                  button?.toggleAttribute('autofocus', Boolean(dismiss && current));
+                }}
                 aria-current={current || undefined}
                 onClick={() => {
                   if (current && dismiss) { dismiss(); return; }
@@ -69,11 +74,7 @@ export function ProjectSwitcher() {
       </button>
       <div id="project-popup" className="project-popup" popover="auto" ref={popup}
         role="dialog" aria-label="切换项目"
-        onToggle={event => {
-          const visible = event.newState === 'open';
-          setOpen(visible);
-          if (visible) popup.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]')?.focus();
-        }}>
+        onToggle={event => setOpen(event.newState === 'open')}>
         <ProjectChoices dismiss={() => popup.current?.hidePopover()} />
       </div>
     </div>
