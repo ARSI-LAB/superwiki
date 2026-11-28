@@ -12,6 +12,8 @@ import { ActivityList } from './Activity';
 import { Drafts } from './Drafts';
 import './workbench.css';
 
+document.documentElement.classList.toggle('windows', navigator.platform.startsWith('Win'));
+
 function LoadError() {
   const error = useRouteError();
   const navigate = useNavigate();

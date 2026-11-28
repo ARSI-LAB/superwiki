@@ -105,6 +105,13 @@ export function Shell() {
     </button>
   );
   const projectPage = pathname.slice(1) in labels;
+  const windows = document.documentElement.classList.contains('windows');
+  const brand = (
+    <div className="rail-brand" role="img" aria-label="SuperWiki" title="SuperWiki">
+      <span className="mark"><Icon name="brand" /></span>
+      <strong>SuperWiki</strong>
+    </div>
+  );
   return (
     <WorkbenchContext.Provider
       value={{ home, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
@@ -116,16 +123,12 @@ export function Shell() {
               'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')
             }
           >
+            {windows && brand}
             <div className="workbench-tools flex items-center gap-2 shrink-0" ref={setTools} />
-            <ShareIndicator />
+            {!windows && <ShareIndicator />}
           </header>
           <aside>
-            <div className="rail-brand" role="img" aria-label="SuperWiki" title="SuperWiki">
-              <span className="mark">
-                <Icon name="brand" />
-              </span>
-              <strong>SuperWiki</strong>
-            </div>
+            {!windows && brand}
             <div className="sidebar-navigation">
               {home.project && (
                 <>
@@ -195,8 +198,11 @@ export function Shell() {
       ) : (
         <Outlet />
       )}
-      <div id="notice" role="status" aria-live="polite" hidden={!error && !notice} data-error={!!error}>
-        {error || notice}
+      <div className="workbench-feedback">
+        <div id="notice" role="status" aria-live="polite" hidden={!error && !notice} data-error={!!error}>
+          {error || notice}
+        </div>
+        {windows && projectPage && <ShareIndicator floating />}
       </div>
       <div id="loading" role="status" aria-live="polite" hidden={!busy}>
         正在处理…

@@ -82,6 +82,10 @@ test(
       return session;
     }
     const { app, page } = await openProfile(data);
+    if (process.platform === 'win32') {
+      await page.keyboard.press('Alt');
+      assert.equal(await app.evaluate(({ Menu }) => Menu.getApplicationMenu()), null);
+    }
     const button = (name) => page.getByRole('button', { name, exact: true });
     const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
     // GitHub login is a suggestion; the empty-repo action is available while it loads.
@@ -170,6 +174,17 @@ test(
     }
     await page.getByRole('heading', { name: '知识库', level: 1, exact: true }).waitFor();
     await ready();
+    if (process.platform === 'win32') {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 720));
+      await page.waitForFunction(() => {
+        const area = navigator.windowControlsOverlay?.getTitlebarAreaRect();
+        const refresh = document.querySelector('.workbench-tools button')?.getBoundingClientRect();
+        return area && refresh && area.width < innerWidth && innerWidth <= 760 &&
+          refresh.right <= area.right && refresh.bottom <= area.bottom;
+      });
+      await page.getByRole('searchbox', { name: '搜索团队知识' }).click();
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+    }
     assert.match(await page.getByRole('group', { name: '当前项目' }).innerText(), /client/);
     const firstLookup = page.getByRole('region', { name: '首次查阅团队经验' });
     await firstLookup.getByRole('button', { name: '复制提示词' }).click();
@@ -453,10 +468,33 @@ test(
         await ready();
       };
       try {
-        await app.evaluate(({ Notification }) => {
+        await app.evaluate(({ Notification, shell }) => {
+          const { isSupported } = Notification;
+          const { show } = Notification.prototype;
+          const { openExternal } = shell;
+          globalThis.restoreReminderMocks = () => {
+            Notification.isSupported = isSupported;
+            Notification.prototype.show = show;
+            shell.openExternal = openExternal;
+          };
           globalThis.testReminders = [];
-          Notification.isSupported = () => true;
-          Notification.prototype.show = function () { globalThis.testReminders.push(this.title); };
+          globalThis.openedReminderUrls = [];
+          shell.openExternal = async url => { globalThis.openedReminderUrls.push(url); };
+          Notification.isSupported = () => false;
+          Notification.prototype.show = function () {
+            if (this.title === '我的投稿收到修改请求' && !globalThis.failedReminder) {
+              globalThis.failedReminder = true;
+              setImmediate(() => this.emit('failed', {}, '暂时无法投递'));
+              return;
+            }
+            globalThis.testReminders.push(this.title);
+            const confirm = () => {
+              this.emit('show');
+              this.emit('click');
+            };
+            if (this.title === '分派给我的验证') globalThis.confirmAssignment = confirm;
+            else setImmediate(confirm);
+          };
         });
         await writeFile(env.GH_STATE, JSON.stringify(host));
         await go('我的待办');
@@ -471,11 +509,23 @@ test(
 
         assert.equal(await button('消息').count(), 0);
         await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+        assert.deepEqual(await app.evaluate(() => globalThis.testReminders), []);
         if (process.platform === 'darwin') {
           assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), '2');
         }
+        await app.evaluate(({ Notification }) => { Notification.isSupported = () => true; });
+        await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+        assert.deepEqual(await app.evaluate(() => globalThis.testReminders), ['分派给我的验证']);
+        await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+        await app.evaluate(() => globalThis.confirmAssignment());
+        await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
         assert.deepEqual((await app.evaluate(() => globalThis.testReminders)).sort(),
           ['分派给我的验证', '我的投稿收到修改请求'].sort());
+        assert.deepEqual((await app.evaluate(() => globalThis.openedReminderUrls)).sort(),
+          [host.issues[1].url, host.pulls.mine.url].sort());
+        const receipts = async () => JSON.parse(await readFile(path.join(data, 'workspaces.json'), 'utf8'))
+          .teams.find(team => team.repo === repo).notified;
+        assert.deepEqual((await receipts()).sort(), [repo + '#user:demo:12:assigned', repo + '#user:demo:21:changes-requested']);
 
         await page.clock.install();
         await go('团队问答');
@@ -594,11 +644,13 @@ test(
         host.pulls.mine.reviewDecision = 'APPROVED';
         await writeFile(env.GH_STATE, JSON.stringify(host));
         await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+        assert.deepEqual(await receipts(), []);
         if (process.platform === 'darwin') {
           assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), '');
         }
       } finally {
         await writeFile(env.GH_STATE, baseline);
+        await app.evaluate(() => globalThis.restoreReminderMocks?.());
       }
     });
 
@@ -734,7 +786,16 @@ test(
         await button('确认分享并提交 PR').click();
         await button('正在查询投稿 PR 和分支…').waitFor();
         assert.equal(await page.getByRole('dialog', { name: '确认分享草稿' }).count(), 0);
-        assert.equal(await button('正在投稿…').isDisabled(), true);
+        assert.equal(await button('预览分享').isDisabled(), true);
+        if (process.platform === 'win32') {
+          const toast = page.locator('.share-toast-trigger');
+          assert.equal(await toast.locator('small').innerText(), await page.locator('.list-button[aria-current="true"] strong').innerText());
+          await toast.click();
+          const panel = await page.locator('#share-panel').boundingBox();
+          const bounds = await toast.boundingBox();
+          assert.ok(panel && bounds && panel.y + panel.height <= bounds.y);
+          await page.keyboard.press('Escape');
+        }
         await button('知识库').click();
         await page.getByRole('heading', { name: '知识库', exact: true }).waitFor();
         assert.equal(await button('正在查询投稿 PR 和分支…').isVisible(), true);
