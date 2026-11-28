@@ -89,7 +89,7 @@ export function validateBounty(value: BountyDecision) {
     value.reply.length > 30000 ||
     typeof value.assignee !== 'string'
   )
-    throw new Error('Curator 返回的 Bounty 结果无效');
+    throw new Error('Curator 返回的团队提问结果无效');
   return value;
 }
 

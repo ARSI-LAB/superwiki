@@ -1,4 +1,5 @@
 import type { LoaderFunctionArgs } from 'react-router-dom';
+import type { ActivitySource } from '../shared';
 import { api, errorText } from './model';
 
 export async function draftsLoader({ request }: LoaderFunctionArgs) {
@@ -21,9 +22,21 @@ export async function curatorLoader() {
   return api.status((await api.home()).team!.repo);
 }
 
-export async function bountyLoader({ request }: LoaderFunctionArgs) {
-  const number = Number(new URL(request.url).searchParams.get('item'));
-  if (!Number.isSafeInteger(number) || number < 1) return null;
+async function linkedBounty(number: number) {
   try { return { item: await api.getBounty(number) }; }
   catch (error) { return { error: errorText(error) }; }
+}
+
+export async function activityLoader({ request }: LoaderFunctionArgs) {
+  const { pathname, searchParams } = new URL(request.url);
+  const filter = searchParams.get('filter') || 'all';
+  const source: ActivitySource = pathname === '/reviews' ? 'reviews'
+    : pathname === '/bounties' && filter === 'all' ? 'bounties' : 'personal';
+  const number = Number(searchParams.get('item'));
+  const linkedItem = Number.isSafeInteger(number) && number > 0 ? number : null;
+  const [cached, linkedQuestion] = await Promise.all([
+    api.activityCache(source).catch(() => null),
+    pathname === '/bounties' && linkedItem ? linkedBounty(linkedItem) : null,
+  ]);
+  return { filter, source, cached, linkedItem, linkedQuestion };
 }

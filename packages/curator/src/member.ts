@@ -20,7 +20,9 @@ function workerPaths(p: MemberPaths, task: Task) {
 }
 type WorkerPaths = ReturnType<typeof workerPaths>;
 function active(config: MemberConfig, task: Task) {
-  return config.enabled && (task === 'review' ? config.reviewEnabled : config.bountyEnabled);
+  return config.enabled && (task === 'review'
+    ? config.reviewEnabled && config.frequency !== 'manual'
+    : config.bountyEnabled && config.bountyMode !== 'off');
 }
 type Progress = MemberProgress & { input?: string };
 async function taskProgress(p: MemberPaths, task: Task): Promise<Progress> {
@@ -98,7 +100,9 @@ async function applyConfig(p: MemberPaths, old: MemberConfig, config: MemberConf
   await stop(p);
   for (const task of tasks) {
     const changed = digest(settings(old, task)) !== digest(settings(config, task));
-    if (active(old, task) && (!active(config, task) || changed)) await stop(workerPaths(p, task));
+    // Older versions kept a resident worker even when its trigger was manual.
+    const wasResident = old.enabled && (task === 'review' ? old.reviewEnabled : old.bountyEnabled);
+    if (wasResident && (!active(config, task) || !active(old, task) || changed)) await stop(workerPaths(p, task));
     if (!active(config, task)) await rm(join(p.root, task), { force: true });
   }
   await writeJson(p.config, config);
@@ -108,18 +112,32 @@ async function applyConfig(p: MemberPaths, old: MemberConfig, config: MemberConf
     await launch(p, task);
   }
 }
-export async function configureMember(project: string, enabled: boolean | undefined, patch: Partial<MemberOptions> = {}) {
-  if (enabled !== undefined && typeof enabled !== 'boolean') throw Error('请选择开启或关闭助手。');
+export async function configureMember(project: string, control: boolean | { task: Task; enabled: boolean } | undefined, patch: Partial<MemberOptions> = {}) {
+  const single = typeof control === 'object' && control !== null ? control : undefined;
+  if (control !== undefined && typeof control !== 'boolean' && !(single && tasks.includes(single.task) && typeof single.enabled === 'boolean'))
+    throw Error('请选择开启或关闭的助手任务。');
   const p = await memberPaths(project);
   return locked(join(p.root, 'settings.lock'), async () => {
     const old = await configAt(p);
+    let enabled = typeof control === 'boolean' ? control : undefined;
+    if (single) {
+      // Starting one task from a paused assistant must leave its sibling off.
+      if (single.task === 'review') {
+        patch = { ...patch, reviewEnabled: single.enabled, bountyEnabled: active(old, 'scan') };
+        if (old.frequency === 'manual' && !patch.frequency) patch.frequency = 'weekdays';
+      } else {
+        patch = { ...patch, bountyEnabled: single.enabled, reviewEnabled: active(old, 'review') };
+        if (old.bountyMode === 'off' && !patch.bountyMode) patch.bountyMode = 'poll';
+      }
+      enabled = single.enabled || undefined;
+    }
     const config = optionsFor(old, patch);
     config.enabled = enabled ?? old.enabled;
     if (config.enabled && !config.reviewEnabled && !config.bountyEnabled) {
-      if (enabled) throw Error('请先启用整理经验或回复 Bounty。');
+      if (enabled) throw Error('请先开启至少一项任务的自动化开关。');
       config.enabled = false;
     }
-    if (config.enabled && (!old.enabled || (config.reviewEnabled && !old.reviewEnabled))) config.enabledAt = new Date().toISOString();
+    if (config.enabled && (!old.enabled || (active(config, 'review') && !active(old, 'review')))) config.enabledAt = new Date().toISOString();
     if (config.enabled && !old.enabled) config.lastEnabledAt = config.enabledAt;
     try { await applyConfig(p, old, config); }
     catch (error) {
@@ -131,9 +149,13 @@ export async function configureMember(project: string, enabled: boolean | undefi
 }
 export async function resumeMember(project: string) {
   const p = await memberPaths(project);
-  await locked(join(p.root, 'settings.lock'), async () => {
+  return locked(join(p.root, 'settings.lock'), async () => {
     const config = await configAt(p);
-    if (config.enabled) await applyConfig(p, config, config);
+    if (!config.enabled) return false;
+    const next = optionsFor(config, {});
+    next.enabled = next.reviewEnabled || next.bountyEnabled;
+    await applyConfig(p, config, next);
+    return next.enabled;
   });
 }
 export async function requestMemberTask(project: string, task: Task) {
@@ -203,7 +225,7 @@ export async function runMember(project: string, task: Task, once = false) {
   try {
     if (!once && task === 'scan' && config.bountyMode !== 'off') {
       releaseBounties = await acquire(p.bountyLock);
-      if (!releaseBounties) throw Error('本机已有另一个检出在跟进该团队分派给你的 Bounty。请选择「仅手动」，或先关闭另一检出的自动跟进。');
+      if (!releaseBounties) throw Error('本机已有另一个检出在自动跟进分派给你的团队提问。请先关闭另一检出的「自动跟进提问」。');
     }
     if (!once && task === 'scan' && config.bountyMode === 'webhook') {
       server = webhook(p.project.repo, config.secret!, (kind, number) => {
@@ -242,7 +264,7 @@ export async function runMember(project: string, task: Task, once = false) {
           if (manual || ((fullScan || polling || pending.size) && now.getTime() >= retryAt)) {
             const numbers = manual || fullScan || polling ? undefined : [...pending];
             pending.clear();
-            progress.activity = '正在检查分派给我的 Bounty';
+            progress.activity = '正在检查分派给我的团队提问';
             await persist();
             await rm(requestFile, { force: true });
             await verifyBinding();

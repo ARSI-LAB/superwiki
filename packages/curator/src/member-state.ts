@@ -54,7 +54,12 @@ export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): Me
   if (!['daily', 'weekdays', 'manual'].includes(next.frequency) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(next.time))
     throw Error('请选择整理频率并填写本地时间 HH:MM。');
   if (!['off','poll','webhook'].includes(next.bountyMode) || !Number.isInteger(next.pollMinutes) || next.pollMinutes < 1 || next.pollMinutes > 10080)
-    throw Error('请选择 Bounty 触发方式，轮询间隔为 1 到 10080 分钟。');
+    throw Error('请选择提问触发方式，轮询间隔为 1 到 10080 分钟。');
+  // A switch from manual to a schedule also works for callers that only send the mode.
+  if (next.frequency === 'manual') next.reviewEnabled = false;
+  else if (old.frequency === 'manual' && patch.reviewEnabled === undefined) next.reviewEnabled = true;
+  if (next.bountyMode === 'off') next.bountyEnabled = false;
+  else if (old.bountyMode === 'off' && patch.bountyEnabled === undefined) next.bountyEnabled = true;
   if (next.bountyEnabled && next.bountyMode === 'webhook') validateWebhook({ mode: 'webhook', port: next.port, secret: next.secret ?? '', publicUrl: '' });
   return next;
 }

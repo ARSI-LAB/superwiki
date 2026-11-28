@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
 import { api, curatorOwnerHint, errorText, labels, states, when } from './model';
-import { Button, CopyPrompt, Heading, Status } from './ui';
+import { Button, CopyPrompt, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
 
 export function Projects() {
@@ -202,10 +202,11 @@ export function Onboarding() {
 }
 
 export function Settings() {
-  const { home, run, report, go } = useWorkbench();
+  const { home, run, report, busy } = useWorkbench();
   const navigate = useNavigate();
   const { info, prompt } = useLoaderData<typeof settingsLoader>();
   const [login, setLogin] = useState('正在读取…');
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   useEffect(() => {
     let current = true;
     if (!home.project?.personal) return;
@@ -224,121 +225,118 @@ export function Settings() {
   const snapshot = info.status === 'fulfilled' ? info.value?.snapshot : null;
   const team = home.team?.repo || home.project?.repo;
   const url = 'https://github.com/' + team;
+  const project = home.project;
   return (
-    <>
+    <div className="project-settings">
       <Heading title="项目设置" />
-      <div className="settings-layout">
-        <section className="settings-connection" aria-labelledby="connection-heading">
-          <h2 id="connection-heading">项目连接</h2>
-          <dl className="project-details">
-            <dt>GitHub 知识库</dt>
-            <dd>
-              <a
-                className="repository-link"
-                href={url}
-                onClick={(e) => {
-                  e.preventDefault();
-                  run(() => api.open(url));
-                }}
-              >
-                {team} <Icon name="external" />
-              </a>
-            </dd>
-            {home.project?.personal && <>
-            <dt>GitHub 登录账号</dt>
-            <dd data-login aria-live="polite">
-              {login}
-            </dd>
-            </>}
+      <section className="settings-connection" aria-label="项目连接">
+        <header className="settings-repository">
+          <span className="settings-book"><Icon name="book" /></span>
+          <div>
+            <h2>GitHub 知识库</h2>
+            <a href={url} onClick={(event) => {
+              event.preventDefault();
+              run(() => api.open(url));
+            }}>{team} <Icon name="external" /></a>
+          </div>
+        </header>
+        <dl className="settings-facts">
+          <div>
             <dt>本地代码目录</dt>
-            <dd>{home.project ? <code>{home.project.dir}</code> : '尚未加入'}</dd>
-            {home.project && (
+            <dd>{project ? <code>{project.dir}</code> : (
               <>
-                <dt>知识快照</dt>
-                <dd>
-                  {snapshot ? (
-                    <>
-                      <Status tone={snapshot.stale ? 'warning' : 'success'}>
-                        {snapshot.stale ? '离线快照' : '已同步'}
-                      </Status>{' '}
-                      <code className="commit-id" title={snapshot.commit}>
-                        {snapshot.commit.slice(0, 12)}
-                      </code>
-                    </>
-                  ) : info.status === 'rejected' ? (
-                    <span className="error">{errorText(info.reason)}</span>
-                  ) : (
-                    '尚未同步'
-                  )}
-                </dd>
+                <span>尚未加入</span>
+                <Button kind="primary" icon="folder" action={() => run(async () => navigate('/join', { state: { attach: true } }))}>
+                  加入本地代码项目
+                </Button>
               </>
-            )}
-            {snapshot && (
-              <>
-                <dt>最近同步</dt>
-                <dd>
-                  <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
-                </dd>
-              </>
-            )}
-          </dl>
-          <div className="actions">
-            {home.project ? (
-              <Button
-                icon="refresh"
-                action={() =>
-                  run(async () => {
-                    const s = await api.sync();
-                    await navigate('/settings');
-                    report(s.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
-                  })
-                }
-              >
-                刷新知识
-              </Button>
-            ) : (
-              <Button kind="primary" action={() => run(async () => navigate('/join', { state: { attach: true } }))}>
-                加入本地代码项目
-              </Button>
-            )}
-            {home.project && !home.project.personal && <Button action={() => run(async () => {
-              await api.join(home.project!.dir, home.project!.repo);
-              window.location.reload();
-            })}>设置个人目录</Button>}
-            <Button action={() => go('/curator')}>{labels.curator}</Button>
-            <Button action={() => run(async () => {
-              await api.removeProject();
-              window.location.reload();
-            })}>从工作台移除</Button>
+            )}</dd>
           </div>
-          <p className="meta">{home.project
-            ? '移除后仍可从本地目录重新打开。项目绑定、草稿和成员 Skill 都会保留。'
-            : '移除只影响本机的工作台记录。'}</p>
-        </section>
-        <section className="settings-onboarding" aria-labelledby="onboarding-heading">
-          <div className="onboarding-header">
+          {project && <>
+            <div>
+              <dt>{project.personal ? 'GitHub 登录账号' : '成员身份'}</dt>
+              <dd>{project.personal ? <span data-login aria-live="polite">{login}</span> : <>
+                <span>{info.status === 'rejected' ? '无法读取' : '只读接入'}</span>
+                <Button action={() => run(async () => {
+                  await api.join(project.dir, project.repo);
+                  window.location.reload();
+                })}>设置个人目录</Button>
+              </>}</dd>
+            </div>
+            <div>
+              <dt>知识快照</dt>
+              <dd>
+                <div className="settings-snapshot">
+                  {snapshot ? <>
+                    <Status tone={snapshot.stale ? 'warning' : 'success'}>{snapshot.stale ? '离线快照' : '已同步'}</Status>
+                    <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
+                    <span>最近同步 <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time></span>
+                  </> : info.status === 'rejected' ? (
+                    <span className="error" role="alert">{errorText(info.reason)}</span>
+                  ) : '尚未同步'}
+                </div>
+                <Button icon="refresh" action={() => run(async () => {
+                  const updated = await api.sync();
+                  await navigate('/settings');
+                  report(updated.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
+                })}>刷新知识</Button>
+              </dd>
+            </div>
+          </>}
+        </dl>
+      </section>
+
+      <section className="settings-members" aria-labelledby="onboarding-heading">
+        <header className="settings-action-row">
+          <div>
             <h2 id="onboarding-heading">成员接入</h2>
-            {prompt.status === 'fulfilled' && (
-              <CopyPrompt key={prompt.value} text={prompt.value} kind="secondary" />
-            )}
+            <p>在成员的代码项目中打开 Agent 会话，粘贴接入提示词。</p>
           </div>
-          <p>在目标代码项目中打开 Agent 会话，粘贴以下说明。</p>
-          {prompt.status === 'fulfilled' ? (
-            <textarea
-              className="member-prompt"
-              aria-label="成员接入说明"
-              readOnly
-              spellCheck={false}
-              value={prompt.value}
-            />
-          ) : (
-            <p className="error" role="alert">
-              {errorText(prompt.reason)}
-            </p>
-          )}
-        </section>
-      </div>
-    </>
+          {prompt.status === 'fulfilled' && <CopyPrompt key={prompt.value} text={prompt.value} />}
+        </header>
+        {prompt.status === 'fulfilled' ? (
+          <details className="settings-prompt" open={!project}>
+            <summary>查看接入提示词</summary>
+            <textarea aria-label="成员接入说明" readOnly spellCheck={false} value={prompt.value} />
+          </details>
+        ) : <p className="error" role="alert">{errorText(prompt.reason)}</p>}
+      </section>
+
+      <section className="settings-removal settings-action-row" aria-labelledby="remove-project-heading">
+        <div>
+          <h2 id="remove-project-heading">{project ? '移除本地项目' : '移除知识库记录'}</h2>
+          <p id="remove-project-hint">{project
+            ? '项目会从工作台列表移除。之后可通过「打开本地项目」重新添加。'
+            : '移除这台电脑上的知识库记录，GitHub 仓库会保留。'}</p>
+        </div>
+        <Button kind="secondary settings-remove" describedBy="remove-project-hint" disabled={busy}
+          action={() => setConfirmRemoval(true)}>从工作台移除</Button>
+      </section>
+      {confirmRemoval && (
+        <Modal
+          title={project ? '从工作台移除此项目？' : '从工作台移除此知识库记录？'}
+          close={() => setConfirmRemoval(false)}
+          preventCancel={busy}
+          actions={
+            <>
+              <Button disabled={busy} action={() => setConfirmRemoval(false)}>取消</Button>
+              <Button kind="destructive" disabled={busy} action={() => run(async () => {
+                await api.removeProject();
+                window.location.reload();
+              })}>确认移除</Button>
+            </>
+          }
+        >
+          <div className="settings-removal-target">
+            <strong>{team}</strong>
+            {project && <code>{project.dir}</code>}
+          </div>
+          <p>{project
+            ? `本地代码、Wiki 绑定、草稿和已安装的 Skill 都会保留。${project.personal ? '该项目的个人助手会关闭。' : ''}`
+            : '这条记录将从本机工作台移除，GitHub 仓库会保留。'}</p>
+        </Modal>
+      )}
+    </div>
   );
 }
 
@@ -472,7 +470,7 @@ export function Curator() {
           </p>}
           <p>{curatorOwnerHint}</p>
           {!status.running && <div className="actions">
-            <Button kind="primary" action={() => apply(true)}>在本机启动 Curator</Button>
+            <Button kind="primary" action={() => apply(true)}>在本机启动团队助手</Button>
             <Button action={() => apply(false)}>保存配置</Button>
           </div>}
         </section>

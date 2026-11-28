@@ -159,7 +159,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
 
   async function bounty(issue: Issue) {
     if (!isBounty(issue) || issue.state !== 'open')
-      return stamp(kind, number, 'skipped', '当前不是开放的 Bounty', issue.html_url);
+      return stamp(kind, number, 'skipped', '当前提问未开放', issue.html_url);
     const members = comments.filter(
       (c) => !journal.receiptIds?.includes(c.id) && receipt(c)?.kind !== 'bounty',
     );
@@ -214,7 +214,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         .map((c) => [c.id, c.body, c.user.login, c.updated_at]),
     ]);
     if (!isBounty(latest) || latest.state !== 'open' || input !== version)
-      return stamp(kind, number, 'changed', 'Bounty 已更新，等待下一轮', issue.html_url);
+      return stamp(kind, number, 'changed', '团队提问已更新，等待下一轮', issue.html_url);
     // Older retry journals used "maintainer" for work without a matching assignee.
     const action: string = decision.action;
     if (['assigned', 'unclaimed', 'maintainer'].includes(action)) {

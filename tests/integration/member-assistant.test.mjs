@@ -62,7 +62,7 @@ test('后台助手整理、投稿预览、轮询和签名事件、版本检查�
       args[args.indexOf('--sandbox')+1]!=='read-only' || args[args.indexOf('-C')+1]!==process.cwd()) process.exit(3);
     const prompt=readFileSync(0,'utf8');
     if(!prompt.includes('原生记忆')) process.exit(4);
-    const bounty=prompt.includes('根据以下 Bounty');
+    const bounty=prompt.includes('根据以下团队提问');
     appendFileSync(process.env.CALLS,(bounty?'bounty':'review')+'\\n');
     writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({items:[
       {key:'checkpoint', body:bounty?'回放检查通过，请核对版本。':'# 恢复检查点\\n临时项目回放检查通过。'}
@@ -84,6 +84,7 @@ test('后台助手整理、投稿预览、轮询和签名事件、版本检查�
   assert.equal((await status()).config.enabled,false);
   await call('assistant','enable','--frequency','manual','--poll-minutes','60');
   const polled = await until(s=>s.replies.length===1);
+  assert.deepEqual(polled.workers, {review: false, scan: true});
   const first = polled.replies[0];
   assert.equal(polled.progress.scanManualAt, undefined);
   assert.equal((await store()).issues[0].comments.length,0);
@@ -100,6 +101,8 @@ test('后台助手整理、投稿预览、轮询和签名事件、版本检查�
   const stateDir = path.join(env.SUPERWIKI_MEMBER_HOME,
     (await readdir(env.SUPERWIKI_MEMBER_HOME,{withFileTypes:true})).find(entry=>entry.isDirectory()).name);
   const workerToken = async task => JSON.parse(await readFile(path.join(stateDir, 'worker-' + task, 'process.lock'), 'utf8')).token;
+  await until(s=>!s.taskBusy.review);
+  await call('assistant','configure','--frequency','daily');
   const originalReview = await workerToken('review');
   await call('assistant', 'configure', '--bounty-enabled', 'off');
   assert.equal(await workerToken('review'), originalReview);
@@ -152,8 +155,10 @@ test('后台助手整理、投稿预览、轮询和签名事件、版本检查�
   assert.match((await store()).issues[0].comments.at(-1).body,/成员核实后编辑的回复/);
   assert.equal((await status()).replies.length,0);
   await assert.rejects(reply(second.version),/重新预览/);
-  await call('assistant','configure','--bounty-enabled','off');
+  await call('assistant','configure','--frequency','manual','--bounty-mode','off');
   assert.equal((await status()).config.enabled,false);
+  assert.deepEqual((await status()).workers, {review:false, scan:false});
+  await assert.rejects(call('assistant','enable'), /至少一项任务/);
   await assert.rejects(delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET));
   await call('assistant','disable');
   assert.equal((await status()).running,false);

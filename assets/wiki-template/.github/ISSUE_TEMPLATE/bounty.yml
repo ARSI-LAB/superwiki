@@ -1,6 +1,6 @@
-name: 知识悬赏
+name: 团队提问
 description: 向团队征集已查证的做法或补充证据
-title: "[Bounty] "
+title: "[团队提问] "
 labels: ["bounty"]
 body:
   - type: textarea

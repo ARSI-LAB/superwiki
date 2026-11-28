@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { bountyLoader } from './loaders';
+import type { activityLoader } from './loaders';
 import { useLoaderData, useLocation } from 'react-router-dom';
-import { activityRefreshMs, type ActivitySnapshot, type ActivitySource } from '../shared';
+import { activityRefreshMs, type ActivitySnapshot } from '../shared';
 import { api, errorText, labels, states, when } from './model';
 import { Button, CopyPrompt, Empty, External, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
@@ -118,21 +118,18 @@ function ActivityDetail({ item, review, close, refreshing, stale }: { item: Acti
 export function ActivityList() {
   const { pathname, search } = useLocation();
   const view = pathname.slice(1) as keyof typeof pages;
-  const filter = new URLSearchParams(search).get('filter') || 'all';
-  const source = view === 'reviews' || (view === 'bounties' && filter === 'all') ? view : 'personal';
-  return <ActivityPage key={pathname + search} view={view} filter={filter} source={source} />;
+  return <ActivityPage key={pathname + search} view={view} />;
 }
 
-function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filter: string; source: ActivitySource }) {
+function ActivityPage({ view }: { view: keyof typeof pages }) {
   const { go, home } = useWorkbench();
   const { search } = useLocation();
+  const { filter, source, linkedItem, linkedQuestion, cached } = useLoaderData<typeof activityLoader>();
   const [openAssigned, setOpenAssigned] = useState(() => filter === 'assigned' && new URLSearchParams(search).get('state') === 'open');
-  const linkedQuestion = useLoaderData<typeof bountyLoader>();
-  const linkedItem = Number(new URLSearchParams(search).get('item')) || null;
   const [selected, setSelected] = useState(linkedItem);
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
-  const [activity, setActivity] = useState<ActivitySnapshot | null>(null);
+  const [activity, setActivity] = useState<ActivitySnapshot | null>(cached);
   const [refreshError, setRefreshError] = useState('');
   const [refreshing, setRefreshing] = useState(true);
 
@@ -153,7 +150,6 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
       setActivity(result);
       setRefreshError('');
     }) : undefined;
-    void api.activityCache(source).then(cached => setActivity(current => current ?? cached)).catch(() => {});
     void refresh(!!linkedItem);
     const timer = source === 'personal' ? undefined : setInterval(() => void refresh(), activityRefreshMs);
     return () => { unsubscribe?.(); clearInterval(timer); };
@@ -208,19 +204,19 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
               </button>
             ))}
           </div>
-          {filter === 'assigned' && (
-            <label><input type="checkbox" checked={openAssigned}
-              onChange={e => setOpenAssigned(e.target.checked)} /> 仅看开放问题</label>
-          )}
           <input type="search" aria-label="搜索团队问题" placeholder="搜当前列表的标题、内容或编号"
             value={query} onChange={event => setQuery(event.target.value)} />
           {refreshButton}
+          {filter === 'assigned' && (
+            <label className="activity-open-only"><input type="checkbox" checked={openAssigned}
+              onChange={e => setOpenAssigned(e.target.checked)} /> 仅看开放问题</label>
+          )}
         </div>
       )}
-      {(meta || refreshing) && <p className={'meta ' + (stale ? 'warning' : '')}>
+      <p className={'activity-refresh meta ' + (stale ? 'warning' : '')}>
         {meta}{meta && refreshing && ' · '}
         {refreshing && <span role="status">正在刷新列表…</span>}
-      </p>}
+      </p>
       {error && (
         <p className="error" role="status">
           {error}

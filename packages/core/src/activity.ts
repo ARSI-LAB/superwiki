@@ -79,9 +79,9 @@ function bounty(issue: Issue, login?: string): ActivityItem {
   const authoredByMe = isUser(author, login);
   const assignedToMe = assignees.some(a => isUser(a, login));
   const actions: Record<string,string> = {
-    assigned:'查看问题和证据要求，在原 Issue 回复验证结果。', answered:'提问方核对回答后可关闭 Bounty。',
+    assigned:'查看问题和证据要求，在原 Issue 回复验证结果。', answered:'提问方核对回答后可关闭问题。',
     clarification:'提问方按问题里的追问补充信息。', related:'查看关联 Issue 并跟进已有讨论。',
-    reviewed:'提问方验证复核结果后可关闭 Bounty。', unclaimed:'可在原 Issue 认领并回复验证结果。',
+    reviewed:'提问方验证复核结果后可关闭问题。', unclaimed:'可在原 Issue 认领并回复验证结果。',
   };
   const status = receipt?.value.status ?? '';
   const state = issue.state === 'CLOSED' ? 'closed'
@@ -103,7 +103,7 @@ function bounty(issue: Issue, login?: string): ActivityItem {
     else if (needsRequester) {
       if (state === 'clarification') myAction = '按问题里的追问补充信息。';
       else if (state === 'related') myAction = '核对关联 Issue 是否覆盖你的问题。';
-      else myAction = '验证复核结果，确认解决后在原 Issue 关闭 Bounty。';
+      else myAction = '验证复核结果，确认解决后关闭原 Issue。';
     }
     else myAction = next;
   }
@@ -132,7 +132,7 @@ export async function createBounty(projectDir: string, draft: TeamQuestion) {
   ].join('\n\n');
   const result = await command('gh', [
     'issue', 'create', '--repo', repo, '--label', 'bounty',
-    '--title', '[Bounty] ' + draft.title.trim(), '--body-file', '-',
+    '--title', '[团队提问] ' + draft.title.trim(), '--body-file', '-',
   ], { input: body });
   return result.toString().trim();
 }

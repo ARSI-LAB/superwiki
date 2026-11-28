@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { useLoaderData, useNavigate, useRevalidator, useSearchParams } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
 import { Button, CopyPrompt, Empty, External, Heading, Status } from './ui';
@@ -115,15 +114,17 @@ function ArticleBody({
 }
 export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
-  const { tools, run, report, reader, home } = useWorkbench();
+  const { run, report, reader, home } = useWorkbench();
   const navigate = useNavigate();
   const { revalidate } = useRevalidator();
   const [params] = useSearchParams();
   const guide = params.get('guide');
   const checkSource = guide === 'source';
   const rules = guide === 'rules';
-  const [showLookup, setShowLookup] = useState(params.get('guide') === 'lookup');
-  const [justJoined, setJustJoined] = useState(() => !guide && !!home.project && sessionStorage.getItem('joinedProject') === home.project.dir);
+  const [joinedProject] = useState(() => sessionStorage.getItem('joinedProject'));
+  const [lookupDismissed, dismissLookup] = useState(false);
+  const justJoined = !guide && !lookupDismissed && !!home.project && joinedProject === home.project.dir;
+  const showLookup = guide === 'lookup';
   useEffect(() => { sessionStorage.removeItem('joinedProject'); }, []);
   const [query, setQuery] = useState(rules && !entries.some(e => e.path === 'project/index.md') ? 'project/' : '');
   const [selected, select] = useState(rules ? 'project/index.md' : reader.current.article);
@@ -248,25 +249,29 @@ export function Knowledge() {
   }
   return (
     <>
-      {tools &&
-        createPortal(
-          <>
-            <label className="workbench-search">
-              <Icon name="search" />
-              <input
-                type="search"
-                id="search"
-                ref={searchInput}
-                aria-label="搜索团队知识"
-                placeholder="搜条目或粘贴 Wiki 引用链接"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setResultPath('');
-                  setSearchExpanded(new Map());
-                }}
-              />
-            </label>
+      <div className="knowledge-header">
+        <Heading title="知识库">
+          <label className="workbench-search knowledge-search">
+            <Icon name="search" />
+            <input
+              type="search"
+              id="search"
+              ref={searchInput}
+              aria-label="搜索团队知识"
+              placeholder="搜条目或粘贴 Wiki 引用链接"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setResultPath('');
+                setSearchExpanded(new Map());
+              }}
+            />
+          </label>
+          <div className="knowledge-sync">
+            <div className="sync-status meta">
+              <Status tone={snapshot.stale ? 'warning' : 'success'}>{snapshot.stale ? '离线快照' : '已同步'}</Status>
+              <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
+            </div>
             <Button
               icon="refresh"
               action={() =>
@@ -279,14 +284,6 @@ export function Knowledge() {
             >
               刷新知识
             </Button>
-          </>,
-          tools,
-        )}
-      <div className="knowledge-header">
-        <Heading title="知识库">
-          <div className="sync-status meta">
-            <Status tone={snapshot.stale ? 'warning' : 'success'}>{snapshot.stale ? '离线快照' : '已同步'}</Status>
-            <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
           </div>
         </Heading>
       </div>
@@ -298,10 +295,8 @@ export function Knowledge() {
           <div className="actions">
             <CopyPrompt text={lookupPrompt} />
             <Button kind="link" action={() => {
-              setJustJoined(false);
-              setShowLookup(false);
-              void navigate('/knowledge?guide=source');
-              searchInput.current?.focus();
+              void Promise.resolve(navigate('/knowledge?guide=source')).then(() => dismissLookup(true));
+              searchInput.current?.focus({ preventScroll: true });
             }}>核对 Codex 引用</Button>
           </div>
         </section>

@@ -39,7 +39,10 @@ export function CopyPrompt({ text, kind = 'primary', label = '复制提示词', 
       await api.copyDraftText(text);
       setCopied(true);
     }, false)}>
-      <span aria-live="polite">{copied ? '已复制提示词' : label}</span>
+      <span className="copy-prompt-label">
+        <span aria-live="polite">{copied ? '已复制提示词' : label}</span>
+        <span aria-hidden="true">{copied ? label : '已复制提示词'}</span>
+      </span>
     </Button>
   );
 }
@@ -50,6 +53,7 @@ export function Button({
   kind = 'secondary',
   value,
   disabled,
+  describedBy,
 }: {
   children: ReactNode;
   action: () => void;
@@ -57,9 +61,10 @@ export function Button({
   kind?: string;
   value?: string;
   disabled?: boolean;
+  describedBy?: string;
 }) {
   return (
-    <button type="button" className={kind} disabled={disabled} onClick={action} data-value={value}>
+    <button type="button" className={kind} disabled={disabled} onClick={action} data-value={value} aria-describedby={describedBy}>
       {icon && <Icon name={icon} />}
       {children}
     </button>

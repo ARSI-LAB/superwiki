@@ -1,5 +1,5 @@
 import { Assistant, AssistantLoadError } from './Assistant';
-import { bountyLoader, curatorLoader, settingsLoader, draftsLoader } from './loaders';
+import { activityLoader, curatorLoader, settingsLoader, draftsLoader } from './loaders';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, redirect, RouterProvider, useNavigate, useRouteError } from 'react-router-dom';
 import { api, errorText } from './model';
@@ -62,10 +62,10 @@ const router = createMemoryRouter([
       { path: 'settings', Component: Settings, loader: settingsLoader },
       { path: 'curator', Component: Curator, loader: curatorLoader },
       { path: 'drafts', Component: Drafts, loader: draftsLoader },
-      { path: 'bounties', Component: ActivityList, loader: bountyLoader },
-      ...['tasks', 'submissions', 'reviews'].map((path) => ({
+      ...['tasks', 'submissions', 'bounties', 'reviews'].map((path) => ({
         path,
         Component: ActivityList,
+        loader: activityLoader,
       })),
     ],
   },

@@ -7,11 +7,54 @@ import { Icon } from './Icon';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { ShareIndicator } from './ShareIndicator';
 
+const runningLabel = '本机运行中';
+const unavailableLabel = '暂无法读取本机状态';
+const automationRefreshMs = 2_000;
+
+function useAutomationStatus(home: Workspace) {
+  const dir = home.project?.dir;
+  const personal = home.project?.personal;
+  const repo = home.team?.repo;
+  const scope = JSON.stringify([dir, personal, repo]);
+  const [snapshot, setSnapshot] = useState<{ scope: string; assistant: string; curator: string }>();
+  useEffect(() => {
+    if (!dir && !repo) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const [assistant, curator] = await Promise.allSettled([
+        dir && personal ? api.assistant() : null,
+        repo ? api.status(repo) : null,
+      ]);
+      if (!active) return;
+      const next = {
+        scope,
+        assistant: assistant.status === 'rejected' ? unavailableLabel :
+          assistant.value?.running ? runningLabel :
+          assistant.value?.config.enabled ? '等待本机启动' :
+          assistant.value ? '本机已关闭' : '未设置个人目录',
+        curator: curator.status === 'rejected' ? unavailableLabel :
+          curator.value?.running ? runningLabel : '本机尚未运行',
+      };
+      setSnapshot(previous =>
+        previous?.scope === scope && previous.assistant === next.assistant && previous.curator === next.curator
+          ? previous : next,
+      );
+      timer = setTimeout(refresh, automationRefreshMs);
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [dir, personal, repo, scope]);
+  return snapshot?.scope === scope ? snapshot : undefined;
+}
+
 export function Shell() {
   const home = useLoaderData() as Workspace;
+  const automation = useAutomationStatus(home);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
+  const pane = useRef<HTMLElement>(null);
   const navigation = useNavigation();
   const [working, setWorking] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -55,6 +98,7 @@ export function Shell() {
   }, [notice]);
   useLayoutEffect(() => {
     if (previousPath.current !== '/' && previousPath.current !== pathname) {
+      if (pane.current) pane.current.scrollTop = 0;
       document.querySelector<HTMLElement>('main h1[tabindex]')?.focus({ preventScroll: true });
     }
     previousPath.current = pathname;
@@ -79,30 +123,36 @@ export function Shell() {
   const go = (path: string) => {
     void run(() => Promise.resolve(navigate(path)));
   };
-  const entry = (view: ProjectView, icon: string, count = 0) => (
-    <button
-      className="nav-item"
-      type="button"
-      data-act="nav"
-      data-value={view}
-      title={labels[view]}
-      aria-label={labels[view]}
-      onClick={() => go('/' + view)}
-      aria-current={pathname === '/' + view ? 'page' : undefined}
-      aria-description={
-        view === 'tasks' && count ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理' :
-        view === 'tasks' && tasks.stale ? '待办状态暂未更新' : undefined
-      }
-    >
-      <Icon name={icon} />
-      <span>{labels[view]}</span>
-      {count > 0 && (
-        <span className="nav-count" aria-hidden="true">
-          {count > 99 ? '99+' : count}
-        </span>
-      )}
-    </button>
-  );
+  const entry = (view: ProjectView, icon: string, count = 0) => {
+    const status = view === 'assistant' || view === 'curator' ? automation?.[view] : undefined;
+    return (
+      <button
+        className="nav-item"
+        type="button"
+        data-act="nav"
+        data-value={view}
+        title={status ? `${labels[view]}（${status}）` : labels[view]}
+        aria-label={labels[view]}
+        onClick={() => go('/' + view)}
+        aria-current={pathname === '/' + view ? 'page' : undefined}
+        aria-description={
+          view === 'tasks' && count ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理' :
+          view === 'tasks' && tasks.stale ? '待办状态暂未更新' : status
+        }
+      >
+        <Icon name={icon} />
+        <span>{labels[view]}</span>
+        {status && (
+          <span className="nav-status" data-running={status === runningLabel} aria-hidden="true" />
+        )}
+        {count > 0 && (
+          <span className="nav-count" aria-hidden="true">
+            {count > 99 ? '99+' : count}
+          </span>
+        )}
+      </button>
+    );
+  };
   const projectPage = pathname.slice(1) in labels;
   const windows = document.documentElement.classList.contains('windows');
   const brand = (
@@ -123,8 +173,8 @@ export function Shell() {
             }
           >
             {windows && brand}
-            <div className="workbench-tools flex items-center gap-2 shrink-0" ref={setTools} />
             {!windows && <ShareIndicator />}
+            <div className="workbench-tools flex items-center gap-2 shrink-0" ref={setTools} />
           </header>
           <aside>
             {!windows && brand}
@@ -154,6 +204,7 @@ export function Shell() {
                     </>
                   )}
                   {entry('reviews', 'reviews')}
+                  {entry('curator', 'git')}
                 </nav>
               )}
             </div>
@@ -162,7 +213,7 @@ export function Shell() {
             </nav>
             <ProjectSwitcher />
           </aside>
-          <main className="pane min-w-0 min-h-0 overflow-auto flex flex-col">
+          <main className="pane min-w-0 min-h-0 overflow-auto flex flex-col" ref={pane}>
             <div className="page">
               <Outlet />
             </div>

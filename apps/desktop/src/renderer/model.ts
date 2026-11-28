@@ -5,19 +5,19 @@ export const when = (t?: string | null) =>
   t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '尚无记录';
 export const base = (dir: string) => dir.split(/[/\\]/).filter(Boolean).at(-1) || dir;
 export const labels = {
-  home: '常用场景',
-  assistant: '项目自动化',
+  home: '首页',
+  assistant: '个人助手',
   tasks: '我的待办',
   drafts: '待分享',
   submissions: '我的投稿',
   editor: '编辑知识库',
   knowledge: '知识库',
-  bounties: '团队问答',
-  reviews: '待审阅',
-  curator: '投稿整理与问题跟进（Curator）',
+  bounties: '团队求证',
+  reviews: '审阅投稿',
+  curator: '团队助手',
   settings: '项目设置',
 };
-export const curatorOwnerHint = '建议每个项目只由一位维护者在一台电脑上启用 Curator，避免重复处理同一份投稿或提问。';
+export const curatorOwnerHint = '建议每个项目只由一位维护者在一台电脑上启用团队助手，避免重复处理同一份投稿或提问。';
 export const states: Record<string, string> = {
   submitted: '已提交',
   processing: '整理中',

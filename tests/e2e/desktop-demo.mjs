@@ -49,9 +49,7 @@ export async function exerciseDesktop(action, opts) {
     await page.locator('#loading').waitFor({ state: 'hidden', timeout: 120_000 });
   };
   const openCurator = async () => {
-    await button('项目设置').click();
-    await finish();
-    await button('投稿整理与问题跟进（Curator）').click();
+    await page.getByRole('navigation', { name: '团队知识' }).getByRole('button', { name: '团队助手', exact: true }).click();
     await finish();
   };
   const form = async (name) => {
@@ -107,7 +105,7 @@ export async function exerciseDesktop(action, opts) {
       assert.ok(output.prompt.includes(opts.repo));
       if (opts.start) {
         await openCurator();
-        await button('在本机启动 Curator').click();
+        await button('在本机启动团队助手').click();
         await page.getByText('正在运行', { exact: true }).waitFor({ timeout: 120_000 });
       }
       await shoot('admin-ready');
@@ -135,7 +133,7 @@ export async function exerciseDesktop(action, opts) {
       if (opts.project) await checkProject();
       if (action === 'start') {
         await openCurator();
-        if (await button('在本机启动 Curator').isVisible()) await button('在本机启动 Curator').click();
+        if (await button('在本机启动团队助手').isVisible()) await button('在本机启动团队助手').click();
         await page.getByText('正在运行', { exact: true }).waitFor();
         await shoot('curator-running');
       } else if (action === 'edit-publish') {
@@ -167,7 +165,7 @@ export async function exerciseDesktop(action, opts) {
         assert.match(output.url, /\/pull\/\d+$/);
         await shoot('draft-submitted');
       } else if (action === 'activity' || action === 'bounty') {
-        const section = action === 'bounty' ? '团队问答' : '我的投稿';
+        const section = action === 'bounty' ? '团队求证' : '我的投稿';
         await button(section).click();
         await waitHeading(section);
         await finish();

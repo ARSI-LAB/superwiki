@@ -63,7 +63,7 @@ export function checkBountyDecision(
   if (decision.action === 'related') {
     const numbers = new Set([...decision.reply.matchAll(/#(\d+)\b/g)].map((match) => Number(match[1])));
     if (!related.some((issue) => numbers.has(issue.number) || decision.reply.includes(issue.url)))
-      return unclaimed('当前答复尚未对应到仓库中可核验的相关 Bounty，需要核对关联问题。');
+      return unclaimed('当前答复尚未对应到仓库中可核验的相关团队提问，需要核对关联问题。');
   }
   return decision;
 }

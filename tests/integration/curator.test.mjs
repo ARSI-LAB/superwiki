@@ -428,7 +428,7 @@ test('同仓分支的投稿者身份与分支命名不匹配时，须维护者�
   assert.equal(f.state.proposalCount, 0);
   assert.equal(f.state.merged, false);
 });
-test('Bounty 陈述已回答或已关联时核对 Wiki 条目、Issue 号及目录中的负责人', async () => {
+test('团队提问已回答或已关联时核对 Wiki 条目、Issue 号及目录中的负责人', async () => {
   const { checkBountyDecision, discussion } = await import('../../packages/curator/dist/bounty.js');
   const pages = {
     'wiki/index.md': '# Wiki',

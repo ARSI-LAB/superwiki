@@ -84,9 +84,9 @@ export async function prepareReply(p: MemberPaths, number: number, login: string
   }
   const version = discussionVersion(detail);
   if ((await repliesAt(p))[number]?.version === version) return;
-  const items = await ask(p, '根据以下 Bounty 和讨论核对证据。返回一项，body 是给提问者的答复。说明实际验证、适用版本、必要时还缺什么。\n'
+  const items = await ask(p, '根据以下团队提问和讨论核对证据。返回一项，body 是给提问者的答复。说明实际验证、适用版本、必要时还缺什么。\n'
     + JSON.stringify(detail), signal);
-  if (items.length !== 1) throw Error('请重试，Codex 未返回一份 Bounty 答复。');
+  if (items.length !== 1) throw Error('请重试，Codex 未返回一份针对团队提问的答复。');
   signal.throwIfAborted();
   await changeReplies(p, async rows => {
     if (rows[number]?.version !== version) rows[number] = { number, title: detail.thread.title, url: detail.thread.url,
@@ -123,7 +123,7 @@ export async function reviewReply(p: MemberPaths, number: number, version: strin
       const detail = await assistantBounty(p.project.repo, number, login);
       const marker = '<!-- superwiki:member-reply ' + version + ' -->';
       if (!detail.comments.some(c => c.author?.login?.toLowerCase() === login && c.body.trimEnd().endsWith(marker))) {
-        if (!detail.eligible || discussionVersion(detail) !== version) throw Error('分派或讨论已变化，请重新检查 Bounty。');
+        if (!detail.eligible || discussionVersion(detail) !== version) throw Error('分派或讨论已变化，请重新检查团队提问。');
         await github(p.project.repo, ['issue','comment',String(number),'--body-file','-'], { input: body.trim() + '\n\n' + marker });
       }
     }

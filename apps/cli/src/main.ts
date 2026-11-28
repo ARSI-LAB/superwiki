@@ -14,14 +14,14 @@ const usage = `SuperWiki · 项目团队知识库
   superwiki preview <文件或 Skill 目录>                查看目标仓库和将分享的原文
   superwiki publish <文件或 Skill 目录>                确认将指定版本发布为投稿 PR
   superwiki share-profile                     确认分享本地个人首页并创建 PR
-  superwiki activity                          查看投稿和分派给我的 Bounty
+  superwiki activity                          查看投稿和分派给我的团队提问
   superwiki assistant enable|disable|status    开关或查看当前项目助手
   superwiki assistant configure               配置 --review-enabled on|off --frequency weekdays|daily|manual --time HH:MM
                                               --bounty-enabled on|off --bounty-mode poll|webhook|off --poll-minutes N --port N
                                               Webhook 密钥从 SUPERWIKI_MEMBER_WEBHOOK_SECRET 读取
   superwiki assistant reply --issue N --revision 版本 --body-file 文件
-                                              确认发送预览后的 Bounty 回复
-  superwiki assistant review|scan             单次整理经验或检查 Bounty（无需开启常驻助手）
+                                              确认发送预览后的团队提问回复
+  superwiki assistant review|scan             单次整理经验或检查团队提问（无需开启常驻助手）
   superwiki curator run [--repo owner/repo]   启动本机独立 Curator
   superwiki curator status [--repo owner/repo]
   superwiki curator run --once --repo owner/repo

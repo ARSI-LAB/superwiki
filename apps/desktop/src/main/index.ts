@@ -12,6 +12,8 @@ import { hasAssistantTray, updateAssistantTray } from './assistant-tray.js';
 import { emptySettings, findTeam, readSettings, remember, removeProject, select, workspace, type Settings } from './settings.js';
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
+const backgroundTest = process.env.SUPERWIKI_TEST_BACKGROUND === '1';
+if (backgroundTest && process.platform === 'darwin') app.setActivationPolicy('accessory');
 const page = path.join(dist, '../renderer', 'index.html');
 const devServer = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
   ? new URL(process.env.ELECTRON_RENDERER_URL) : null;
@@ -446,10 +448,13 @@ function register() {
 }
 async function openWindow() {
   if (!window) await createWindow();
+  if (backgroundTest) return;
   window?.show(); window?.focus();
 }
 async function createWindow() {
   window = new BrowserWindow({
+    show: !backgroundTest,
+    focusable: !backgroundTest,
     width: 1150,
     height: 800,
     minWidth: 760,
@@ -459,6 +464,7 @@ async function createWindow() {
     titleBarStyle: process.platform === 'win32' ? 'hidden' : process.platform === 'darwin' ? 'hiddenInset' : 'default',
     titleBarOverlay: process.platform === 'win32' && { color: '#eef0f5', symbolColor: '#222936', height: 40 },
     webPreferences: {
+      backgroundThrottling: !backgroundTest,
       preload: path.join(dist, '../preload/preload.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -513,8 +519,8 @@ else {
     for (const team of settings.teams) for (const dir of team.dirs)
       void verifySelection({ repo: team.repo, dir }).then(async () => {
         if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
-          await resumeMember(dir);
-          await updateAssistantTray(dir, team.repo, true, openWindow);
+          const enabled = await resumeMember(dir);
+          await updateAssistantTray(dir, team.repo, enabled, openWindow);
         }
       }).catch(error => console.warn('助手未恢复', String(error)));
     register();
