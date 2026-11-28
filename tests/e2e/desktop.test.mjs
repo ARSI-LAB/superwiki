@@ -21,12 +21,6 @@ test(
     const openApps = new Set();
     let curatorPid;
     t.after(async () => {
-      for (const app of openApps) {
-        await app.evaluate(({ BrowserWindow }) => {
-          for (const window of BrowserWindow.getAllWindows()) window.destroy();
-        }).catch(() => {});
-        await app.close().catch(() => {});
-      }
       if (curatorPid) {
         try {
           process.kill(curatorPid, 'SIGTERM');
@@ -41,6 +35,12 @@ test(
           }
           await delay(100);
         }
+      }
+      for (const app of openApps) {
+        await app.evaluate(({ BrowserWindow }) => {
+          for (const window of BrowserWindow.getAllWindows()) window.destroy();
+        }).catch(() => {});
+        await app.close().catch(() => {});
       }
       await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
     });
@@ -735,11 +735,23 @@ test(
     });
     const last = diskVersion + '关闭前最后一次编辑。\n';
     await editor.fill(last);
-    const closed = app.waitForEvent('close', { timeout: 10_000 });
+    const mainPid = await app.evaluate(() => process.pid);
     await app.evaluate(({ BrowserWindow }) => {
       setImmediate(() => BrowserWindow.getAllWindows()[0].close());
     });
-    await closed;
+    // Playwright waits for its launcher's stdio to close. On Windows a detached
+    // Curator can retain those pipes after the desktop process has exited.
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try { process.kill(mainPid, 0); }
+      catch (error) {
+        if (error.code === 'ESRCH') break;
+        throw error;
+      }
+      assert.ok(Date.now() < deadline, '关闭窗口后 Electron 主进程仍在运行');
+      await delay(50);
+    }
+    openApps.delete(app);
     assert.equal(await readFile(draft, 'utf8'), last);
     assert.doesNotThrow(() => process.kill(curatorPid, 0), '窗口关闭后 Curator 仍独立运行');
 
