@@ -32,7 +32,7 @@ const paths: Record<string, string[]> = {
 
 export function Icon({ name }: { name: string }) {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="app-icon" viewBox="0 0 24 24" aria-hidden="true">
       {(name === 'toggleOn' || name === 'toggleOff') && (
         <>
           <rect x="2" y="6" width="20" height="12" rx="6" />

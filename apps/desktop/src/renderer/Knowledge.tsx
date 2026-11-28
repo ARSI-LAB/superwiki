@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
-import { Button, CopyPrompt, Empty, External, Heading } from './ui';
+import { Button, CopyPrompt, Empty, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
@@ -13,7 +13,7 @@ interface Folder {
   files: Article[];
 }
 const order = new Intl.Collator('zh-CN', { numeric: true });
-const lookupPrompt = '请用 SuperWiki 查一下团队里有没有适用于当前任务的做法。告诉我哪条经验适用、为什么，并附上来源。如果没有找到，也请说明你查过哪些条目。';
+const lookupPrompt = '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。结合当前条件说明哪条经验适用，并附上该版本的 Wiki 条目链接；没有找到就说明查过哪里、还缺什么依据。';
 function buildTree(entries: Article[]) {
   const root: Folder = { folders: new Map(), files: [] };
   for (const entry of entries) {
@@ -260,8 +260,8 @@ export function Knowledge() {
         )}
       <div className="knowledge-header">
         <Heading title="知识库">
-          <div className={'sync-status meta ' + (snapshot.stale ? 'warning' : 'synced')}>
-            <span>{snapshot.stale ? '离线快照' : '已同步'}</span>
+          <div className="sync-status meta">
+            <Status tone={snapshot.stale ? 'warning' : 'success'}>{snapshot.stale ? '离线快照' : '已同步'}</Status>
             <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
           </div>
         </Heading>
@@ -295,9 +295,9 @@ export function Knowledge() {
           </section>
         </div>
       ) : (
-        <Empty title={term ? '没有匹配的条目' : '还没有知识条目'} hint="你可以向团队提问，说明遇到的问题和已查过的资料。">
+        <Empty icon={term ? 'search' : 'book'} title={term ? '没有匹配的条目' : '还没有知识条目'} hint="你可以向团队提问，说明遇到的问题和已查过的资料。">
           {term && <Button action={() => setQuery('')}>清除搜索</Button>}
-          <AskTeam search={query} />
+          <AskTeam search={query} kind="primary" />
         </Empty>
       )}
     </>

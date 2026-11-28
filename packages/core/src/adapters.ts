@@ -64,8 +64,10 @@ export function assetsRoot() {
   return resolve(process.env.SUPERWIKI_ASSETS_DIR || process.env.SUPERWIKI_ASSETS || fileURLToPath(new URL('../../../assets/', import.meta.url)));
 }
 
-export function memberPrompt(repo: string, guide = process.env.SUPERWIKI_INSTALL_URL || 'https://github.com/leeif/superwiki#安装') {
+export function memberPrompt(repo: string, guide = process.env.SUPERWIKI_INSTALL_URL) {
   const url = repoURL(repo);
+  if (!guide) return `请读取团队知识库 ${url} 首页「开始使用」中的安装步骤，按指定构建安装 CLI，再在当前代码项目执行 superwiki join ${url}。`;
+  if (!/^https:\/\/[^\s]+$/.test(guide)) throw new Error('安装指南需要有效的 HTTPS 地址。');
   return `请在当前代码项目里帮我安装并配置 SuperWiki。\n\n官方安装说明：${guide}\n团队知识库：${url}\n\n先确认当前代码项目目录，按官方说明安装或复用 SuperWiki CLI，检查 GitHub 登录。然后执行 superwiki join ${url}，绑定知识库、安装成员 Skill 并完成首次同步。\n\n验证 Skill 已安装且能读取同步后的 Wiki 索引。告诉我项目目录、本地个人目录、绑定的知识库和同步到的 Git 版本。需要登录或授权时说明具体步骤。本次只配置成员接入。`;
 }
 

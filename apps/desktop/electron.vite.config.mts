@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { cp } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig } from 'electron-vite';
@@ -33,6 +34,9 @@ export default defineConfig({
       {
         name: 'superwiki-distribution-assets',
         async writeBundle() {
+          execFileSync(process.execPath, [
+            path.join(root, 'apps/cli/scripts/build.mjs'), path.join(dist, 'main/cli'),
+          ]);
           for (const item of ['wiki-template', 'skills/superwiki', 'curator']) {
             await cp(path.join(root, 'assets', item), path.join(dist, 'main/assets', item), {
               recursive: true,

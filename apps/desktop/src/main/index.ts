@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import * as core from '@superwiki/core';
-import { startCurator, curatorStatus } from '@superwiki/curator';
+import { startCurator, curatorStatus, configureCurator, controlCurator } from '@superwiki/curator';
 import type { PublishedPreview } from '../shared.js';
 import { readSettings, type Settings } from './settings.js';
 
@@ -17,6 +17,7 @@ const devServer = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
 if (devServer && (devServer.protocol !== 'http:' || devServer.hostname !== '127.0.0.1'))
   throw Error('开发窗口只允许连接本机 Vite 服务。');
 const pageUrl = devServer?.href ?? pathToFileURL(page).href;
+process.env.SUPERWIKI_CLI_ROOT ??= path.join(dist, 'cli');
 process.env.SUPERWIKI_ASSETS_DIR ??= path.join(dist, 'assets');
 process.env.SUPERWIKI_CURATOR_ENTRY ??= path.join(dist, 'curator.mjs');
 if (process.env.SUPERWIKI_DESKTOP_DATA)
@@ -235,6 +236,8 @@ function register() {
   }));
   bind('reviews', () => core.listReviews(allowedTeam(settings.team?.repo ?? '')));
   bind('start', (repo) => startCurator(allowedTeam(repo)));
+  bind('configure-curator', (repo, config) => configureCurator(allowedTeam(repo), config));
+  bind('control-curator', (repo, command) => controlCurator(allowedTeam(repo), command));
   bind('status', (repo) => curatorStatus(allowedTeam(repo)));
   bind('member-prompt', currentPrompt);
   bind('copy-draft-text', (body: string) => clipboard.writeText(body));

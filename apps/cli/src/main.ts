@@ -1,11 +1,13 @@
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { init, join, sync, preview, publish, listActivity, getProject, shareProfile } from '@superwiki/core'
+import { init, join, sync, previewForPublish, publish, listActivity, getProject, shareProfile } from '@superwiki/core'
 import { curatorStatus, startCurator, runCurator } from '@superwiki/curator'
 
 const usage = `SuperWiki · 项目团队知识库
 
   superwiki init <owner/repo>                 初始化一个空的团队 Wiki 仓库
+  superwiki init <owner/repo> --update-cli    将团队首页的固定安装包更新为本机构建
   superwiki join <owner/repo>                 绑定当前代码项目，安装 Skill 并同步
   superwiki sync                              刷新可检索的正式知识快照
   superwiki preview <文件或 Skill 目录>                查看目标仓库和将分享的原文
@@ -50,22 +52,23 @@ export async function main(args: string[]): Promise<void> {
   const { values, positionals: words } = parseArgs({
     args, allowPositionals: true, options: {
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
-      json: { type: 'boolean' }, project: { type: 'string' }, repo: { type: 'string' }, once: { type: 'boolean' }
+      'update-cli': { type: 'boolean' }, json: { type: 'boolean' }, project: { type: 'string' }, repo: { type: 'string' }, once: { type: 'boolean' }
     }
   })
   if (values.help || (!words.length && !values.version)) { console.log(usage); return }
-  if (values.version) { console.log('0.2.0'); return }
+  if (values.version) { console.log(JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version); return }
   const [command, target, ...extra] = words
   const project = path.resolve(values.project ?? '.')
   if (extra.length) throw new Error('参数过多。使用 superwiki --help 查看用法。')
   if (command !== 'curator' && (values.once || values.repo)) throw new Error('--once 和 --repo 仅用于 curator。')
+  if (values['update-cli'] && command !== 'init') throw new Error('--update-cli 仅用于 init。')
   let result: unknown
   switch (command) {
     case 'init': case 'join': case 'preview': case 'publish':
       if (!target) throw new Error(`缺少 ${command} 的${['init','join'].includes(command) ? '仓库地址' : '草稿文件'}。`)
-      if (command === 'init') result = await init(target)
+      if (command === 'init') result = await init(target, values['update-cli'])
       if (command === 'join') result = await join(project, target)
-      if (command === 'preview') result = await preview(project, target)
+      if (command === 'preview') result = await previewForPublish(project, target)
       if (command === 'publish') result = await publish(project, target)
       break
     case 'share-profile':

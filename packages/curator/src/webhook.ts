@@ -1,13 +1,14 @@
 import { createServer } from 'node:http';
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Kind } from './state.js';
+import type { Delivery, Kind } from './state.js';
 
 export function signed(secret: string, body: Buffer, header: string | undefined) {
   if (!secret || !header || !/^sha256=[a-f0-9]{64}$/.test(header)) return false;
   const actual = createHmac('sha256', secret).update(body).digest();
   return timingSafeEqual(actual, Buffer.from(header.slice(7), 'hex'));
 }
-export function webhook(repo: string, secret: string, deliver: (kind: Kind, number: number) => void) {
+export function webhook(repo: string, secret: string, deliver: (kind: Kind, number: number) => void,
+  received?: (delivery: Delivery) => Promise<void>) {
   if (!secret) throw new Error('Webhook 必须配置签名密钥');
   return createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/github') {
@@ -36,6 +37,11 @@ export function webhook(repo: string, secret: string, deliver: (kind: Kind, numb
         return;
       }
       const event = req.headers['x-github-event'];
+      if (typeof event !== 'string' || !event) {
+        res.writeHead(400).end();
+        return;
+      }
+      const id = req.headers['x-github-delivery'];
       const kind =
         event === 'pull_request'
           ? 'submission'
@@ -45,6 +51,12 @@ export function webhook(repo: string, secret: string, deliver: (kind: Kind, numb
               : 'bounty'
             : undefined;
       const n = payload.pull_request?.number ?? payload.issue?.number;
+      try {
+        await received?.({ event, id: typeof id === 'string' ? id : undefined, at: new Date().toISOString() });
+      } catch {
+        res.writeHead(500).end();
+        return;
+      }
       if (kind && Number.isSafeInteger(n) && n > 0) deliver(kind, n);
       res.writeHead(202).end();
     } catch {

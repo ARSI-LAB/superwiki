@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { appendFile, cp, mkdir, readFile, readdir } from 'node:fs/promises';
 import { dirname, join as pathJoin, resolve } from 'node:path';
-import { assetsRoot, command, commitIdentity, currentLogin, defaultHead, git, github, memberPrompt, repoSlug, repoURL } from './adapters.js';
+import { assetsRoot, command, commitIdentity, currentLogin, defaultHead, git, gitBytes, github, memberPrompt, repoSlug, repoURL } from './adapters.js';
 import { cached, checkFormat, syncBound } from './knowledge.js';
 import { atomicWrite, binding, checked, local, locked, maybeRead, projectRoot, readJson, scratch, skillRelative, writeJson, type Project } from './local.js';
 
+import { installerFile, installerPrompt, writeInstaller } from './installer.js';
 import { prepareMember } from './member-profile.js';
 
 const labels = [
@@ -13,13 +14,27 @@ const labels = [
   ['superwiki-review', 'C07923', '需要维护者审阅的知识变更'],
 ];
 
+function onboardingBlock(readme: string) {
+  const section = readme.split(/^## 开始使用[ \t]*\r?$/m)[1]?.split(/^## /m)[0] ?? '';
+  return /^`{3}text\r?\n([\s\S]*?)\r?\n`{3}(?:\r?$)/m.exec(section)?.[1] ?? '';
+}
+
+function isLegacyPrompt(repo: string, block: string) {
+  const slug = /^团队知识库：https:\/\/github\.com\/([^\s]+)\s*$/m.exec(block)?.[1];
+  return slug?.toLowerCase() === repo.toLowerCase() &&
+    block.replaceAll('\r\n', '\n') === memberPrompt(slug, 'https://github.com/leeif/superwiki#安装');
+}
+
 async function promptAtCommit(repo: string, checkout: string, commit: string): Promise<string> {
   try {
-    const readme = await git(checkout, ['show', commit + ':README.md']);
-    const section = readme.split(/^## 开始使用[ \t]*\r?$/m)[1]?.split(/^## /m)[0] ?? '';
-    const block = /^`{3}text\r?\n([\s\S]*?)\r?\n`{3}(?:\r?$)/m.exec(section)?.[1] ?? '';
+    const block = onboardingBlock(await git(checkout, ['show', commit + ':README.md']));
     const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1] ?? '';
     const guide = /^官方安装说明：[ \t]*(https:\/\/\S+)\s*$/m.exec(block)?.[1];
+    const version = /^CLI 版本：(\S+)\s*$/m.exec(block)?.[1];
+    if (version && repoSlug(target).toLowerCase() === repo.toLowerCase()) {
+      const blob = await git(checkout, ['rev-parse', commit + ':' + installerFile]);
+      return installerPrompt(repo, version, blob);
+    }
     if (guide && new URL(guide).protocol === 'https:' && repoSlug(target).toLowerCase() === repo.toLowerCase()) return memberPrompt(repo, guide);
   } catch { /* The team can edit its README or replace the onboarding section. */ }
   return memberPrompt(repo);
@@ -31,7 +46,7 @@ export async function projectPrompt(projectDir: string): Promise<string> {
   return snapshot ? promptAtCommit(p.repo, await local(p, 'wiki-git'), snapshot.commit) : memberPrompt(p.repo);
 }
 
-export async function init(input: string) {
+export async function init(input: string, updateCli = false) {
   const repo = repoSlug(input);
   const url = repoURL(repo);
   const details = JSON.parse(await github(repo, ['repo','view',repo,'--json','isEmpty,hasIssuesEnabled,defaultBranchRef']));
@@ -45,16 +60,37 @@ export async function init(input: string) {
       await git(dir, ['fetch','--depth=1','origin','refs/heads/' + name]);
       await checkFormat(dir, 'FETCH_HEAD');
       await git(dir, ['cat-file','-e','FETCH_HEAD:wiki/index.md']);
-      return { branch: name, prompt: await promptAtCommit(repo, dir, 'FETCH_HEAD') };
+      const readme = (await gitBytes(dir, ['show', 'FETCH_HEAD:README.md']).catch(() => Buffer.alloc(0))).toString();
+      const block = onboardingBlock(readme);
+      const published = await promptAtCommit(repo, dir, 'FETCH_HEAD');
+      const legacy = isLegacyPrompt(repo, block);
+      const pinned = /^安装包 Git blob：([a-f0-9]{40,64})$/m.exec(block)?.[1];
+      if (!legacy && !updateCli) return { branch: name, prompt: published };
+      if (!legacy && (!pinned || !published.includes('安装包 Git blob：' + pinned)))
+        throw new Error('首页使用自定义安装说明，请维护者核对后更新。');
+      const previous = await git(dir, ['ls-tree', 'FETCH_HEAD', '--', installerFile]);
+      if (previous && previous !== '100644 blob ' + pinned + '\t' + installerFile)
+        throw new Error('现有安装包与首页记录不一致，请维护者核对 ' + installerFile);
+      const prompt = await writeInstaller(dir, repo);
+      if (block.replaceAll('\r\n', '\n') === prompt) return { branch: name, prompt };
+      await git(dir, ['read-tree', 'FETCH_HEAD']);
+      await git(dir, ['update-ref', 'HEAD', 'FETCH_HEAD']);
+      await atomicWrite(pathJoin(dir, 'README.md'), readme.replace(block, () => prompt));
+      await git(dir, ['add', '--force', '--', 'README.md', installerFile]);
+      await commitIdentity(dir, await currentLogin());
+      await git(dir, ['commit', '-m', '更新成员 CLI 安装说明和团队安装包']);
+      await git(dir, ['push', 'origin', 'HEAD:refs/heads/' + name]);
+      return { branch: name, prompt };
     }
-    const prompt = memberPrompt(repo);
+    const customGuide = process.env.SUPERWIKI_INSTALL_URL;
+    const prompt = customGuide ? memberPrompt(repo, customGuide) : await writeInstaller(dir, repo);
     const name: string = details.defaultBranchRef?.name || 'main';
     await git(dir, ['check-ref-format','refs/heads/' + name]);
     await git(dir, ['symbolic-ref','HEAD','refs/heads/' + name]);
     await cp(pathJoin(assetsRoot(), 'wiki-template'), dir, { recursive: true });
     await atomicWrite(pathJoin(dir, 'README.md'), '# 团队知识库\n\n[阅读正式知识](wiki/index.md)\n\n## 开始使用\n\n在你的代码项目里打开 Agent，复制以下文字。\n\n```text\n' + prompt + '\n```\n');
     await commitIdentity(dir, await currentLogin());
-    await git(dir, ['add','--','.github','wiki','templates','superwiki.json','README.md']);
+    await git(dir, ['add','--','.github','wiki','templates','superwiki.json','README.md', ...(customGuide ? [] : [installerFile])]);
     await git(dir, ['commit','-m','初始化团队 Wiki']);
     await git(dir, ['push','origin','HEAD:refs/heads/' + name]);
     return { branch: name, prompt };

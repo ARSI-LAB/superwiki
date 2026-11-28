@@ -2,7 +2,7 @@ export { isMemberInbox, memberInbox, validWikiSegment } from './wiki-format.js';
 export { assetsRoot, command, currentLogin, git, gitBytes, github, memberPrompt, repoSlug, repoURL } from './adapters.js';
 export { init, createWiki, join, projectPrompt } from './workspace.js';
 export { sync, listKnowledge, getProject, readWikiTree, InvalidWikiTree } from './knowledge.js';
-export { listDrafts, readDraft, saveDraft, preview } from './drafts.js';
+export { listDrafts, readDraft, saveDraft, preview, previewForPublish } from './drafts.js';
 export { publish } from './submissions.js';
 export { listActivity, listBounties, listReviews, createBounty, type TeamQuestion } from './activity.js';
 export type { Snapshot } from './knowledge.js';

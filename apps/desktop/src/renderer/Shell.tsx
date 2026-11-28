@@ -10,6 +10,7 @@ export function Shell() {
   const team = home.team?.repo ?? home.project?.repo;
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const previousPath = useRef(pathname);
   const navigation = useNavigation();
   const [working, setWorking] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -47,7 +48,10 @@ export function Shell() {
     return () => clearTimeout(timer);
   }, [notice]);
   useLayoutEffect(() => {
-    document.querySelector<HTMLElement>('.heading h1')?.focus({ preventScroll: true });
+    if (previousPath.current !== '/' && previousPath.current !== pathname) {
+      document.querySelector<HTMLElement>('main h1[tabindex]')?.focus({ preventScroll: true });
+    }
+    previousPath.current = pathname;
   }, [pathname]);
 
   async function run(task: () => Promise<unknown>, saveFirst = true) {
@@ -124,6 +128,7 @@ export function Shell() {
               <span className="mark">
                 <Icon name="brand" />
               </span>
+              <strong>SuperWiki</strong>
             </div>
             <div className="sidebar-navigation">
               {home.project && (

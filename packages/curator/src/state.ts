@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path';
 import { mkdir, readFile, rename, writeFile, open, stat, unlink } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 
+import type { Mode, PublicConfig } from './config.js';
+
 export type Kind = 'submission' | 'bounty';
 export interface Result {
   kind: Kind;
@@ -18,10 +20,19 @@ export interface Status {
   running: boolean;
   pid?: number;
   startedAt?: string;
+  config: PublicConfig;
+  activeMode?: Mode;
+  listenPort?: number;
+  delivery?: Delivery;
   lastPollAt?: string;
   lastError?: string;
   recent: Result[];
   logFile: string;
+}
+export interface Delivery {
+  event: string;
+  id?: string;
+  at: string;
 }
 export interface Options {
   stateDir?: string;
@@ -35,6 +46,8 @@ export function paths(repo: string, opts: Options) {
   );
   return {
     root,
+    config: join(root, 'config.json'),
+    delivery: join(root, 'delivery.json'),
     log: join(root, 'curator.log'),
     status: join(root, 'status.json'),
     lock: join(root, 'process.lock'),
@@ -59,6 +72,7 @@ export async function storeJson(file: string, value: unknown) {
   await rename(tmp, file);
 }
 interface Owner {
+  configuring?: boolean;
   pid: number;
   token: string;
   startedAt: string;
@@ -82,13 +96,13 @@ export async function owner(file: string) {
   }
 }
 // Exclusive creation also covers simultaneous starts by CLI and Electron.
-export async function acquire(file: string) {
+export async function acquire(file: string, configuring = false) {
   const token = randomUUID();
   for (let attempt = 0; attempt < 15; attempt++) {
     try {
       const fh = await open(file, 'wx', 0o600);
       try {
-        await fh.writeFile(JSON.stringify({ token, pid: process.pid, startedAt: new Date().toISOString() }));
+        await fh.writeFile(JSON.stringify({ token, configuring, pid: process.pid, startedAt: new Date().toISOString() }));
       } finally {
         await fh.close();
       }
@@ -97,7 +111,12 @@ export async function acquire(file: string) {
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (await owner(file)) return;
+      const current = await owner(file);
+      if (current?.configuring) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        continue;
+      }
+      if (current) return;
       try {
         const info = await stat(file);
         if (Date.now() - info.mtimeMs >= 1200) await unlink(file);

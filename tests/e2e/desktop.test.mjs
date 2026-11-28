@@ -160,6 +160,27 @@ test(
     await page.getByText('没有匹配的条目').waitFor();
     await button('向团队提问').click();
     const questionDialog = page.getByRole('dialog', { name: '向团队提问' });
+    // The search empty state is centered. Its form must keep its own alignment
+    // and expose the submit button even at the minimum desktop window size.
+    const initialSize = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      const size = window.getContentSize();
+      window.setContentSize(760, 520);
+      return size;
+    });
+    try {
+      await page.waitForFunction(() => innerWidth === 760);
+      const title = questionDialog.getByLabel('问题标题');
+      assert.notEqual(await title.evaluate(field => getComputedStyle(field.parentElement).textAlign), 'center');
+      assert.ok(await questionDialog.getByRole('button', { name: '提交团队问题' }).evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+      }));
+    } finally {
+      await app.evaluate(({ BrowserWindow }, [width, height]) => {
+        BrowserWindow.getAllWindows()[0].setContentSize(width, height);
+      }, initialSize);
+    }
     const checked = await questionDialog.getByLabel('已查阅的知识').inputValue();
     assert.ok(checked.includes(missing));
     await questionDialog.getByRole('button', { name: '取消' }).click();
@@ -433,6 +454,49 @@ test(
     assert.equal(await page.getByRole('button', { name: /切换项目|加入本地代码项目|创建团队知识库|加入已有知识库/ }).count(), 0);
     const curatorHost = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
     await writeFile(env.GH_STATE, JSON.stringify({ ...curatorHost, viewerPermission: 'WRITE' }));
+    await t.test('管理员可保存 Webhook 配置、验证投递并切回轮询', async () => {
+      const { createServer } = await import('node:net');
+      const { createHmac } = await import('node:crypto');
+      const probe = createServer();
+      await new Promise((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
+      const { port } = probe.address();
+      await new Promise(resolve => probe.close(resolve));
+
+      const mode = page.getByLabel('触发方式');
+      assert.equal(await mode.inputValue(), 'poll');
+      await mode.selectOption('webhook');
+      await page.getByLabel('公网 HTTPS 回调地址').fill('https://wiki.example.org/github');
+      await page.getByLabel('本机监听端口').fill(String(port));
+      const secret = 'desktop-test-key';
+      await page.getByLabel('签名密钥').fill(secret);
+      await button('保存配置').click();
+      await ready();
+      await button('项目设置').click();
+      await page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
+      await ready();
+      await button('Curator').click();
+      await ready();
+      assert.equal(await mode.inputValue(), 'webhook');
+      assert.equal(await page.getByLabel('签名密钥').inputValue(), '');
+      await button('启动本机 Curator').click();
+      await page.getByText('等待首次签名投递（含 ping）').waitFor();
+      curatorPid = (await page.evaluate(repo => window.superwiki.status(repo), repo)).pid;
+      const body = JSON.stringify({ repository: { full_name: repo } });
+      const response = await fetch('http://127.0.0.1:' + port + '/github', {
+        method: 'POST', body, headers: {
+          'x-github-event': 'ping', 'x-github-delivery': 'desktop-ping',
+          'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'),
+        },
+      });
+      assert.equal(response.status, 202);
+      await page.getByText('desktop-ping', { exact: true }).waitFor();
+      await page.getByText(/连接已验证 · ping/).waitFor();
+      await button('立即补扫').click();
+      await ready();
+      await button('停止本机 Curator').click();
+      await button('启动本机 Curator').waitFor();
+      await mode.selectOption('poll');
+    });
     await button('启动本机 Curator').click();
     await ready();
     await page.getByText('正在运行', { exact: true }).waitFor();

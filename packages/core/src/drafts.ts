@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { atomicWrite, binding, checked, local, readJson, type Project } from './local.js';
+import { atomicWrite, binding, checked, local, locked, readJson, writeJson, type Project } from './local.js';
 import type { Submission } from './submissions.js';
 import { validWikiSegment } from './wiki-format.js';
 
@@ -119,4 +119,17 @@ export async function readSelection(p: Project, input: string) {
 }
 export async function preview(projectDir: string, file: string) {
   return (await readSelection(await binding(projectDir), file)).preview;
+}
+
+/** Remember the exact selection shown by this CLI invocation, across processes. */
+export async function previewForPublish(projectDir: string, file: string) {
+  const project = await binding(projectDir);
+  const path = await draftPath(project, file);
+  const key = submissionKey(path.id, path.inboxLogin);
+  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+    const { preview } = await readSelection(project, file);
+    const { repo, file: selected, hash } = preview;
+    await writeJson(await local(project, 'state/previews', key + '.json'), { repo, file: selected, hash });
+    return preview;
+  });
 }

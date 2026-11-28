@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
 import { api } from './model';
@@ -14,14 +15,21 @@ export function Heading({ title, desc, children }: { title: string; desc?: strin
     </header>
   );
 }
-export function Empty({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
+export function Empty({ title, hint, icon, children }: { title: string; hint: string; icon: string; children?: ReactNode }) {
   return (
     <div className="empty">
+      <span className="empty-symbol"><Icon name={icon} /></span>
       <h2>{title}</h2>
       <p>{hint}</p>
       {children && <div className="empty-actions actions">{children}</div>}
     </div>
   );
+}
+export function Status({ children, tone = 'neutral' }: {
+  children: ReactNode;
+  tone?: 'neutral' | 'success' | 'warning';
+}) {
+  return <span className="status" data-tone={tone}>{children}</span>;
 }
 export function CopyPrompt({ text, kind = 'primary' }: { text: string; kind?: 'primary' | 'secondary' }) {
   const { run } = useWorkbench();
@@ -71,21 +79,31 @@ export function Refresh({ to }: { to: string }) {
     </Button>
   );
 }
-export function Modal({ title, children, close, preventCancel }: { title: string; children: ReactNode; close(): void; preventCancel?: boolean }) {
+export function Modal({ title, children, actions, close, preventCancel }: {
+  title: string;
+  children: ReactNode;
+  actions: ReactNode;
+  close(): void;
+  preventCancel?: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { error } = useWorkbench();
   useLayoutEffect(() => {
-    dialog.current?.showModal();
+    const node = dialog.current;
+    node?.showModal();
+    return () => node?.close();
   }, []);
-  return (
+  return createPortal(
     <dialog ref={dialog} aria-labelledby="modal-heading" onClose={close} onCancel={event => { if (preventCancel) event.preventDefault(); }}>
       <div className="modal">
         <h2 id="modal-heading">{title}</h2>
-        {children}
-        <div className="message error" role="alert">
-          {error}
-        </div>
+        <div className="modal-body">{children}</div>
+        <footer className="modal-footer">
+          {error && <div className="message error" role="alert">{error}</div>}
+          <div className="actions end">{actions}</div>
+        </footer>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

@@ -216,7 +216,7 @@ export function WikiEditor() {
       style={exploring ? { gridTemplateColumns: explorerWidth + 'px minmax(0,1fr)' } : undefined}
       className={'ide' + (!exploring ? ' explorer-hidden' : '')}
     >
-      <h1 className="sr-only">编辑知识库</h1>
+      <h1 className="sr-only" tabIndex={-1}>编辑知识库</h1>
       {tools &&
         createPortal(
           <label className="workbench-search">
@@ -479,7 +479,7 @@ export function WikiEditor() {
                       <Tool label="关闭预览" icon="close" action={() => setPreview(false)} />
                     </div>
                     <div
-                      className="ide-prose"
+                      className="markdown ide-prose"
                       onClick={(e) => {
                         const link = (e.target as Element).closest('a');
                         if (!link) return;
@@ -538,6 +538,14 @@ export function WikiEditor() {
         <Modal
           title={{ new: '新建文件', move: '移动或重命名', remove: '删除文件' }[action]}
           close={() => setAction(null)}
+          actions={
+            <>
+              <Button action={() => setAction(null)}>取消</Button>
+              <Button kind={action === 'remove' ? 'destructive' : 'primary'} action={applyFileAction}>
+                {action === 'remove' ? '确认删除' : '保存文件路径'}
+              </Button>
+            </>
+          }
         >
           {action === 'remove' ? (
             <p>从工作区删除 {path}？此改动会列入 PR 差异。</p>
@@ -547,12 +555,6 @@ export function WikiEditor() {
               <input autoFocus value={destination} onChange={(e) => setDestination(e.target.value)} />
             </label>
           )}
-          <div className="actions end">
-            <Button action={() => setAction(null)}>取消</Button>
-            <Button kind="primary" action={applyFileAction}>
-              {action === 'remove' ? '确认删除' : '保存文件路径'}
-            </Button>
-          </div>
         </Modal>
       )}
     </div>

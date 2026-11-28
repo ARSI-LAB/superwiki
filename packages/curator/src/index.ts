@@ -1,6 +1,8 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { open, readdir } from 'node:fs/promises';
+import { mkdir, open, readdir, rm, writeFile } from 'node:fs/promises';
+import { watch, unlinkSync, type FSWatcher } from 'node:fs';
+import { publicConfig, readConfig, saveConfig, validateWebhook, type Config } from './config.js';
 import { spawn } from 'node:child_process';
 import { repoSlug } from '@superwiki/core';
 import { processItem } from './process-item.js';
@@ -12,6 +14,7 @@ import {
   paths,
   readJson,
   storeJson,
+  type Delivery,
   type Kind,
   type Options,
   type Result,
@@ -20,6 +23,7 @@ import {
 import { makeHost } from './github.js';
 import { webhook } from './webhook.js';
 
+export type { Config as CuratorConfig } from './config.js';
 export { processItem } from './process-item.js';
 export { signed, webhook } from './webhook.js';
 export type { Options as CuratorOptions, Result as CuratorResult, Status as CuratorStatus } from './state.js';
@@ -27,16 +31,50 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 export async function curatorStatus(repoInput: string, opts: Options = {}): Promise<Status> {
   const repo = repoSlug(repoInput);
   const dir = paths(repo, opts);
-  const [lock, snapshot] = await Promise.all([owner(dir.lock), readJson<Status>(dir.status)]);
-  const status: Status = { repo, running: Boolean(lock), logFile: dir.log, recent: snapshot?.recent ?? [] };
-  if (lock) {
+  const [lock, snapshot, config, receipt] = await Promise.all([
+    owner(dir.lock), readJson<Status>(dir.status), readConfig(dir.config),
+    readJson<{ startedAt: string; delivery: Delivery }>(dir.delivery),
+  ]);
+  const status: Status = { repo, running: Boolean(lock && !lock.configuring), logFile: dir.log, config: publicConfig(config), recent: snapshot?.recent ?? [] };
+  if (lock && !lock.configuring) {
     status.pid = lock.pid;
     status.startedAt = lock.startedAt;
+    if (snapshot?.startedAt === lock.startedAt && snapshot.pid === lock.pid) {
+      status.config = snapshot.config ?? status.config;
+      status.activeMode = snapshot.activeMode;
+      status.listenPort = snapshot.listenPort;
+      if (status.listenPort && receipt?.startedAt === lock.startedAt) status.delivery = receipt.delivery;
+    }
   }
   if (snapshot?.lastPollAt) status.lastPollAt = snapshot.lastPollAt;
   if (snapshot?.lastError) status.lastError = snapshot.lastError;
   return status;
 }
+export async function configureCurator(repoInput: string, config: Config, opts: Options = {}) {
+  const dir = await ensureState(repoSlug(repoInput), opts);
+  const release = await acquire(dir.lock, true);
+  if (!release) throw Error('请先停止本机 Curator，再更改触发配置');
+  try {
+    await saveConfig(dir.config, config);
+  } finally {
+    await release();
+  }
+}
+
+export async function controlCurator(repoInput: string, command: 'scan' | 'stop', opts: Options = {}) {
+  if (command !== 'scan' && command !== 'stop') throw Error('未知 Curator 操作');
+  const dir = paths(repoSlug(repoInput), opts);
+  const lock = await owner(dir.lock);
+  if (!lock) throw Error('本机 Curator 尚未运行');
+  // Commands are scoped to this worker so a delayed request cannot affect its successor.
+  try {
+    await writeFile(join(dir.root, 'control-' + lock.token, command), '', { mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw Error('当前进程尚未就绪或仍在运行旧版本，请检查进程状态');
+    throw error;
+  }
+}
+
 export async function startCurator(repoInput: string, opts: Options = {}): Promise<Status> {
   const repo = repoSlug(repoInput);
   const current = await curatorStatus(repo, opts);
@@ -70,8 +108,8 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
   for (let i = 0; i < 100; i++) {
     if (earlyError) throw earlyError;
     const state = await curatorStatus(repo, opts);
-    if (state.running) return state;
-    if (exitCode !== null) throw new Error('Curator 进程已退出，请检查 ' + dir.log);
+    if (state.activeMode) return state;
+    if (exitCode !== null && !state.running) throw new Error(state.lastError || 'Curator 进程已退出，请检查 ' + dir.log);
     await wait(75);
   }
   throw new Error('Curator 尚未就绪，请检查 ' + dir.log);
@@ -79,7 +117,6 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
 export async function runCurator(repoInput: string, opts: Options = {}): Promise<Status> {
   const repo = repoSlug(repoInput);
   const interval = Number(opts.pollIntervalMs ?? process.env.SUPERWIKI_CURATOR_INTERVAL_MS ?? 45000);
-  if (!Number.isSafeInteger(interval) || interval < 100) throw new Error('轮询间隔至少为 100 毫秒');
   const dir = await ensureState(repo, opts);
   const release = await acquire(dir.lock);
   if (!release) return curatorStatus(repo, opts);
@@ -88,7 +125,8 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
   const observed = new Map<string, { version: string; at: number }>();
   const terminal = new Set<number>();
   let wake: (() => void) | undefined,
-    stopped = false;
+    stopped = false,
+    scanRequested = true;
   function enqueue(kind: Kind, n: number, version?: string) {
     const key = kind + ':' + n;
     const last = observed.get(key);
@@ -104,24 +142,61 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
   }
   const stopSignals = ['SIGTERM', 'SIGINT'] as const;
   for (const signal of stopSignals) process.on(signal, stop);
-  const port = process.env.SUPERWIKI_WEBHOOK_PORT;
+  let watcher: FSWatcher | undefined;
+  let controlDir: string | undefined;
   let server: ReturnType<typeof webhook> | undefined;
   try {
-    if (port && !opts.once) {
-      const n = Number(port);
-      if (!Number.isSafeInteger(n) || n < 1 || n > 65535) throw new Error('Webhook 端口无效');
-      server = webhook(repo, process.env.SUPERWIKI_WEBHOOK_SECRET ?? '', enqueue);
-      await new Promise<void>((ok, fail) => {
-        server!.once('error', fail);
-        server!.listen(n, '127.0.0.1', ok);
+    const config = await readConfig(dir.config);
+    if (config.mode === 'poll' && (!Number.isSafeInteger(interval) || interval < 100)) {
+      throw new Error('轮询间隔至少为 100 毫秒');
+    }
+    const lock = (await owner(dir.lock))!;
+    const status = await curatorStatus(repo, opts);
+    if (!opts.once) {
+      controlDir = join(dir.root, 'control-' + lock.token);
+      await mkdir(controlDir, { mode: 0o700 });
+      const commands = controlDir;
+      watcher = watch(commands, (_event, name) => {
+        // Some platforms report only that the directory changed.
+        for (const command of ['scan', 'stop']) {
+          if (name && name !== command) continue;
+          try {
+            unlinkSync(join(commands, command));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+            throw error;
+          }
+          if (command === 'stop') stop();
+          else {
+            scanRequested = true;
+            wake?.();
+          }
+        }
       });
+      if (config.mode === 'webhook') {
+        validateWebhook(config);
+        let pending = Promise.resolve();
+        server = webhook(repo, config.secret, enqueue, (delivery) => {
+          const saved = pending.then(() => storeJson(dir.delivery, { startedAt: lock.startedAt, delivery }));
+          pending = saved.catch(() => {});
+          return saved;
+        });
+        await new Promise<void>((ok, fail) => {
+          server!.once('error', fail);
+          server!.listen(config.port, '127.0.0.1', ok);
+        });
+        status.listenPort = config.port;
+      }
+      status.activeMode = config.mode;
+      delete status.lastError;
+      await storeJson(dir.status, status);
     }
     let nextPoll = 0;
     do {
-      const status = await curatorStatus(repo, opts);
       const errors: string[] = [];
-      const scheduled = Date.now() >= nextPoll;
-      if (scheduled) {
+      if (scanRequested || (config.mode === 'poll' && Date.now() >= nextPoll)) {
+        if (scanRequested) observed.clear();
+        scanRequested = false;
         try {
           const [prs, bounties, pending] = await Promise.all([
             host.openSubmissions(),
@@ -189,9 +264,9 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
       await storeJson(dir.status, status);
       if (opts.once || stopped) break;
       // A webhook can arrive during the status write or while this process is idle.
-      if (!queue.size)
+      if (!queue.size && !scanRequested && !stopped)
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, Math.max(5, nextPoll - Date.now()));
+          const timer = config.mode === 'poll' ? setTimeout(resolve, Math.max(5, nextPoll - Date.now())) : undefined;
           wake = () => {
             clearTimeout(timer);
             resolve();
@@ -199,9 +274,16 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
         });
       wake = undefined;
     } while (!stopped);
+  } catch (error) {
+    const status = await curatorStatus(repo, opts);
+    status.lastError = (error as Error).message;
+    await storeJson(dir.status, status);
+    throw error;
   } finally {
+    watcher?.close();
+    if (controlDir) await rm(controlDir, { recursive: true, force: true });
     for (const signal of stopSignals) process.off(signal, stop);
-    server?.close();
+    if (server?.listening) await new Promise<void>(done => server!.close(() => done()));
     await release();
   }
   return curatorStatus(repo, opts);

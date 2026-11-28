@@ -1,8 +1,8 @@
-import type { activityLoader } from './loaders';
+import type { Activity, activityLoader } from './loaders';
 import { useState } from 'react';
 import { useLoaderData, useLocation } from 'react-router-dom';
 import { api, labels, states } from './model';
-import { Button, Empty, External, Heading, Modal, Refresh } from './ui';
+import { Button, Empty, External, Heading, Modal, Refresh, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { markdown } from './markdown';
 import { AskTeam } from './AskTeam';
@@ -23,7 +23,11 @@ const pages = {
     'Curator 标记需要维护者审阅的投稿会出现在这里。',
   ],
 };
-import type { Activity } from './loaders';
+function ActivityStatus({ state }: { state: Activity['state'] }) {
+  const tone = ['changes-requested', 'clarification', 'maintainer', 'review'].includes(state) ? 'warning'
+    : ['merged', 'answered', 'organized', 'reviewed'].includes(state) ? 'success' : 'neutral';
+  return <Status tone={tone}>{states[state] || state}</Status>;
+}
 
 function Detail({ item, review, close }: { item: Activity; review: boolean; close(): void }) {
   const { run } = useWorkbench();
@@ -49,12 +53,31 @@ function Detail({ item, review, close }: { item: Activity; review: boolean; clos
     );
   }
   return (
-    <Modal title={item.title} close={close}>
+    <Modal
+      title={item.title}
+      close={close}
+      actions={
+        <>
+          <Button action={close}>关闭</Button>
+          <External url={item.url} kind={item.entryUrl || review ? 'secondary' : 'primary'}>{review ? '在 GitHub 审阅并合并' : submission ? '打开投稿 PR' : '打开团队问题'}</External>
+          {item.entryUrl && (
+            <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
+              打开正式条目
+            </External>
+          )}
+          {submission && review && (
+            <External kind="primary" url={item.url + '/files'}>
+              在 GitHub 查看改动
+            </External>
+          )}
+        </>
+      }
+    >
       <p className="meta">
         {submission ? '投稿 PR' : '团队提问'} #{item.number}
         {item.author && '　@' + item.author}
       </p>
-      <p className="state">{states[item.state] || item.state}</p>
+      <ActivityStatus state={item.state} />
       <p>{item.next}</p>
       {!!item.assignees?.length && <p>负责人　{item.assignees.join(', ')}</p>}
       {section('问题详情', item.body)}
@@ -70,22 +93,6 @@ function Detail({ item, review, close }: { item: Activity; review: boolean; clos
           </ul>
         </>
       )}
-      <div className="actions">
-        <External url={item.url}>{review ? '在 GitHub 审阅并合并' : submission ? '打开投稿 PR' : '打开团队问题'}</External>
-        {item.entryUrl && (
-          <External kind="primary" url={item.entryUrl}>
-            打开正式条目
-          </External>
-        )}
-        {submission && review && (
-          <External kind="primary" url={item.url + '/files'}>
-            在 GitHub 查看改动
-          </External>
-        )}
-      </div>
-      <div className="actions end">
-        <Button action={close}>关闭</Button>
-      </div>
     </Modal>
   );
 }
@@ -131,28 +138,31 @@ export function ActivityList() {
         </p>
       )}
       {items.length ? (
-        items.map((a) => (
-          <button
-            type="button"
-            key={a.url}
-            className="row-action"
-            data-act="activity-item"
-            onClick={() => setSelected(a.number)}
-          >
-            <span>
-              <strong>{a.title}</strong>
-              <small>
-                {a.kind === 'submission' ? '投稿 PR' : '团队提问'} #{a.number}
-                {a.author && '　@' + a.author}　{a.next}
-              </small>
-            </span>
-            <span className="state">
-              {states[a.state] || a.state} <Icon name="right" />
-            </span>
-          </button>
-        ))
+        <div className="item-list">
+          {items.map((a) => (
+            <button
+              type="button"
+              key={a.url}
+              className="row-action"
+              data-act="activity-item"
+              onClick={() => setSelected(a.number)}
+            >
+              <span>
+                <strong>{a.title}</strong>
+                <small>
+                  {a.kind === 'submission' ? '投稿 PR' : '团队提问'} #{a.number}
+                  {a.author && '　@' + a.author}　{a.next}
+                </small>
+              </span>
+              <span className="row-end">
+                <ActivityStatus state={a.state} /> <Icon name="right" />
+              </span>
+            </button>
+          ))}
+        </div>
       ) : (
         <Empty
+          icon={error ? 'refresh' : view === 'bounties' ? 'bounty' : view}
           title={error ? '暂时无法加载列表' : title}
           hint={error ? '请检查 GitHub 连接后刷新。' : hint}
         />

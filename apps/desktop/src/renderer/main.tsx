@@ -14,14 +14,15 @@ function LoadError() {
   const error = useRouteError();
   const navigate = useNavigate();
   return (
-    <main className="form-page">
-      <h1>无法打开工作台</h1>
-      <p role="alert" className="error">
-        {errorText(error)}
-      </p>
-      <button className="secondary" onClick={() => void navigate('/')}>
-        重新加载
-      </button>
+    <main className="welcome">
+      <div className="chrome" />
+      <div className="form-page">
+        <h1>无法打开工作台</h1>
+        <div className="panel">
+          <p role="alert" className="error">{errorText(error)}</p>
+          <button className="primary" onClick={() => void navigate('/')}>重新加载</button>
+        </div>
+      </div>
     </main>
   );
 }

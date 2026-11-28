@@ -8,7 +8,7 @@ import { useWorkbench } from './workbench';
 type Draft = Awaited<ReturnType<typeof api.draft>>;
 type Preview = Awaited<ReturnType<typeof api.preview>>;
 type Receipt = Awaited<ReturnType<typeof api.publish>>;
-const experiencePrompt = '请用 SuperWiki 整理刚完成的这次任务。根据本次会话里实际验证的结果，写清同事在什么情况下可以采用这个做法、怎么做，以及你如何验证它有效。如果依据不足，请告诉我还缺什么。\n\n请把适合分享的内容保存为当前项目的本地草稿，省略凭据和私人信息。完成后告诉我标题和保存路径，提醒我回到 SuperWiki 的「待分享」点刷新，由我预览并确认分享。';
+const experiencePrompt = '请用 SuperWiki 整理刚完成的这次任务。本次会话实际验证了什么？如果缺少验证结果，告诉我还需要哪项观察，先不用建草稿。\n\n有可复用的发现时，把适用条件、做法和实测结果保存为当前项目的本地草稿，省略凭据和私人信息。如果本次任务已有草稿，请沿用它并保留我的编辑。完成后告诉我标题和保存路径，并提醒我到「待分享」点刷新，预览后确认分享。';
 
 function Editor({ draft }: { draft: Draft }) {
   const { busy, run, report, save } = useWorkbench();
@@ -75,7 +75,7 @@ function Editor({ draft }: { draft: Draft }) {
   return (
     <section className="detail">
       <div className="toolbar flex flex-wrap items-center justify-between">
-        <span className="meta" id="save-status">
+        <span className={conflict ? 'meta warning' : 'meta'} id="save-status" role="status">
           {status}
         </span>
         <Button kind="primary" action={() => run(async () => setPreview(await api.preview(draft.file)))}>
@@ -111,7 +111,26 @@ function Editor({ draft }: { draft: Draft }) {
         </Button>
       </div>
       {preview && (
-        <Modal title="确认分享草稿" close={() => setPreview(null)}>
+        <Modal
+          title="确认分享草稿"
+          close={() => setPreview(null)}
+          actions={
+            <>
+              <Button action={() => setPreview(null)}>继续编辑</Button>
+              <Button
+                kind="primary"
+                action={() =>
+                  run(async () => {
+                    const receipt = await api.publish(preview.token);
+                    await navigate('/drafts', { state: { receipt } });
+                  })
+                }
+              >
+                确认分享并提交 PR
+              </Button>
+            </>
+          }
+        >
           <p>
             目标仓库　<strong>{preview.repo}</strong>
           </p>
@@ -127,20 +146,6 @@ function Editor({ draft }: { draft: Draft }) {
                   .join('\n\n')
               : preview.body}
           </pre>
-          <div className="actions end">
-            <Button action={() => setPreview(null)}>继续编辑</Button>
-            <Button
-              kind="primary"
-              action={() =>
-                run(async () => {
-                  const receipt = await api.publish(preview.token);
-                  await navigate('/drafts', { state: { receipt } });
-                })
-              }
-            >
-              确认分享并提交 PR
-            </Button>
-          </div>
         </Modal>
       )}
     </section>
@@ -182,30 +187,40 @@ export function Drafts() {
           <Editor key={location.key} draft={draft} />
         </div>
       ) : (
-        <Empty title="还没有待分享的内容" hint="刚解决了一个问题？让 Agent 把验证过的做法写下来，你可以在这里修改、预览，再分享给同事。" />
+        <Empty icon="drafts" title="还没有待分享的内容" hint="刚解决了一个问题？让 Agent 把验证过的做法写下来，你可以在这里修改、预览，再分享给同事。" />
       )}
       {showPrompt && (
-        <Modal title="让 Agent 整理本次经验" close={() => setShowPrompt(false)}>
+        <Modal
+          title="让 Agent 整理本次经验"
+          close={() => setShowPrompt(false)}
+          actions={
+            <>
+              <Button action={() => setShowPrompt(false)}>关闭</Button>
+              <CopyPrompt text={experiencePrompt} />
+            </>
+          }
+        >
           <p>把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Agent 会话。</p>
           <textarea className="member-prompt" aria-label="整理经验提示词" readOnly value={experiencePrompt} />
           <p>Agent 保存后，回到「待分享」点「刷新」，选择对应标题，再点「预览分享」。</p>
-          <div className="actions end">
-            <Button action={() => setShowPrompt(false)}>关闭</Button>
-            <CopyPrompt text={experiencePrompt} />
-          </div>
         </Modal>
       )}
       {receipt && dismissed !== location.key && (
-        <Modal title="投稿已提交" close={() => setDismissed(location.key)}>
+        <Modal
+          title="投稿已提交"
+          close={() => setDismissed(location.key)}
+          actions={
+            <>
+              <Button action={() => go('/submissions?item=' + receipt.number)}>查看我的投稿</Button>
+              <External kind="primary" url={receipt.url}>
+                打开投稿 PR
+              </External>
+            </>
+          }
+        >
           <p>
             已在 {home.team?.repo} 创建或找到投稿 PR #{receipt.number}。
           </p>
-          <div className="actions end">
-            <Button action={() => go('/submissions?item=' + receipt.number)}>查看我的投稿</Button>
-            <External kind="primary" url={receipt.url}>
-              打开投稿 PR
-            </External>
-          </div>
         </Modal>
       )}
     </>

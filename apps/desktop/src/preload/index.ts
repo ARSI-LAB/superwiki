@@ -35,6 +35,8 @@ const api: DesktopApi = {
     return () => { ipcRenderer.off('superwiki:tasks-updated', update); };
   },
   start: (repo) => call('start', repo),
+  configureCurator: (repo, config) => call('configure-curator', repo, config),
+  controlCurator: (repo, command) => call('control-curator', repo, command),
   status: (repo) => call('status', repo),
   memberPrompt: () => call('member-prompt'),
   copyDraftText: (body) => call('copy-draft-text', body),

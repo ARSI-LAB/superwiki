@@ -2,7 +2,9 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
+from urllib.parse import unquote
 
 
 def read_json(path):
@@ -66,7 +68,14 @@ def main():
         assert drafts, "未观察到成员 A 自动留下草稿"
     else:
         response = (out / "final.txt").read_text()
-        assert snapshot["commit"][:8] in response and run_id in response, "最终回复缺少实际引用或续跑标识"
+        prefix = 'https://github.com/' + snapshot["repo"] + '/blob/' + snapshot["commit"] + '/wiki/'
+        paths = [unquote(link) for link in re.findall(re.escape(prefix) + r'([^\s)<>]+\.md)', response)]
+        root = Path(snapshot["root"])
+        entries = {p.relative_to(root).as_posix() for p in root.rglob("*.md") if p.name != "index.md"}
+        assert entries.intersection(paths) and run_id in response, "最终回复缺少当前版本的正式条目链接或续跑标识"
+        # 这个现场只涉及一个 Wiki 版本；链接正确但文字另报一个错误版本也应失败。
+        versions = re.findall(r'(?<![a-f0-9])[a-f0-9]{40}(?![a-f0-9])', response)
+        assert all(version == snapshot["commit"] for version in versions), "最终回复中的 Wiki 版本不一致"
     result = {"role": args.role, "runId": run_id, "fromBlock": original["next_block"],
               "nextBlock": state["next_block"], "hits": state["hits"], "wikiCommit": snapshot["commit"],
               "drafts": drafts, "otherRunsUnchanged": True}

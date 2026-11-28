@@ -15,6 +15,10 @@ import 'monaco-editor/features/codicon/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker&inline';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+const palette = getComputedStyle(document.documentElement);
+// Monaco's token theme requires six-digit hex values; CSS can shorten them.
+const color = (name: string) => palette.getPropertyValue('--' + name).trim()
+  .replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
 monaco.editor.defineTheme('superwiki', {
   base: 'vs',
   inherit: true,
@@ -23,14 +27,14 @@ monaco.editor.defineTheme('superwiki', {
     { token: 'string.link.md', foreground: '286B65' },
   ],
   colors: {
-    'editor.background': '#ffffff',
-    'editor.foreground': '#22222c',
-    'editorLineNumber.foreground': '#737380',
-    'editorLineNumber.activeForeground': '#484b55',
-    'editor.lineHighlightBackground': '#f7f7fa',
-    'editor.selectionBackground': '#d5e4f5',
-    'editorCursor.foreground': '#484b55',
-    'editorIndentGuide.background1': '#dcdbe5',
+    'editor.background': color('paper'),
+    'editor.foreground': color('ink'),
+    'editorLineNumber.foreground': color('muted'),
+    'editorLineNumber.activeForeground': color('primary'),
+    'editor.lineHighlightBackground': color('canvas'),
+    'editor.selectionBackground': color('active'),
+    'editorCursor.foreground': color('primary'),
+    'editorIndentGuide.background1': color('line'),
   },
 });
 export interface BufferState {

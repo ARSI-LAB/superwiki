@@ -98,7 +98,12 @@ export async function publish(input: Preview | string, file?: string): Promise<S
   const path = await draftPath(project,selected);
   const key = submissionKey(path.id, path.inboxLogin);
   return locked(await local(project,'state/submissions',key + '.lock'),async () => {
-    const selection = await readSelection(project, path.file);
+    const receipt = expected ? expected : await readJson<Pick<Preview, 'repo'|'file'|'hash'>>(
+      await local(project, 'state/previews', key + '.json'));
+    const selection = await readSelection(project, path.file).catch(cause => {
+      if (!receipt) throw cause;
+      throw new Error('无法读取已预览的内容，请重新预览并确认。' + (cause as Error).message, { cause });
+    });
     const v = selection.preview;
     if (expected && (expected.repo !== v.repo || expected.hash !== v.hash || expected.id !== v.id || expected.projectDir !== v.projectDir || expected.body !== v.body)) {
       throw new Error('草稿或目标仓库已发生变化，请重新预览并确认。');
@@ -109,6 +114,9 @@ export async function publish(input: Preview | string, file?: string): Promise<S
       if (saved.hash !== v.hash) throw new Error('这份草稿已投稿。请用新的草稿标识提交更正，并引用原投稿。');
       return saved;
     }
+    if (!receipt) throw new Error('请先运行 superwiki preview 预览这份投稿，再执行 publish。');
+    if (receipt.repo !== v.repo || receipt.file !== v.file || receipt.hash !== v.hash)
+      throw new Error('草稿、Skill 或目标仓库已发生变化，请重新预览并确认。');
     const intentFile = await local(project, 'state/submissions',key + '.pending');
     const intent = await readJson<{branch:string; login:string; repo:string}>(intentFile);
     const login = await currentLogin();

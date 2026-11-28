@@ -136,7 +136,7 @@ async function decide<T>(kind: Kind, context: unknown): Promise<T> {
           cwd,
           timeout: 240000,
           maxBuffer: 8 * 1024 * 1024,
-          env: { ...process.env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined },
+          env: { ...process.env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, SUPERWIKI_WEBHOOK_SECRET: undefined },
         },
         (error, _stdout, stderr) => {
           if (error) reject(new Error('Codex 整理失败：' + (String(stderr).slice(-1500) || error.message)));

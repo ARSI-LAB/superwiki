@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
 import { api, errorText, states, when } from './model';
-import { Button, CopyPrompt, Heading, Refresh } from './ui';
+import { Button, CopyPrompt, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 
 export function Welcome() {
@@ -27,7 +27,7 @@ export function Welcome() {
         <span className="mark">
           <Icon name="brand" />
         </span>
-        <h1>SuperWiki</h1>
+        <h1 tabIndex={-1}>SuperWiki</h1>
         <p>将代码项目连接到团队共享的知识库。</p>
         <div className="choices">
           {choice('/create', 'create', '创建团队知识库', '为团队准备 GitHub 仓库和接入说明')}
@@ -39,13 +39,13 @@ export function Welcome() {
 }
 
 export function Onboarding() {
-  const { home, go, run, report, error } = useWorkbench();
+  const { home, go, run, report, error, busy } = useWorkbench();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const team = home.team?.repo ?? '';
   const join = pathname === '/join',
     create = pathname === '/create';
-  const title = join ? (team ? '加入本地代码项目' : '加入已有知识库') : '创建团队知识库';
+  const title = join ? (team ? '加入本地代码项目' : '加入已有知识库') : create ? '创建团队知识库' : '初始化已有仓库';
   const owner = useRef<HTMLInputElement>(null);
   const dir = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -67,7 +67,7 @@ export function Onboarding() {
         <Button kind="link" icon="back" action={() => go('/')}>
           返回
         </Button>
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         <form
           key={pathname}
           onSubmit={(event) => {
@@ -145,7 +145,7 @@ export function Onboarding() {
             </label>
           )}
           <div className="actions">
-            <button className="primary" type="submit">
+            <button className="primary" type="submit" disabled={busy}>
               {join ? '加入并同步' : create ? '创建并初始化' : '初始化仓库'}
             </button>
             {!join && (
@@ -154,9 +154,7 @@ export function Onboarding() {
               </Button>
             )}
           </div>
-          <div className="error" role="alert">
-            {error}
-          </div>
+          {error && <div className="error" role="alert">{error}</div>}
         </form>
       </div>
     </main>
@@ -217,9 +215,9 @@ export function Settings() {
                 <dd>
                   {snapshot ? (
                     <>
-                      <span className={snapshot.stale ? 'warning' : 'snapshot-synced'}>
+                      <Status tone={snapshot.stale ? 'warning' : 'success'}>
                         {snapshot.stale ? '离线快照' : '已同步'}
-                      </span>{' '}
+                      </Status>{' '}
                       <code className="commit-id" title={snapshot.commit}>
                         {snapshot.commit.slice(0, 12)}
                       </code>
@@ -288,54 +286,122 @@ export function Settings() {
 }
 
 export function Curator() {
-  const status = useLoaderData<typeof curatorLoader>();
-  const { home, run, report } = useWorkbench();
-  const navigate = useNavigate();
+  const initial = useLoaderData<typeof curatorLoader>();
+  const [status, setStatus] = useState(initial);
+  const { run, report } = useWorkbench();
+  const { repo, config } = status;
+  const [mode, setMode] = useState(config.mode);
+  const [port, setPort] = useState(String(config.port));
+  const [publicUrl, setPublicUrl] = useState(config.publicUrl);
+  const [secret, setSecret] = useState('');
+  const [readError, setReadError] = useState('');
+
+  useEffect(() => {
+    setStatus(initial);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const next = await api.status(initial.repo);
+        if (active) { setStatus(next); setReadError(''); }
+      } catch (error) {
+        if (active) setReadError(errorText(error));
+      } finally {
+        if (active) timer = setTimeout(refresh, 2000);
+      }
+    }
+    timer = setTimeout(refresh, 2000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [initial]);
+
+  const selectedMode = status.running ? status.activeMode ?? config.mode : mode;
+  function apply(start: boolean) {
+    run(async () => {
+      await api.configureCurator(repo, { mode, port: Number(port), publicUrl, secret });
+      setSecret('');
+      setStatus(start ? await api.start(repo) : await api.status(repo));
+      report(start ? '本机 Curator 已启动' : '触发配置已保存');
+    });
+  }
+  function command(value: 'scan' | 'stop') {
+    run(async () => {
+      await api.controlCurator(repo, value);
+      report(value === 'scan' ? '已请求补扫，请查看最近扫描时间' : '已请求停止，当前处理结束后可修改配置');
+    });
+  }
   return (
     <>
-      <Heading title="Curator" desc="本机运行状态">
-        <Refresh to="/curator" />
-      </Heading>
-      <section className="section">
-        <p className="state">{status.running ? '正在运行' : '尚未运行'}</p>
-        <p className="meta">最近轮询　{when(status.lastPollAt)}</p>
-        {status.lastError && <p className="error">{status.lastError}</p>}
-        <p className="meta log-path">
-          日志位置　<span className="source">{status.logFile}</span>
-        </p>
-        {!status.running && (
-          <div className="actions">
-            <Button
-              kind="primary"
-              action={() =>
-                run(async () => {
-                  await api.start(home.team!.repo);
-                  await navigate('/curator');
-                  report('已取得 Curator 运行状态');
-                })
-              }
-            >
-              启动本机 Curator
-            </Button>
-          </div>
-        )}
+      <Heading title="Curator" desc={repo} />
+      <section className="panel curator-config">
+        <h2>触发配置</h2>
+        <fieldset disabled={status.running}>
+          <label>触发方式
+            <select value={selectedMode} onChange={e => setMode(e.target.value as typeof mode)}>
+              <option value="poll">定时轮询</option>
+              <option value="webhook">GitHub Webhook</option>
+            </select>
+          </label>
+          {selectedMode === 'webhook' && <>
+            <label>公网 HTTPS 回调地址
+              <input type="url" placeholder="https://wiki.example.com/github" value={status.running ? config.publicUrl : publicUrl} onChange={e => setPublicUrl(e.target.value)} />
+            </label>
+            <label>本机监听端口
+              <input type="number" min="1" max="65535" value={status.running ? status.listenPort ?? config.port : port} onChange={e => setPort(e.target.value)} />
+            </label>
+            <label>签名密钥
+              <input type="password" autoComplete="new-password" value={secret} onChange={e => setSecret(e.target.value)}
+                placeholder={config.hasSecret ? '已设置，留空沿用' : '与 GitHub 仓库设置使用相同的密钥'} />
+            </label>
+          </>}
+        </fieldset>
+        {selectedMode === 'webhook' ? <>
+          <p>启动时补扫一次，之后由 GitHub 事件触发。将公网回调转发至 <code>http://127.0.0.1:{status.running ? status.listenPort ?? config.port : port}/github</code>。</p>
+          <p>在仓库 Webhook 设置中选择 <code>application/json</code>，订阅 Pull requests、Issues 和 Issue comments。</p>
+          <Button icon="external" action={() => run(() => api.open('https://github.com/' + repo + '/settings/hooks'))}>打开 GitHub Webhook 设置</Button>
+        </> : <p>定期检查团队知识库中的投稿和提问。</p>}
+        {!status.running && <div className="actions">
+          <Button kind="primary" action={() => apply(true)}>启动本机 Curator</Button>
+          <Button action={() => apply(false)}>保存配置</Button>
+        </div>}
       </section>
-      <section className="section">
+      <section className="panel curator-config">
+        <h2>本机运行状态</h2>
+        <Status tone={status.running ? 'success' : 'neutral'}>{status.running ? '正在运行' : '尚未运行'}</Status>
+        {(readError || status.lastError) && <p className="error" role="alert">{readError || status.lastError}</p>}
+        <dl className="project-details curator-details">
+          {selectedMode === 'webhook' && <>
+            <dt>本机监听</dt><dd>{status.listenPort ? '已监听 · 127.0.0.1:' + status.listenPort : '尚未监听'}</dd>
+            <dt>GitHub 投递</dt><dd aria-live="polite">{status.delivery
+              ? '连接已验证 · ' + status.delivery.event + ' · ' + when(status.delivery.at)
+              : status.listenPort ? '等待首次签名投递（含 ping）' : '尚未验证'}</dd>
+            {status.delivery?.id && <><dt>投递 ID</dt><dd><code>{status.delivery.id}</code></dd></>}
+          </>}
+          <dt>最近扫描</dt><dd>{when(status.lastPollAt)}</dd>
+          <dt>日志位置</dt><dd><code>{status.logFile}</code></dd>
+        </dl>
+        {status.running && <div className="actions">
+          <Button action={() => command('scan')}>立即补扫</Button>
+          <Button action={() => command('stop')}>停止本机 Curator</Button>
+        </div>}
+      </section>
+      <section className="recent-activity">
         <h2>最近处理</h2>
         {status.recent.length ? (
-          status.recent.map((r) => (
-            <button key={r.url} className="row-action" onClick={() => run(() => api.open(r.url))}>
-              <span>
-                <strong>
-                  {r.kind === 'bounty' ? '团队提问' : '投稿 PR'} #{r.number}　{states[r.status] || r.status}
-                </strong>
-                <small>{r.summary}</small>
-              </span>
-              <Icon name="external" />
-            </button>
-          ))
+          <div className="item-list">
+            {status.recent.map((r) => (
+              <button key={r.url} className="row-action" onClick={() => run(() => api.open(r.url))}>
+                <span>
+                  <strong>
+                    {r.kind === 'bounty' ? '团队提问' : '投稿 PR'} #{r.number}　{states[r.status] || r.status}
+                  </strong>
+                  <small>{r.summary}</small>
+                </span>
+                <Icon name="external" />
+              </button>
+            ))}
+          </div>
         ) : (
-          <p className="muted">尚无本机处理记录。</p>
+          <p className="empty-note">尚无本机处理记录。</p>
         )}
       </section>
     </>
