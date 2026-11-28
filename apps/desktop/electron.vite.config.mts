@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cp } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
@@ -25,7 +24,6 @@ export default defineConfig({
       rollupOptions: {
         input: {
           main: path.join(here, 'src/main/index.ts'),
-          curator: path.join(root, 'packages/curator/src/run.ts'),
         },
         output: { format: 'es', entryFileNames: '[name].mjs' },
       },
@@ -33,15 +31,10 @@ export default defineConfig({
     plugins: [
       {
         name: 'superwiki-distribution-assets',
-        async writeBundle() {
+        writeBundle() {
           execFileSync(process.execPath, [
             path.join(root, 'apps/cli/scripts/build.mjs'), path.join(dist, 'main/cli'),
           ]);
-          for (const item of ['wiki-template', 'skills/superwiki', 'curator']) {
-            await cp(path.join(root, 'assets', item), path.join(dist, 'main/assets', item), {
-              recursive: true,
-            });
-          }
         },
       },
     ],

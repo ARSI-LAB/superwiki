@@ -152,7 +152,8 @@ test(
       await scenario.getByText('已复制提示词').waitFor();
       const copied = await app.evaluate(() => globalThis.desktopTestClipboard);
       assert.equal(copied, await scenario.locator('p').innerText());
-      assert.ok(copied.includes('SuperWiki') && copied.includes('.agents/skills/superwiki/SKILL.md'));
+      assert.match(copied, /^用 SuperWiki 帮我/);
+      assert.doesNotMatch(copied, /SKILL\.md|\.agents\//i);
       await scenario.getByRole('button', { name: action, exact: true }).click();
       await page.getByRole('heading', { name: destination, level: 1, exact: true }).waitFor();
       if (action === '阅读项目约定') assert.equal(await page.locator('.detail .source').innerText(), 'project/index.md');

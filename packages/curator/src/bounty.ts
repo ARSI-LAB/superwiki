@@ -1,3 +1,4 @@
+import { parseCuratorReceipt } from '@superwiki/core';
 import type { BountyDecision } from './agent.js';
 import type { Comment } from './github.js';
 
@@ -7,7 +8,8 @@ export function discussion(comments: Comment[], isReceipt: (c: Comment) => boole
     shortened = 0;
   for (const comment of [...comments].reverse()) {
     if (remaining < 100 || selected.length >= 100) break;
-    let body = comment.body.split('\n<!-- superwiki:curator ')[0].trim();
+    const curator = isReceipt(comment);
+    let body = (curator ? parseCuratorReceipt(comment.body)?.summary : undefined) ?? comment.body.trim();
     const limit = Math.min(remaining, 16000);
     if (body.length > limit) {
       const part = Math.floor((limit - 32) / 2);
@@ -15,7 +17,7 @@ export function discussion(comments: Comment[], isReceipt: (c: Comment) => boole
       shortened++;
     }
     remaining -= body.length;
-    selected.push({ author: comment.user.login, body, curator: isReceipt(comment) });
+    selected.push({ author: comment.user.login, body, curator });
   }
   return {
     comments: selected.reverse(),

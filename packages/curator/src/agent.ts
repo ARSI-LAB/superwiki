@@ -3,8 +3,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { isMemberInbox, validWikiSegment } from '@superwiki/core';
+import { assetsRoot, isMemberInbox, validWikiSegment } from '@superwiki/core';
 import type { Kind } from './state.js';
 
 export interface Proposal {
@@ -110,11 +109,7 @@ export function codexCommand(): { file: string; prefix: string[] } {
   throw new Error('找不到 Codex CLI。请将 codex.exe 或 npm 全局安装 Codex 的目录加入 PATH 后重试。');
 }
 async function decide<T>(kind: Kind, context: unknown): Promise<T> {
-  const root =
-    process.env.SUPERWIKI_ASSETS_DIR ??
-    process.env.SUPERWIKI_ASSETS ??
-    fileURLToPath(new URL('../../../assets/', import.meta.url));
-  const instructions = await readFile(join(root, 'curator', kind + '.md'), 'utf8');
+  const instructions = await readFile(join(assetsRoot(), 'curator', kind + '.md'), 'utf8');
   // The only repository input the model needs is serialized Markdown. Keep repository code,
   // user extensions and authenticated GitHub tools outside the reasoning process.
   const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkBountyDecision, discussion } from './bounty.js';
 import { appendNotes, submissionFeedback, memoryPath, readMemory } from './memory.js';
-import { git, InvalidWikiTree, readWikiTree, repoSlug } from '@superwiki/core';
+import { git, InvalidWikiTree, readWikiTree, repoSlug, parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from '@superwiki/core';
 import {
   codexAgent,
   InvalidDecision,
@@ -15,11 +15,8 @@ import {
   isBounty,
   isSubmission,
   makeHost,
-  readReceipt,
-  withReceipt,
   type Host,
   type Comment,
-  type Receipt,
   type Issue,
   type Pull,
   type Meta,
@@ -117,7 +114,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
   const journal = (await readJson<Journal>(file)) ?? {};
   const save = () => storeJson(file, journal);
   const [actor, meta, comments] = await Promise.all([host.login(), host.meta(), host.comments(number)]);
-  const receipt = (c: Comment) => readReceipt(c, actor);
+  const receipt = (c: Comment) => c.user.login.toLowerCase() === actor.toLowerCase() ? parseCuratorReceipt(c.body)?.receipt : undefined;
   async function report(
     status: string,
     summary: string,
@@ -130,7 +127,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       const r = receipt(c);
       return r?.kind === kind && r.status === status && r.input === input;
     });
-    const marker: Receipt = {
+    const marker: CuratorReceipt = {
       v: 1,
       kind,
       status,
@@ -138,7 +135,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       ...(entryPath ? { entryPath } : {}),
       ...(entryUrl ? { entryUrl } : {}),
     };
-    const item = existing ?? (await host.comment(number, withReceipt(summary, marker)));
+    const item = existing ?? (await host.comment(number, withCuratorReceipt(summary, marker)));
     // Manual assignments can change even when the same Curator reply is still current.
     const assignments = kind === 'bounty' ? await host.assignmentEvents(number) : undefined;
     if (
@@ -150,7 +147,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     )
       return journal.result;
     journal.receiptIds = [...new Set([...(journal.receiptIds ?? []), item.id])];
-    const actualSummary = item.body.split('\n<!-- superwiki:curator ')[0].trim();
+    const actualSummary = parseCuratorReceipt(item.body)?.summary ?? item.body.trim();
     journal.result = { ...stamp(kind, number, status, actualSummary, url, entryUrl), at: item.updated_at, assignments };
     await save();
     return journal.result;

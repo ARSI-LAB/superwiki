@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { init, join, sync, previewForPublish, publish, listActivity, getProject, shareProfile } from '@superwiki/core'
+import { init, join, sync, previewForPublish, publish, listActivity, binding, shareProfile } from '@superwiki/core'
 import { configureMember, memberReply, memberStatus, requestMemberTask, curatorStatus, startCurator, runCurator } from '@superwiki/curator'
 
 const usage = `SuperWiki · 项目团队知识库
@@ -115,7 +115,7 @@ export async function main(args: string[]): Promise<void> {
     }
     case 'curator': {
       if (!['run','status'].includes(target) || (values.once && target !== 'run')) throw new Error('使用 curator run 或 curator status。')
-      const repo = values.repo || (await getProject(project)).repo
+      const repo = values.repo || (await binding(project)).repo
       if (target === 'status') result = await curatorStatus(repo)
       else if (values.once) {
         const status = await runCurator(repo, {once: true})

@@ -1,3 +1,4 @@
+export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { writeGitTree, type TreeEdit } from './git-tree.js';
 export { isMemberInbox, memberInbox, validWikiSegment } from './wiki-format.js';
@@ -8,7 +9,7 @@ export { createAssistantDraft, listDrafts, readDraft, saveDraft, preview, previe
 export { publish } from './submissions.js';
 export { listActivity, readCachedActivity, listBounties, getBounty, assistantBounty, assignedBountyNumbers, listReviews, createBounty, type TeamQuestion } from './activity.js';
 export type { Snapshot } from './knowledge.js';
-export { findBinding, locked, writeJson, type Project } from './local.js';
+export { binding, findBinding, locked, writeJson, type Project } from './local.js';
 export type { Draft, Preview } from './drafts.js';
 export type { Submission } from './submissions.js';
 export type { Activity, ActivityItem } from './activity.js';

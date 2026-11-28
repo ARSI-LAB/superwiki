@@ -1,5 +1,5 @@
 import { github, currentLogin } from '@superwiki/core';
-import type { AssignmentEvent, Kind } from './state.js';
+import type { AssignmentEvent } from './state.js';
 
 export interface Comment {
   id: number;
@@ -169,36 +169,4 @@ export function makeHost(repo: string): Host {
     assign: (n, login) => mutate('POST', '/issues/' + n + '/assignees', { assignees: [login] }),
     merge: (n, sha, method) => mutate('PUT', '/pulls/' + n + '/merge', { sha, merge_method: method }),
   };
-}
-export interface Receipt {
-  v: 1;
-  kind: Kind;
-  status: string;
-  input: string;
-  entryPath?: string;
-  entryUrl?: string;
-}
-export function readReceipt(c: Comment, actor: string): Receipt | undefined {
-  if (c.user.login.toLowerCase() !== actor.toLowerCase()) return;
-  const match = /\n?<!-- superwiki:curator (\{[^\n]+\}) -->\s*$/.exec(c.body);
-  if (!match?.[1]) return;
-  try {
-    const value = JSON.parse(match[1]) as Receipt;
-    if (
-      value.v === 1 &&
-      typeof value.status === 'string' &&
-      (value.kind === 'bounty'
-        ? ['answered', 'assigned', 'related', 'reviewed', 'maintainer', 'clarification'].includes(
-            value.status,
-          )
-        : value.kind === 'submission' && ['review', 'merged'].includes(value.status)) &&
-      /^[a-f0-9]{64}$/.test(value.input)
-    )
-      return value;
-  } catch {
-    /* An ordinary member reply can contain a quoted marker. */
-  }
-}
-export function withReceipt(summary: string, receipt: Receipt) {
-  return summary.trim() + '\n\n<!-- superwiki:curator ' + JSON.stringify(receipt) + ' -->';
 }

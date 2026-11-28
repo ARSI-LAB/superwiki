@@ -442,6 +442,19 @@ test('Bounty 陈述已回答或已关联时核对 Wiki 条目、Issue 号及目�
   assert.match(excerpt.comments.at(-1).body, /最新证据29$/);
   assert.ok(excerpt.comments.reduce((sum, c) => sum + c.body.length, 0) <= 72_000);
 });
+test('讨论中引用回执格式时保留后续证据，实际回执只显示正文', async () => {
+  const { discussion } = await import('../../packages/curator/dist/bounty.js');
+  const { parseCuratorReceipt, withCuratorReceipt } = await import('../../packages/core/dist/index.js');
+  const receipt = { v: 1, kind: 'bounty', status: 'answered', input: 'a'.repeat(64) };
+  const quoted = withCuratorReceipt('这是之前的评论', receipt) + '\n这里是新的验证结果。';
+  const actual = withCuratorReceipt(quoted, receipt);
+  assert.equal(parseCuratorReceipt(quoted), undefined);
+  assert.deepEqual(parseCuratorReceipt(actual), { receipt, summary: quoted });
+  assert.equal(parseCuratorReceipt(withCuratorReceipt('回复', { ...receipt, status: 'unknown' })), undefined);
+  const { comments } = discussion([quoted, actual].map(body => ({ body, user: { login: 'demo' } })),
+    comment => Boolean(parseCuratorReceipt(comment.body)));
+  assert.deepEqual(comments.map(comment => [comment.body, comment.curator]), [[quoted, false], [quoted, true]]);
+});
 test('签名 Webhook 把同仓 Issue 和 PR 交给公共处理入口', async () => {
   const { Readable } = await import('node:stream');
   const { webhook } = await import('../../packages/curator/dist/index.js');

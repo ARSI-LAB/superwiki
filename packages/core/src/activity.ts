@@ -2,6 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { command, currentLogin, github, repoURL } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
 import { isMemberInbox } from './wiki-format.js';
+import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 import type { Submission } from './submissions.js';
 
 export interface ActivityItem {
@@ -21,36 +22,29 @@ interface PR extends Fields {
   reviewDecision?: string;
 }
 interface Issue extends Fields { assignees: { login: string }[]; body?: string }
-interface Receipt { v: number; kind: string; status: string; input: string; entryPath?: string }
 
 const prFields = 'number,url,title,state,updatedAt,labels,comments,author,headRefName,isCrossRepository,mergeCommit,files,reviewDecision';
 const issueFields = 'number,url,title,state,updatedAt,labels,comments,author,assignees,body';
-const marker = /(?:^|\n)<!-- superwiki:curator (\{[^\n]+\}) -->\s*$/;
 const listLimit = 100;
 const byUpdated = (a: ActivityItem, b: ActivityItem) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
 const isSubmission = (pr: PR) => !pr.isCrossRepository && pr.headRefName.startsWith('submissions/');
 const isUser = (author: string | undefined, login: string) => author?.toLowerCase() === login.toLowerCase();
 
-function commentReceipt(comment: Comment, kind: string) {
+function commentReceipt(comment: Comment, kind?: CuratorReceipt['kind']) {
   if (!['OWNER','MEMBER','COLLABORATOR'].includes(comment.authorAssociation || '')) return;
-  const match = marker.exec(comment.body);
-  if (!match) return;
-  try {
-    const value = JSON.parse(match[1]!) as Receipt;
-    if (value.v === 1 && value.kind === kind && /^[a-f0-9]{64}$/.test(value.input)) return value;
-  } catch { /* Ordinary comments can also discuss the marker format. */ }
+  const parsed = parseCuratorReceipt(comment.body);
+  if (!kind || parsed?.receipt.kind === kind) return parsed;
 }
 
-function latestReceipt(comments: Comment[], kind: string) {
+function latestReceipt(comments: Comment[], kind: CuratorReceipt['kind']) {
   for (let index = comments.length - 1; index >= 0; index--) {
-    const comment = comments[index]!;
-    const value = commentReceipt(comment, kind);
-    if (value) return { value, index, body: cleanReply(comment) };
+    const parsed = commentReceipt(comments[index]!, kind);
+    if (parsed) return { value: parsed.receipt, index, body: parsed.summary.slice(0, 2000) };
   }
 }
 
 function cleanReply(comment?: Comment) {
-  return comment?.body.replace(marker,'').trim().slice(0,2000);
+  if (comment) return (commentReceipt(comment)?.summary ?? comment.body.trim()).slice(0, 2000);
 }
 
 function submission(repo: string, pr: PR, localRecord?: Submission, personal = false): ActivityItem {
@@ -95,7 +89,7 @@ function bounty(issue: Issue, login: string): ActivityItem {
   let next = state === 'closed' ? '已关闭，可查看原讨论。' : actions[state] ?? '等待 Curator 分流。';
   const latestComment = issue.comments.findLast(comment => !commentReceipt(comment, 'bounty'));
   if (state === 'open' && authoredByMe && latestComment?.author?.login &&
-      !isUser(latestComment.author.login, login) && !marker.test(latestComment.body)) {
+      !isUser(latestComment.author.login, login)) {
     next = '已有回复，请查看最近回复并核对证据。';
   }
   let myAction: string | undefined;
@@ -103,7 +97,7 @@ function bounty(issue: Issue, login: string): ActivityItem {
   const needsAssignee = assignedToMe && ['assigned','maintainer'].includes(state);
   if (needsRequester || needsAssignee) {
     const replied = issue.comments.slice((receipt?.index ?? -1) + 1).some(c =>
-      isUser(c.author?.login, login) && !marker.test(c.body));
+      isUser(c.author?.login, login) && !commentReceipt(c, 'bounty'));
     if (replied) next = '你的回复已提交，等待 Curator 复核。';
     else if (needsRequester) {
       if (state === 'clarification') myAction = '补充 Curator 请求的信息。';

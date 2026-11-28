@@ -124,6 +124,21 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   assert.match(await readFile(homepage,'utf8'),/负责界面和交互/)
   await assert.rejects(access(path.join(aJoin.snapshot.root,'members/demo/index.md')),{code:'ENOENT'})
   const {publish,projectPrompt} = await import('../../packages/core/dist/index.js')
+  await t.test('同时保存同一版草稿时保留先写入的编辑，同内容重试可成功', async () => {
+    const { saveDraft } = await import('../../packages/core/dist/index.js')
+    const draft = await saveDraft(a, 'concurrent-save', '原版')
+    const changes = ['第一份编辑', '第二份编辑']
+    const results = await Promise.allSettled(changes.map(body => saveDraft(a, draft.file, body, draft.body)))
+    const saved = results.filter(result => result.status === 'fulfilled')
+    const rejected = results.filter(result => result.status === 'rejected')
+    assert.equal(saved.length, 1)
+    assert.equal(rejected.length, 1)
+    assert.match(rejected[0].reason.message, /其他位置更改/)
+    const body = saved[0].value.body
+    assert.equal(await readFile(draft.file, 'utf8'), body)
+    assert.equal((await saveDraft(a, draft.file, body, draft.body)).body, body)
+    await rm(draft.file)
+  })
   assert.equal(await projectPrompt(b),initialized.prompt)
   assert.match(await readFile(aJoin.skillPath,'utf8'),/superwiki sync/)
   assert.equal(await git(a,'check-ignore','.superwiki/drafts/private.md'),'.superwiki/drafts/private.md')
