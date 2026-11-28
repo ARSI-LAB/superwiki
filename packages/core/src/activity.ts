@@ -31,18 +31,21 @@ const byUpdated = (a: ActivityItem, b: ActivityItem) => (b.updatedAt || '').loca
 const isSubmission = (pr: PR) => !pr.isCrossRepository && pr.headRefName.startsWith('submissions/');
 const isUser = (author: string | undefined, login: string) => author?.toLowerCase() === login.toLowerCase();
 
+function commentReceipt(comment: Comment, kind: string) {
+  if (!['OWNER','MEMBER','COLLABORATOR'].includes(comment.authorAssociation || '')) return;
+  const match = marker.exec(comment.body);
+  if (!match) return;
+  try {
+    const value = JSON.parse(match[1]!) as Receipt;
+    if (value.v === 1 && value.kind === kind && /^[a-f0-9]{64}$/.test(value.input)) return value;
+  } catch { /* Ordinary comments can also discuss the marker format. */ }
+}
+
 function latestReceipt(comments: Comment[], kind: string) {
   for (let index = comments.length - 1; index >= 0; index--) {
-    const c = comments[index]!;
-    if (!['OWNER','MEMBER','COLLABORATOR'].includes(c.authorAssociation || '')) continue;
-    const match = marker.exec(c.body);
-    if (!match) continue;
-    try {
-      const value = JSON.parse(match[1]!) as Receipt;
-      if (value.v === 1 && value.kind === kind && /^[a-f0-9]{64}$/.test(value.input)) {
-        return { value, index, body: cleanReply(c) };
-      }
-    } catch { /* Ordinary comments can also discuss the marker format. */ }
+    const comment = comments[index]!;
+    const value = commentReceipt(comment, kind);
+    if (value) return { value, index, body: cleanReply(comment) };
   }
 }
 
@@ -90,6 +93,11 @@ function bounty(issue: Issue, login: string): ActivityItem {
   const state = issue.state === 'CLOSED' ? 'closed'
     : Object.hasOwn(actions,status) ? status : assignees.length ? 'assigned' : 'open';
   let next = state === 'closed' ? '已关闭，可查看原讨论。' : actions[state] ?? '等待 Curator 分流。';
+  const latestComment = issue.comments.findLast(comment => !commentReceipt(comment, 'bounty'));
+  if (state === 'open' && authoredByMe && latestComment?.author?.login &&
+      !isUser(latestComment.author.login, login) && !marker.test(latestComment.body)) {
+    next = '已有回复，请查看最近回复并核对证据。';
+  }
   let myAction: string | undefined;
   const needsRequester = authoredByMe && ['clarification','answered','reviewed','related'].includes(state);
   const needsAssignee = assignedToMe && ['assigned','maintainer'].includes(state);
@@ -106,7 +114,7 @@ function bounty(issue: Issue, login: string): ActivityItem {
   }
   return {kind:'bounty',number:issue.number,url:issue.url,title:issue.title,updatedAt:issue.updatedAt,
     state,next:myAction ?? next,author,body:issue.body,assignees,authoredByMe,assignedToMe,
-    recentReply:cleanReply(issue.comments.at(-1)),curatorReply:receipt?.body,myAction};
+    recentReply:cleanReply(latestComment),curatorReply:receipt?.body,myAction};
 }
 
 async function bountyIssues(repo: string, filters: string[] = []): Promise<Issue[]> {
@@ -131,6 +139,17 @@ export async function createBounty(projectDir: string, draft: TeamQuestion) {
     '--title', '[Bounty] ' + draft.title.trim(), '--body-file', '-',
   ], { input: body });
   return result.toString().trim();
+}
+
+export async function getBounty(projectDir: string, number: number) {
+  if (!Number.isSafeInteger(number) || number < 1) throw Error('团队问题编号无效。');
+  const { repo } = await binding(projectDir);
+  const [raw, login] = await Promise.all([
+    github(repo, ['issue', 'view', String(number), '--json', issueFields]), currentLogin(),
+  ]);
+  const issue = JSON.parse(raw) as Issue;
+  if (!issue.labels.some(label => label.name === 'bounty')) throw Error('该 Issue 没有团队问题标签。');
+  return bounty(issue, login);
 }
 
 export async function listBounties(projectDir: string) {

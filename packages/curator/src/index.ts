@@ -102,6 +102,7 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
     const child = spawn(process.execPath, args, {
       cwd: dir.root,
       detached: true,
+      windowsHide: true,
       stdio: ['ignore', log.fd, log.fd],
       env: { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
     });

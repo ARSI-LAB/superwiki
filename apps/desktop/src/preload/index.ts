@@ -50,6 +50,7 @@ const api: DesktopApi = {
   publishWikiEdit: (revision, title, target) => call('wiki-publish', revision, title, target),
   activityCache: (source) => call('activity-cache', source),
   refreshActivity: (source, afterPending) => call('refresh-activity', source, afterPending),
+  getBounty: number => call('get-bounty', number),
   createBounty: (draft) => call('create-bounty', draft),
   setAdminMode: (enabled) => call('set-admin-mode', enabled),
   onPersonalActivity(listener) {

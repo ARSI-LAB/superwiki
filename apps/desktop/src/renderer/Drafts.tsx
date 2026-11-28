@@ -161,10 +161,11 @@ export function Drafts() {
   const loaded = useLoaderData<typeof draftsLoader>();
   const location = useLocation();
   const { go, home, run, shares } = useWorkbench();
+  const latestShare = shares.findLast(s => s.result);
   const drafts = loaded.drafts.filter(item => !shares.some(s => s.file === item.file && s.result));
   const draft = drafts.find(item => item.file === loaded.draft?.file) ?? drafts[0];
   const navigate = useNavigate();
-  const [showPrompt, setShowPrompt] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(() => new URLSearchParams(location.search).get('guide') === 'prompt');
   return (
     <>
       <Heading title="待分享" desc="内容保存在本地项目，确认分享后才会提交到团队知识库。">
@@ -177,6 +178,13 @@ export function Drafts() {
           <Refresh to={'/drafts' + location.search} />
         </div>
       </Heading>
+      {latestShare?.result && (
+        <section className="submission-receipt" aria-label="投稿回执">
+          <div><strong>《{latestShare.title}》已提交 PR #{latestShare.result.number}</strong>
+            <p>接下来在「我的投稿」查看审阅和合并进度。</p></div>
+          <Button action={() => go('/submissions?item=' + latestShare.result!.number)}>跟踪这篇投稿</Button>
+        </section>
+      )}
       {draft ? (
         <div className="split">
           <section className="index" aria-label="草稿列表">
@@ -197,8 +205,8 @@ export function Drafts() {
           </section>
           <Editor key={location.key + draft.file} draft={draft} />
         </div>
-      ) : (
-        <Empty icon="drafts" title="还没有待分享的内容" hint="刚解决了一个问题？让 Agent 把验证过的做法写下来，你可以在这里修改、预览，再分享给同事。" />
+      ) : !latestShare && (
+        <Empty icon="drafts" title="还没有待分享的内容" hint="在刚完成任务的 Codex 会话中整理经验。草稿写好后点「刷新」，选中标题即可预览。第一次试用也可以点「生成示例经验」。" />
       )}
       {showPrompt && (
         <Modal
@@ -206,14 +214,17 @@ export function Drafts() {
           close={() => setShowPrompt(false)}
           actions={
             <>
-              <Button action={() => setShowPrompt(false)}>关闭</Button>
+              <Button action={() => run(async () => {
+                await navigate('/drafts');
+                setShowPrompt(false);
+              })}>返回并刷新草稿</Button>
               <CopyPrompt text={experiencePrompt} />
             </>
           }
         >
-          <p>把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Agent 会话。</p>
+          <p>把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Codex 会话。</p>
           <textarea className="member-prompt" aria-label="整理经验提示词" readOnly value={experiencePrompt} />
-          <p>Agent 保存后，回到「待分享」点「刷新」，选择对应标题，再点「预览分享」。</p>
+          <p>Codex 写好草稿后点「返回并刷新草稿」，选择它给出的标题，再点「预览分享」。</p>
         </Modal>
       )}
     </>

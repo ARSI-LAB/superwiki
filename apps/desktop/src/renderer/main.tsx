@@ -1,13 +1,13 @@
-import { curatorLoader, settingsLoader, draftsLoader } from './loaders';
+import { bountyLoader, curatorLoader, settingsLoader, draftsLoader } from './loaders';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, redirect, RouterProvider, useNavigate, useRouteError } from 'react-router-dom';
 import { api, errorText } from './model';
+import { ProjectHome } from './ProjectHome';
 import { Shell } from './Shell';
 import { Curator, Onboarding, Projects, Settings, Welcome } from './Project';
 import { WikiEditor, editorLoader } from './WikiEditor';
 import { Knowledge } from './Knowledge';
 import { ActivityList } from './Activity';
-import { Messages } from './Messages';
 import { Drafts } from './Drafts';
 import './workbench.css';
 
@@ -46,9 +46,10 @@ const router = createMemoryRouter([
         Component: () => null,
         loader: async () => {
           const home = await api.home();
-          return redirect(home.project ? '/knowledge' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome');
+          return redirect(home.project ? '/home' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome');
         },
       },
+      { path: 'home', Component: ProjectHome },
       { path: 'projects', Component: Projects },
       { path: 'welcome', Component: Welcome },
       ...['create', 'init', 'join'].map((path) => ({ path, Component: Onboarding })),
@@ -56,9 +57,9 @@ const router = createMemoryRouter([
       { path: 'knowledge', Component: Knowledge, loader: () => api.knowledge() },
       { path: 'settings', Component: Settings, loader: settingsLoader },
       { path: 'curator', Component: Curator, loader: curatorLoader },
-      { path: 'messages', Component: Messages },
       { path: 'drafts', Component: Drafts, loader: draftsLoader },
-      ...['tasks', 'submissions', 'bounties', 'reviews'].map((path) => ({
+      { path: 'bounties', Component: ActivityList, loader: bountyLoader },
+      ...['tasks', 'submissions', 'reviews'].map((path) => ({
         path,
         Component: ActivityList,
       })),

@@ -1,5 +1,5 @@
 import type { LoaderFunctionArgs } from 'react-router-dom';
-import { api } from './model';
+import { api, errorText } from './model';
 
 export async function draftsLoader({ request }: LoaderFunctionArgs) {
   const drafts = await api.drafts();
@@ -19,4 +19,11 @@ export async function settingsLoader() {
 
 export async function curatorLoader() {
   return api.status((await api.home()).team!.repo);
+}
+
+export async function bountyLoader({ request }: LoaderFunctionArgs) {
+  const number = Number(new URL(request.url).searchParams.get('item'));
+  if (!Number.isSafeInteger(number) || number < 1) return null;
+  try { return { item: await api.getBounty(number) }; }
+  catch (error) { return { error: errorText(error) }; }
 }

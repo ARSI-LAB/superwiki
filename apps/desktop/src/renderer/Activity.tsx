@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import type { bountyLoader } from './loaders';
+import { useLoaderData, useLocation } from 'react-router-dom';
 import { activityRefreshMs, type ActivitySnapshot, type ActivitySource } from '../shared';
 import { api, errorText, labels, states, when } from './model';
-import { Button, Empty, External, Heading, Modal, Status } from './ui';
+import { Button, CopyPrompt, Empty, External, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { markdown } from './markdown';
 import { AskTeam } from './AskTeam';
@@ -30,9 +31,10 @@ function ActivityStatus({ state }: { state: Activity['state'] }) {
   return <Status tone={tone}>{states[state] || state}</Status>;
 }
 
-export function ActivityDetail({ item, review, close }: { item: Activity; review: boolean; close(): void }) {
+function ActivityDetail({ item, review, close, refreshing, stale }: { item: Activity; review: boolean; refreshing?: boolean; stale?: boolean; close(): void }) {
   const { run } = useWorkbench();
   const submission = item.kind === 'submission';
+  const memberReply = item.recentReply !== item.curatorReply ? item.recentReply : undefined;
   function section(title: string, body?: string) {
     return (
       body && (
@@ -59,7 +61,7 @@ export function ActivityDetail({ item, review, close }: { item: Activity; review
       close={close}
       actions={
         <>
-          <Button action={close}>关闭</Button>
+          <Button action={close}>关闭详情</Button>
           <External url={item.url} kind={item.entryUrl || review ? 'secondary' : 'primary'}>{review ? '在 GitHub 审阅并合并' : submission ? '打开投稿 PR' : '打开团队问题'}</External>
           {item.entryUrl && (
             <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
@@ -80,10 +82,26 @@ export function ActivityDetail({ item, review, close }: { item: Activity; review
       </p>
       <ActivityStatus state={item.state} />
       <p>{item.next}</p>
+      {!submission && item.authoredByMe && item.state !== 'closed' && (
+        <p className="meta">点「打开团队问题」到 GitHub 补充证据或回复同事。确认解决后，在原讨论关闭问题。</p>
+      )}
       {!!item.assignees?.length && <p>负责人　{item.assignees.join(', ')}</p>}
       {section('问题详情', item.body)}
       {section('Curator 处理结果', item.curatorReply)}
-      {item.recentReply !== item.curatorReply && section('最近回复', item.recentReply)}
+      {section(submission ? '最近回复' : '最近成员回复', memberReply)}
+      {!submission && item.state !== 'closed' && (
+        <div className="actions">
+          <CopyPrompt kind="secondary" key={item.updatedAt} disabled={refreshing}
+            label={memberReply ? '复制复验提示词' : '复制查证提示词'} text={[
+            '请在当前项目中根据下面的团队问题核对适用条件，实际验证，并整理可回复到原讨论的结果和证据。',
+            item.title, item.url, item.body,
+            memberReply && '最近成员回复（节选）\n' + memberReply,
+            item.curatorReply && 'Curator 处理结果（节选）\n' + item.curatorReply,
+          ].filter(Boolean).join('\n\n')} />
+          <span className="meta" role="status">{refreshing ? '正在从 GitHub 更新讨论…'
+            : stale ? '当前显示上次读取的讨论，可在 GitHub 核对更新。' : '粘贴到当前项目的 Codex 会话中进行验证。'}</span>
+        </div>
+      )}
       {!!item.files?.length && (
         <>
           <h3>涉及的知识文件</h3>
@@ -102,13 +120,17 @@ export function ActivityList() {
   const view = pathname.slice(1) as keyof typeof pages;
   const filter = new URLSearchParams(search).get('filter') || 'all';
   const source = view === 'reviews' || (view === 'bounties' && filter === 'all') ? view : 'personal';
-  return <ActivityPage key={view + ':' + source} view={view} filter={filter} source={source} />;
+  return <ActivityPage key={pathname + search} view={view} filter={filter} source={source} />;
 }
 
 function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filter: string; source: ActivitySource }) {
   const { go, home } = useWorkbench();
   const { search } = useLocation();
-  const [selected, setSelected] = useState(() => Number(new URLSearchParams(search).get('item')) || null);
+  const linkedQuestion = useLoaderData<typeof bountyLoader>();
+  const linkedItem = Number(new URLSearchParams(search).get('item')) || null;
+  const [selected, setSelected] = useState(linkedItem);
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLocaleLowerCase();
   const [activity, setActivity] = useState<ActivitySnapshot | null>(null);
   const [refreshError, setRefreshError] = useState('');
   const [refreshing, setRefreshing] = useState(true);
@@ -131,10 +153,10 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
       setRefreshError('');
     }) : undefined;
     void api.activityCache(source).then(cached => setActivity(current => current ?? cached)).catch(() => {});
-    void refresh();
+    void refresh(!!linkedItem);
     const timer = source === 'personal' ? undefined : setInterval(() => void refresh(), activityRefreshMs);
     return () => { unsubscribe?.(); clearInterval(timer); };
-  }, [source, refresh]);
+  }, [source, refresh, linkedItem]);
 
   const items = (activity?.items ?? []).filter(item => {
     if (view === 'tasks') return !!item.myAction;
@@ -142,21 +164,31 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
     if (source !== 'personal') return true;
     return item.kind === 'bounty' && (filter === 'authored' ? item.authoredByMe : item.assignedToMe);
   });
+  const matches = term ? items.filter(item =>
+    [item.title, item.body, item.recentReply, item.curatorReply, '#' + item.number]
+      .some(text => text?.toLocaleLowerCase().includes(term))) : items;
   const error = refreshError || activity?.error;
   const stale = activity?.stale || !!refreshError;
   const meta = activity?.refreshedAt
     ? (stale ? 'GitHub 暂时不可读 · 上次刷新 ' : '最近刷新 ') + when(activity.refreshedAt)
     : '';
   const unavailable = !!error && !activity?.refreshedAt;
-  const selectedItem = items.find((i) => i.number === selected);
+  const fromList = items.find(i => i.number === selected);
+  const direct = linkedQuestion?.item?.number === selected ? linkedQuestion.item : undefined;
+  const selectedItem = direct && (!fromList || (direct.updatedAt ?? '') > (fromList.updatedAt ?? ''))
+    ? direct : fromList;
   const repo = 'https://github.com/' + home.team?.repo;
   const [desc, title, hint] = pages[view];
+  const filterName = filters[filter as keyof typeof filters] ?? '全部';
+  const checked = term ? '已在「' + filterName + '」团队问题中搜索「' + query.trim() + '」。' : '';
   const refreshButton = <Button icon="refresh" action={() => void refresh()}>刷新</Button>;
   return (
     <>
       <Heading title={labels[view]} desc={desc}>
         {view === 'bounties' ? (
-          <AskTeam kind="primary" onSubmitted={() => void refresh(true)} />
+          <AskTeam kind="primary" checked={checked}
+            initiallyOpen={new URLSearchParams(search).get('compose') === '1'}
+            onSubmitted={() => void refresh(true)} />
         ) : view === 'reviews' ? (
           <div className="actions">
             <External url={repo + '/pulls'}>查看仓库全部 PR</External>
@@ -175,6 +207,8 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
               </button>
             ))}
           </div>
+          <input type="search" aria-label="搜索团队问题" placeholder="搜当前列表的标题、内容或编号"
+            value={query} onChange={event => setQuery(event.target.value)} />
           {refreshButton}
         </div>
       )}
@@ -187,9 +221,9 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
           {error}
         </p>
       )}
-      {items.length ? (
+      {matches.length ? (
         <div className="item-list">
-          {items.map((a) => (
+          {matches.map((a) => (
             <button
               type="button"
               key={a.url}
@@ -213,9 +247,12 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
       ) : activity || !refreshing ? (
         <Empty
           icon={unavailable ? 'refresh' : view === 'bounties' ? 'bounty' : view}
-          title={unavailable ? '暂时无法加载列表' : title}
-          hint={unavailable ? '请检查 GitHub 连接后刷新。' : hint}
-        />
+          title={unavailable ? '暂时无法加载列表' : term ? '当前列表没有匹配的问题' : title}
+          hint={unavailable ? '请检查 GitHub 连接后刷新。' : term ? '可以换个关键词，或点「向团队提问」征求证据。' : hint}
+        >
+          {term && <Button action={() => setQuery('')}>清除搜索</Button>}
+          {!unavailable && view === 'submissions' && <Button action={() => go('/drafts')}>去待分享查看草稿</Button>}
+        </Empty>
       ) : null}
       {activity?.limited && (
         <div className="actions">
@@ -233,8 +270,16 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
           </External>
         </div>
       )}
+      {selected && selected === linkedItem && !selectedItem && linkedQuestion?.error && (
+        <Modal title={'团队问题 #' + selected} close={() => setSelected(null)} actions={
+          <><Button action={() => setSelected(null)}>关闭详情</Button>
+            <External url={repo + '/issues/' + selected}>打开团队问题</External></>
+        }>
+          <p role="alert">{linkedQuestion.error}</p>
+        </Modal>
+      )}
       {selectedItem && (
-        <ActivityDetail item={selectedItem} review={view === 'reviews'} close={() => setSelected(null)} />
+        <ActivityDetail item={selectedItem} refreshing={refreshing} stale={stale} review={view === 'reviews'} close={() => setSelected(null)} />
       )}
     </>
   );

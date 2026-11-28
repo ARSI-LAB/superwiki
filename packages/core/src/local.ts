@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { git, repoSlug } from './adapters.js';
 
@@ -15,12 +15,25 @@ export async function readJson<T>(file: string): Promise<T | null> {
   return bytes === null ? null : JSON.parse(bytes.toString()) as T;
 }
 
+// Windows readers (including file indexers) can briefly deny rename/delete sharing.
+export async function renameLocal(from: string, to: string) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await rename(from, to); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes(code ?? '') || attempt >= 6)
+        throw error;
+      await delay(20 * 2 ** attempt);
+    }
+  }
+}
+
 export async function atomicWrite(file: string, body: string | Buffer) {
   await mkdir(dirname(file), { recursive: true });
   const stage = join(dirname(file), '.' + basename(file) + '.' + randomUUID());
   try {
     await writeFile(stage, body, { flag: 'wx', mode: 0o600 });
-    await rename(stage, file);
+    await renameLocal(stage, file);
   } finally { await rm(stage, { force: true }); }
 }
 
@@ -38,7 +51,8 @@ export async function scratch<T>(fn: (dir: string) => Promise<T>) {
 export async function checked(root: string, ...parts: string[]) {
   const target = resolve(root, ...parts);
   const path = relative(root, target);
-  if (path === '..' || path.startsWith('..' + sep) || resolve(root, path) !== target) throw new Error('路径超出项目目录。');
+  if (isAbsolute(path) || path === '..' || path.startsWith('..' + sep) || resolve(root, path) !== target)
+    throw new Error('路径超出项目目录。');
   let current = root;
   for (const part of path.split(sep).filter(Boolean)) {
     current = join(current, part);

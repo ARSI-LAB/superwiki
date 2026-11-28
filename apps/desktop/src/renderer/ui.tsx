@@ -31,15 +31,15 @@ export function Status({ children, tone = 'neutral' }: {
 }) {
   return <span className="status" data-tone={tone}>{children}</span>;
 }
-export function CopyPrompt({ text, kind = 'primary' }: { text: string; kind?: 'primary' | 'secondary' }) {
+export function CopyPrompt({ text, kind = 'primary', label = '复制提示词', disabled = false }: { text: string; disabled?: boolean; kind?: 'primary' | 'secondary'; label?: string }) {
   const { run } = useWorkbench();
   const [copied, setCopied] = useState(false);
   return (
-    <Button kind={kind} action={() => run(async () => {
+    <Button kind={kind} disabled={disabled} action={() => run(async () => {
       await api.copyDraftText(text);
       setCopied(true);
     }, false)}>
-      <span aria-live="polite">{copied ? '已复制提示词' : '复制提示词'}</span>
+      <span aria-live="polite">{copied ? '已复制提示词' : label}</span>
     </Button>
   );
 }
@@ -49,15 +49,17 @@ export function Button({
   icon,
   kind = 'secondary',
   value,
+  disabled,
 }: {
   children: ReactNode;
   action: () => void;
   icon?: string;
   kind?: string;
   value?: string;
+  disabled?: boolean;
 }) {
   return (
-    <button type="button" className={kind} onClick={action} data-value={value}>
+    <button type="button" className={kind} disabled={disabled} onClick={action} data-value={value}>
       {icon && <Icon name={icon} />}
       {children}
     </button>

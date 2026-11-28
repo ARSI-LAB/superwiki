@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -23,6 +23,7 @@ process.env.SUPERWIKI_CURATOR_ENTRY ??= path.join(dist, 'curator.mjs');
 if (process.env.SUPERWIKI_DESKTOP_DATA)
   app.setPath('userData', path.resolve(process.env.SUPERWIKI_DESKTOP_DATA));
 app.setName('SuperWiki');
+if (process.platform === 'win32') app.setAppUserModelId(process.execPath);
 // Finder starts applications without the user's terminal PATH.
 if (process.platform === 'darwin') {
   try {
@@ -94,20 +95,11 @@ function withSettings<T>(action: () => T | Promise<T>): Promise<T> {
   pendingSettings = result.then(() => {}, () => {});
   return result;
 }
-async function writePrivateJson(file: string, value: unknown) {
-  await mkdir(path.dirname(file), { recursive: true });
-  const temp = file + '.' + randomUUID();
-  try {
-    await writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' });
-    await rename(temp, file);
-  } finally {
-    await rm(temp, { force: true });
-  }
-}
 async function persist(next: Settings) {
-  await writePrivateJson(storeFile, next);
+  await core.writeJson(storeFile, next);
   if (settings.active?.repo !== next.active?.repo || settings.active?.dir !== next.active?.dir) {
     session = randomUUID();
+    app.dock?.setBadge('');
     previews.clear();
   }
   settings = next;
@@ -174,7 +166,7 @@ async function refreshTeamActivity(source: 'bounties' | 'reviews'): Promise<Acti
   const repo = activeTeam().repo;
   const list = await (source === 'bounties' ? core.listBounties(current()) : core.listReviews(repo));
   const activity = { ...list, refreshedAt: new Date().toISOString(), stale: false };
-  await writePrivateJson(file, { repo, activity }).catch(() => {
+  await core.writeJson(file, { repo, activity }).catch(() => {
     // A failed cache write should not suppress a successful refresh.
   });
   return activity;
@@ -195,6 +187,7 @@ async function refreshPersonalActivity() {
     const actions = result.items.filter(item => item.myAction).map(item => ({
       item, key: prefix + item.number + ':' + item.state
     }));
+    app.dock?.setBadge(actions.length ? String(actions.length) : '');
     const fresh = actions.filter(({ item, key }) => !team.notified.includes(key) &&
       !(item.kind === 'bounty' && item.state === 'assigned' && team.notified.includes(repo + '#' + item.number)));
     // Consume pre-account assignment receipts when their original task is observed.
@@ -371,6 +364,7 @@ function register() {
   bind('wiki-publish', (revision, title, target) => core.publishWikiEdit(current(), revision, title, target));
   bind('activity-cache', readActivityCache);
   bind('refresh-activity', getActivity);
+  bind('get-bounty', number => core.getBounty(current(), number));
   bind('create-bounty', (draft) => core.createBounty(current(), draft));
   bind('set-admin-mode', async enabled => {
     const team = activeTeam();
@@ -433,6 +427,7 @@ else {
     window?.focus();
   });
   app.whenReady().then(async () => {
+    app.dock?.setBadge('');
     try {
       const stored = JSON.parse(await readFile(storeFile, 'utf8'));
       settings = readSettings(stored);

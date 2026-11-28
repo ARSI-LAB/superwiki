@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -145,6 +145,7 @@ export async function exerciseDesktop(action, opts) {
           await page.locator('[data-act="draft"]').filter({ hasText: opts.draft }).first().click();
         const editor = page.getByRole('textbox', { name: '草稿正文' });
         await editor.waitFor();
+        const file = await page.locator('[data-act="draft"][aria-current="true"]').getAttribute('data-value');
         const original = await editor.inputValue();
         const edited =
           original.trimEnd() + '\n\n' + (opts.append || '本次分享已核对恢复完成后的运行记录。') + '\n';
@@ -152,9 +153,11 @@ export async function exerciseDesktop(action, opts) {
         await button('预览分享').click();
         const dialog = page.getByRole('dialog');
         await dialog.waitFor();
-        assert.equal(await dialog.getByTestId('preview-body').textContent(), edited);
+        const saved = await readFile(file, 'utf8');
+        assert.equal(saved.replace(/\r\n?/g, '\n'), edited);
+        assert.equal(await dialog.getByTestId('preview-body').textContent(), saved);
         if (opts.repo) assert.ok((await dialog.innerText()).includes(opts.repo));
-        output.body = edited;
+        output.body = saved;
         await shoot('draft-preview');
         await dialog.getByRole('button', { name: '确认分享并提交 PR' }).click();
         const receipt = page.getByRole('button', { name: /^已提交 PR #/ });

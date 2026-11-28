@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
 import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
-import { binding, checked, local, locked, maybeRead, readJson, sha, writeJson, type Project } from './local.js';
+import { binding, checked, local, locked, maybeRead, projectRoot, renameLocal, readJson, sha, writeJson, type Project } from './local.js';
 
 import { isMemberInbox, validWikiSegment } from './wiki-format.js';
 
@@ -32,7 +32,7 @@ export async function mirror(p: Project) {
     await git(target, ['init', '--quiet']);
   }
   await checked(target, '.git/config');
-  if (await git(target, ['rev-parse', '--show-toplevel']) !== target) throw new Error('本地 Wiki 检出无效。');
+  if (relative(target, await projectRoot(target)) !== '') throw new Error('本地 Wiki 检出无效。');
   const remotes = (await git(target, ['remote'])).split('\n');
   if (remotes.includes('origin')) {
     const origin = repoSlug(await git(target, ['config', '--get', 'remote.origin.url']));
@@ -128,10 +128,10 @@ async function materialize(checkout: string, commit: string, cache: string) {
       await writeFile(file, await gitBytes(checkout, ['cat-file','blob',blob.oid]), { flag: 'wx', mode: blob.executable ? 0o755 : 0o644 });
     }
     // The replacement is fully staged before moving the incomplete copy aside.
-    try { await rename(destination, backup); moved = true; }
+    try { await renameLocal(destination, backup); moved = true; }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
-    try { await rename(stage, destination); }
-    catch (e) { if (moved) await rename(backup, destination); throw e; }
+    try { await renameLocal(stage, destination); }
+    catch (e) { if (moved) await renameLocal(backup, destination); throw e; }
     if (moved) await rm(backup, { recursive: true, force: true });
   } finally { await rm(stage, { recursive: true, force: true }); }
 }

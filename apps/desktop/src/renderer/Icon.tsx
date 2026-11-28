@@ -1,4 +1,5 @@
 const paths: Record<string, string[]> = {
+  home: ['m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9'],
   split: ['M3 4h18v16H3zM12 4v16'],
   close: ['m6 6 12 12M18 6 6 18'],
   git: ['M6 3v13m0-3c7 0 11-2 11-7','M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0M19 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0'],
@@ -19,7 +20,6 @@ const paths: Record<string, string[]> = {
   back: ['m14 5-7 7 7 7'],
   book: ['M12 6v14m0-14C9 4 5 4 3 5v13c3-1 6-1 9 2 3-3 6-3 9-2V5c-2-1-6-1-9 1z'],
   drafts: ['M4 13h5l1 3h4l1-3h5m-16 0 3-8h10l3 8v6H4z'],
-  messages: ['M5 16h14l-2-3V9a5 5 0 0 0-10 0v4zM10 19a2 2 0 0 0 4 0'],
   tasks: ['m8 12 2.5 2.5L16 9'],
   submissions: ['M5 4h11l3 3v13H5zM9 9h5m-5 4h6m-6 4h4'],
   bounty: ['M5 5h14v11H9l-4 3zM10 9a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.3m0 2h.01'],

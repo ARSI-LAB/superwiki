@@ -43,7 +43,7 @@ export function webhook(repo: string, secret: string, deliver: (kind: Kind, numb
       }
       const id = req.headers['x-github-delivery'];
       const kind =
-        event === 'pull_request'
+        ['pull_request', 'pull_request_review', 'pull_request_review_comment'].includes(event)
           ? 'submission'
           : event === 'issues' || event === 'issue_comment'
             ? payload.issue?.pull_request

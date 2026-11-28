@@ -1,8 +1,9 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { mkdir, readFile, rename, writeFile, open, stat, unlink } from 'node:fs/promises';
+import { mkdir, readFile, open, stat, unlink } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 
+export { writeJson as storeJson } from '@superwiki/core';
 import type { Mode, PublicConfig } from './config.js';
 
 export type Kind = 'submission' | 'bounty';
@@ -74,11 +75,6 @@ export async function readJson<T>(file: string): Promise<T | undefined> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-}
-export async function storeJson(file: string, value: unknown) {
-  const tmp = file + '.' + randomUUID() + '.tmp';
-  await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
-  await rename(tmp, file);
 }
 interface Owner {
   configuring?: boolean;

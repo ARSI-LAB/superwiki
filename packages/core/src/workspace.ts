@@ -90,7 +90,7 @@ export async function init(input: string, updateCli = false) {
     await cp(pathJoin(assetsRoot(), 'wiki-template'), dir, { recursive: true });
     await atomicWrite(pathJoin(dir, 'README.md'), '# 团队知识库\n\n[阅读正式知识](wiki/index.md)\n\n## 开始使用\n\n在你的代码项目里打开 Agent，复制以下文字。\n\n```text\n' + prompt + '\n```\n');
     await commitIdentity(dir, await currentLogin());
-    await git(dir, ['add','--','.github','wiki','templates','superwiki.json','README.md', ...(customGuide ? [] : [installerFile])]);
+    await git(dir, ['add','--','.github','wiki','curator','templates','superwiki.json','README.md', ...(customGuide ? [] : [installerFile])]);
     await git(dir, ['commit','-m','初始化团队 Wiki']);
     await git(dir, ['push','origin','HEAD:refs/heads/' + name]);
     return { branch: name, prompt };

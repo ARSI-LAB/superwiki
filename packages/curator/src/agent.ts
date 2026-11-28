@@ -1,9 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isMemberInbox } from '@superwiki/core';
+import { isMemberInbox, validWikiSegment } from '@superwiki/core';
 import type { Kind } from './state.js';
 
 export interface Proposal {
@@ -14,6 +15,7 @@ export interface Proposal {
   verified: boolean;
   evidence: string;
   review: boolean;
+  memoryNotes?: { source: string; text: string }[];
 }
 export const bountyStatuses = [
   'assigned',
@@ -43,6 +45,10 @@ const schemas = {
     verified: bool,
     evidence: string,
     review: bool,
+    memoryNotes: {
+      type: 'array',
+      items: { type: 'object', additionalProperties: false, properties: { source: string, text: string }, required: ['source', 'text'] },
+    },
   },
   bounty: { action: { type: 'string', enum: bountyStatuses }, assignee: string, reply: string },
 };
@@ -58,11 +64,15 @@ export function validateProposal(value: Proposal) {
     /[\r\n]/.test(value.title) ||
     typeof value.evidence !== 'string' ||
     typeof value.verified !== 'boolean' ||
-    typeof value.review !== 'boolean'
+    typeof value.review !== 'boolean' ||
+    (value.memoryNotes !== undefined && (!Array.isArray(value.memoryNotes) ||
+      value.memoryNotes.some(note => !note || typeof note.source !== 'string' ||
+        typeof note.text !== 'string' || !note.text.trim() || note.text.length > 2000 || /[\r\n]/.test(note.text))))
   )
     throw new InvalidDecision('Curator 返回的投稿结构无效');
   if (
     !/^wiki\/(?:project|members|domains)\/(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_-]+\.md$/u.test(value.path) ||
+    !value.path.split('/').every(validWikiSegment) ||
     isMemberInbox(value.path) ||
     /\/index\.md$/i.test(value.path) ||
     value.path.length > 260
@@ -81,6 +91,22 @@ export function validateBounty(value: BountyDecision) {
   )
     throw new Error('Curator 返回的 Bounty 结果无效');
   return value;
+}
+
+function codexCommand(): { file: string; prefix: string[] } {
+  if (process.platform !== 'win32') return { file: 'codex', prefix: [] };
+  for (const entry of (process.env.PATH ?? '').split(delimiter)) {
+    const dir = entry.replace(/^"(.*)"$/, '$1');
+    if (!isAbsolute(dir)) continue;
+    const executable = join(dir, 'codex.exe');
+    if (existsSync(executable)) return { file: executable, prefix: [] };
+    // npm's global Windows launcher is a batch file. Run its JS entry with Node
+    // so schema paths and configuration arguments never pass through cmd.exe.
+    const script = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    if (existsSync(join(dir, 'codex.cmd')) && existsSync(script))
+      return { file: process.execPath, prefix: [script] };
+  }
+  throw new Error('找不到 Codex CLI。请将 codex.exe 或 npm 全局安装 Codex 的目录加入 PATH 后重新启动 Curator。');
 }
 async function decide<T>(kind: Kind, context: unknown): Promise<T> {
   const root =
@@ -128,14 +154,16 @@ async function decide<T>(kind: Kind, context: unknown): Promise<T> {
       output,
       '-',
     ];
+    const { file, prefix } = codexCommand();
     await new Promise<void>((resolve, reject) => {
       const child = execFile(
-        'codex',
-        args,
+        file,
+        [...prefix, ...args],
         {
           cwd,
           timeout: 240000,
           maxBuffer: 8 * 1024 * 1024,
+          windowsHide: true,
           env: { ...process.env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, SUPERWIKI_WEBHOOK_SECRET: undefined },
         },
         (error, _stdout, stderr) => {

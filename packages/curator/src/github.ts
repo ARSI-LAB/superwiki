@@ -7,6 +7,13 @@ export interface Comment {
   body: string;
   updated_at: string;
 }
+export interface ReviewFeedback {
+  source: string;
+  author: string;
+  body: string;
+  at?: string;
+  path?: string;
+}
 export interface Issue {
   number: number;
   title: string;
@@ -43,6 +50,8 @@ export interface Host {
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
+  reviewFeedback?(n: number): Promise<ReviewFeedback[]>;
+  canMaintain?(login: string): Promise<boolean>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   openBounties(): Promise<Issue[]>;
   otherBounties(title: string): Promise<Issue[]>;
@@ -89,6 +98,25 @@ export function makeHost(repo: string): Host {
     pull: (n) => get<Pull>('/pulls/' + n),
     issue: (n) => get<Issue>('/issues/' + n),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
+    reviewFeedback: async (n) => {
+      type Review = { id: number; user: { login: string } | null; body: string | null; state?: string;
+        path?: string; submitted_at?: string; updated_at?: string };
+      const [reviews, inline] = await Promise.all([
+        list<Review>('/pulls/' + n + '/reviews?per_page=100'),
+        list<Review>('/pulls/' + n + '/comments?per_page=100'),
+      ]);
+      const url = 'https://github.com/' + repo + '/pull/' + n;
+      const entries = (items: Review[], fragment: string) => items.flatMap(item =>
+        item.user && item.body?.trim() && !['DISMISSED', 'PENDING'].includes(item.state ?? '')
+          ? [{ source: url + fragment + item.id, author: item.user.login, body: item.body, path: item.path,
+              at: item.updated_at ?? item.submitted_at }]
+          : []);
+      return [...entries(reviews, '#pullrequestreview-'), ...entries(inline, '#discussion_r')];
+    },
+    canMaintain: async login => {
+      const { permission } = await get<{ permission: string }>('/collaborators/' + encodeURIComponent(login) + '/permission');
+      return ['admin', 'maintain', 'write'].includes(permission);
+    },
     assignmentEvents: async (n) => {
       const events = await list<{
         id: number; event: string; assignee?: { login: string } | null; created_at: string;

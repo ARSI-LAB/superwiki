@@ -1,8 +1,9 @@
+import { installGh } from './fixtures/install-gh.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -13,13 +14,7 @@ test('直接转人工的投稿能轮询到关闭、重开与合并，并在重�
   const bin = path.join(temp, 'bin');
   const dir = path.join(temp, 'state/demo/wiki');
   await mkdir(bin);
-  const script = fileURLToPath(new URL('./fixtures/curator-lifecycle-gh.mjs', import.meta.url));
-  if (process.platform === 'win32') {
-    await writeFile(path.join(bin, 'gh.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
-  } else {
-    await copyFile(script, path.join(bin, 'gh'));
-    await chmod(path.join(bin, 'gh'), 0o755);
-  }
+  await installGh(bin, new URL('./fixtures/curator-lifecycle-gh.mjs', import.meta.url));
   const phaseFile = path.join(temp, 'phase');
   const commentsFile = path.join(temp, 'comments.json');
   await writeFile(commentsFile, '[]');
@@ -74,9 +69,7 @@ test('直接转人工的投稿能轮询到关闭、重开与合并，并在重�
 test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-curator-json-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  const gh = path.join(temp, process.platform === 'win32' ? 'gh.cmd' : 'gh');
-  const unavailable = process.platform === 'win32' ? '@echo offline 1>&2\r\n@exit /b 1\r\n' : '#!/bin/sh\necho offline >&2\nexit 1\n';
-  await writeFile(gh, unavailable, { mode: 0o755 });
+  await installGh(temp, "console.error('offline'); process.exit(1);");
   const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
   const proc = spawn(process.execPath, [cli, 'curator', 'run', '--once', '--repo', 'demo/wiki', '--json'], {
     env: { ...process.env, PATH: temp + path.delimiter + process.env.PATH, SUPERWIKI_CURATOR_HOME: path.join(temp, 'state') },
@@ -107,14 +100,7 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   const config = { mode: 'webhook', port, publicUrl: 'https://example.org/github', secret };
   await configureCurator(repo, config, opts);
   await configureCurator(repo, { ...config, secret: '' }, opts);
-  const gh = process.platform === 'win32' ? 'gh.cmd' : 'gh';
-  const script = fileURLToPath(new URL('./fixtures/curator-lifecycle-gh.mjs', import.meta.url));
-  if (process.platform === 'win32') {
-    await writeFile(path.join(temp, gh), '@"' + process.execPath + '" "' + script + '" %*\r\n');
-  } else {
-    await copyFile(script, path.join(temp, gh));
-    await chmod(path.join(temp, gh), 0o755);
-  }
+  await installGh(temp, new URL('./fixtures/curator-lifecycle-gh.mjs', import.meta.url));
   const phase = path.join(temp, 'phase');
   await writeFile(phase, 'open');
   await writeFile(path.join(temp, 'comments.json'), '[]');

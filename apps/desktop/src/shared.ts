@@ -55,6 +55,7 @@ export interface DesktopApi {
   activityCache(source: ActivitySource): Promise<ActivitySnapshot | null>;
   refreshActivity(source: ActivitySource, afterPending?: boolean): Promise<ActivitySnapshot>;
   onPersonalActivity(listener: (activity: ActivitySnapshot) => void): () => void;
+  getBounty(number: number): ReturnType<typeof core.getBounty>;
   createBounty(draft: core.TeamQuestion): Promise<string>;
   setAdminMode(enabled: boolean): Promise<void>;
   start(repo: string): ReturnType<typeof curatorStatus>;

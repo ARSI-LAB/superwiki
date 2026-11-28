@@ -3,7 +3,6 @@ import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useReva
 import type { ShareStatus, Workspace } from '../shared';
 import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
-import { useInbox } from './inbox';
 import { Icon } from './Icon';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { ShareIndicator } from './ShareIndicator';
@@ -25,8 +24,15 @@ export function Shell() {
   const [shares, setShares] = useState<ShareStatus[]>([]);
   useEffect(() => api.onShares(setShares), []);
   const { revalidate } = useRevalidator();
-  const inbox = useInbox(home.project);
-  const taskCount = inbox.activity?.items.filter(item => item.myAction).length ?? 0;
+  const [tasks, setTasks] = useState({ count: 0, stale: false });
+  useEffect(() => {
+    if (!home.project) return;
+    const unsubscribe = api.onPersonalActivity(({ items, stale }) => {
+      setTasks({ count: items.filter(item => item.myAction).length, stale });
+    });
+    void api.refreshActivity('personal').catch(() => {});
+    return unsubscribe;
+  }, [home.project?.dir]);
   const busy = closing || working || navigation.state !== 'idle';
 
   useEffect(
@@ -85,9 +91,8 @@ export function Shell() {
       onClick={() => go('/' + view)}
       aria-current={pathname === '/' + view ? 'page' : undefined}
       aria-description={
-        view === 'messages' && count ? count + ' 条未读消息' :
-        view === 'tasks' && count ? (inbox.activity?.stale ? '上次查询有' : '有') + count + ' 项需要你处理' :
-        view === 'tasks' && inbox.activity?.stale ? '待办状态暂未更新' : undefined
+        view === 'tasks' && count ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理' :
+        view === 'tasks' && tasks.stale ? '待办状态暂未更新' : undefined
       }
     >
       <Icon name={icon} />
@@ -102,7 +107,7 @@ export function Shell() {
   const projectPage = pathname.slice(1) in labels;
   return (
     <WorkbenchContext.Provider
-      value={{ home, inbox, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
+      value={{ home, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
     >
       {projectPage ? (
         <div className="shell">
@@ -124,12 +129,12 @@ export function Shell() {
             <div className="sidebar-navigation">
               {home.project && (
                 <>
+                  <nav className="nav-group" aria-label="项目导航">{entry('home', 'home')}</nav>
                   <nav className="nav-group" aria-label="我的工作">
                     <div className="nav-label" aria-hidden="true">
                       我的工作
                     </div>
-                    {entry('messages', 'messages', inbox.count)}
-                    {entry('tasks', 'tasks', taskCount)}
+                    {entry('tasks', 'tasks', tasks.count)}
                     {entry('drafts', 'drafts')}
                     {entry('submissions', 'submissions')}
                   </nav>

@@ -1,7 +1,8 @@
+import { installGh } from './fixtures/install-gh.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { access, chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -16,8 +17,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   const bare = path.join(work,'wiki.git')
   const bin = path.join(work,'bin')
   await mkdir(bin)
-  await copyFile(path.join(root,'tests/integration/fixtures/member-gh.mjs'), path.join(bin,'gh'))
-  await chmod(path.join(bin,'gh'),0o755)
+  await installGh(bin, new URL('./fixtures/member-gh.mjs', import.meta.url))
   const a = path.join(work,'A'), b = path.join(work,'B')
   const repo = 'example/team-wiki'
   const env = {...process.env, PATH:bin + path.delimiter + process.env.PATH,
@@ -39,6 +39,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     ['wiki/domains/index.md','wiki/index.md','wiki/members/index.md','wiki/project/index.md'])
   assert.deepEqual((await git(bare,'ls-tree','-r','--name-only',first,'--','templates')).split('\n'),
     ['templates/member/inbox/.gitkeep','templates/member/index.md'])
+  assert.match(await git(bare,'show',first+':curator/memory.md'), /Curator 整理记忆/)
   assert.equal(await git(bare,'ls-tree',first,'--','wiki/members/demo'),'')
   await t.test('多个 linked worktree 并发接入时保留已有规则，只追加一次忽略规则', async () => {
     const main = path.join(work,'main-checkout')
@@ -137,14 +138,17 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   // Offline recovery must reconstruct the entire pinned tree from local Git objects.
   await rm(path.join(stale.root,'domains/index.md'))
   await writeFile(path.join(stale.root,'index.md'),'# damaged\n')
-  await symlink(path.join(work,'host.json'),path.join(stale.root,'untracked.md'))
+  // A directory junction exercises link handling on Windows without elevated file-symlink privileges.
+  const extraLink = path.join(stale.root,'untracked-link')
+  if (process.platform === 'win32') await symlink(bin,extraLink,'junction')
+  else await symlink(path.join(work,'host.json'),extraLink)
   const repaired = await call(b,'sync')
   assert.equal(repaired.stale,true)
   assert.equal(repaired.commit,first)
   for (const name of ['index.md','domains/index.md']) {
     assert.equal((await readFile(path.join(repaired.root,name),'utf8')).trim(), await git(bare+'.offline','show',first+':wiki/'+name))
   }
-  await assert.rejects(access(path.join(repaired.root,'untracked.md')), {code:'ENOENT'})
+  await assert.rejects(access(extraLink), {code:'ENOENT'})
   await rename(bare+'.offline',bare)
   const body = '# 重启 {owner}/{repo} 成员任务\n\n## 适用条件\n标准测试目录。\n\n## 验证依据\n检查点连续。\n'
   const draft = path.join(a,'.superwiki/drafts/test-draft.md')
@@ -225,7 +229,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await assert.rejects(call(a,'publish',skill),/重新预览/)
     await writeFile(path.join(skill,'assets/sample.bin'),attachment)
     const record = await call(a,'publish',skill)
-    const committed = path.join('wiki/members/demo/inbox/resume-run')
+    const committed = 'wiki/members/demo/inbox/resume-run'
     assert.equal(await git(bare,'show',record.branch+':'+committed+'/SKILL.md'),entry.trim())
     assert.equal(await git(bare,'rev-parse',record.branch+':'+committed+'/assets/sample.bin'),
       await git(work,'hash-object',path.join(skill,'assets/sample.bin')))

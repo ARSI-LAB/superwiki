@@ -9,13 +9,15 @@ pnpm dev
 
 `pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新。修改 Electron 主进程或 preload 后，正常退出桌面工作台，再运行 `pnpm dev`，让窗口加载同一版本的 IPC 接口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
+在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Codex CLI，支持 PATH 中的 `codex.exe` 或通过 `npm install --global @openai/codex` 安装的入口。
+
 | 命令 | 用途 |
 | --- | --- |
 | `pnpm check` | 构建工作区并检查 CLI 和桌面应用的 TypeScript 类型。 |
 | `pnpm test` | 构建后运行集成测试。在临时 Git 仓库中验证成员接入、离线快照、投稿和 Curator 处理流程，GitHub 交互使用测试替身。 |
 | `pnpm test:desktop` | 在图形会话中启动 Electron，运行桌面交互回归。 |
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
-| `pnpm package:desktop` | 在 macOS 构建当前架构的 `SuperWiki.app` 和 zip 安装包，输出到 `apps/desktop/release/`。 |
+| `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。Windows 使用系统自带的 `tar.exe` 生成 `SuperWiki-Windows-<架构>.zip`，完整解压后双击 `SuperWiki.exe`。macOS 生成 `SuperWiki.app` 和 zip。 |
 
 ## 双成员复用实验
 
@@ -43,6 +45,6 @@ pnpm dev
 
 Curator 默认轮询。桌面「管理员模式 → Curator」按仓库在维护机器保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
 
-配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
+配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
 
 团队分发自建版本时，可在初始化空 Wiki 前设置 `SUPERWIKI_INSTALL_URL`，指向成员可访问的 HTTPS 安装指南。该地址会写入团队仓库首页的接入提示词。

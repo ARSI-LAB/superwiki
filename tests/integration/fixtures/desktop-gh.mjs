@@ -1,0 +1,24 @@
+import { appendFileSync, existsSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const args = process.argv.slice(2);
+const command = args.slice(0, 2).join(' ');
+const state = process.env.GH_STATE;
+const repo = 'repos/' + process.env.SUPERWIKI_TEST_REPO;
+if (['repo view', 'repo create', 'label create'].includes(command) && !args.join(' ').includes('viewerPermission'))
+  appendFileSync(state + '.setup', args.join(' ') + '\n');
+if (command === 'api --paginate' && args[2] === '--slurp' &&
+    [repo + '/pulls?state=open&per_page=100', repo + '/issues?per_page=100&labels=bounty&state=open'].includes(args[3])) {
+  console.log('[[]]');
+} else {
+  if (command === 'pr list' || command === 'issue list') {
+    const gate = state + (command === 'pr list' ? '.hold-prs' : '.hold-issues');
+    while (existsSync(gate)) await delay(50);
+    if (command === 'pr list' && existsSync(state + '.offline-prs')) {
+      console.error('GitHub 暂时无法连接');
+      process.exit(1);
+    }
+  }
+  if (command === 'api user' && existsSync(state + '.delay-login')) await delay(1000);
+  await import('./member-gh.mjs');
+}

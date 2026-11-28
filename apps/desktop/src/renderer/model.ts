@@ -5,8 +5,8 @@ export const when = (t?: string | null) =>
   t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '尚无记录';
 export const base = (dir: string) => dir.split(/[/\\]/).filter(Boolean).at(-1) || dir;
 export const labels = {
+  home: '主页',
   tasks: '我的待办',
-  messages: '消息',
   drafts: '待分享',
   submissions: '我的投稿',
   editor: '编辑知识库',

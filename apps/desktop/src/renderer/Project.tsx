@@ -454,7 +454,7 @@ export function Curator() {
           </fieldset>
           {selectedMode === 'webhook' ? <>
             <p id="curator-mode-hint">启动时补扫一次，之后由 GitHub 事件触发。将公网回调转发至 <code>http://127.0.0.1:{listenPort}/github</code>。</p>
-            <p>在仓库 Webhook 设置中选择 <code>application/json</code>，订阅 Pull requests、Issues 和 Issue comments。</p>
+            <p>在仓库 Webhook 设置中选择 <code>application/json</code>，订阅 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments。</p>
             <Button icon="external" action={() => run(() => api.open('https://github.com/' + repo + '/settings/hooks'))}>打开 GitHub Webhook 设置</Button>
           </> : <p id="curator-mode-hint">
             启动时立即扫描投稿和团队提问。{!status.running && (interval

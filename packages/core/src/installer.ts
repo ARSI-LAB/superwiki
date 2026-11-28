@@ -16,7 +16,7 @@ export function installerPrompt(repo: string, version: string, blob: string) {
 CLI 版本：${version}
 安装包 Git blob：${blob}
 
-确认 Node.js 24+、Git、npm 以及 gh 的登录状态。请安装此 Wiki 固定的构建，即使本机已有同版本。记下当前代码项目目录，在新建的临时目录用终端执行下列步骤。下载命令的标准输出是二进制，请原样保存。
+确认 Node.js 24+、Git、npm 以及 gh 的登录状态。请安装此 Wiki 固定的构建，即使本机已有同版本。记下当前代码项目目录，在新建的临时目录用终端执行下列步骤。下载命令输出二进制数据。Windows 请在命令提示符（cmd.exe）中执行下载命令，以原样保存安装包。
 gh api -H "Accept: application/vnd.github.raw+json" repos/${repoSlug(repo)}/git/blobs/${blob} > ${installerFile}
 git hash-object --no-filters ${installerFile}
 核对输出等于上面的 Git blob 后执行：
@@ -49,7 +49,7 @@ export async function writeInstaller(dir: string, repo: string) {
       GIT_COMMITTER_NAME: 'SuperWiki', GIT_COMMITTER_EMAIL: 'cli@localhost',
       GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
     const commit = await git(stage, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-m', 'CLI'], { env: identity });
-    await git(stage, ['archive', '--format=tar.gz', '--prefix=package/', '--output=' + output, commit]);
+    await git(stage, ['-c', 'core.autocrlf=false', 'archive', '--format=tar.gz', '--prefix=package/', '--output=' + output, commit]);
   });
   return installerPrompt(repo, version, await git(dir, ['hash-object', '--no-filters', output]));
 }

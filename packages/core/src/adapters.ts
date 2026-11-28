@@ -37,7 +37,7 @@ export function repoSlug(input: string): string {
 
 export function repoURL(repo: string) { return 'https://github.com/' + repoSlug(repo); }
 
-const gitOptions = ['-c', 'core.hooksPath=/dev/null', '-c', 'credential.https://github.com.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential'];
+const gitOptions = [...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []), '-c', 'core.hooksPath=/dev/null', '-c', 'credential.https://github.com.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential'];
 
 export function gitBytes(cwd: string, args: string[], opts: CommandOptions = {}) {
   return command('git', [...gitOptions, ...args], { ...opts, cwd });

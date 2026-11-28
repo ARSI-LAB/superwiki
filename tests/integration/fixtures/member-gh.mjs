@@ -39,7 +39,8 @@ switch (command) {
     emit(url)
     break
   }
-  case 'issue list': emit(matching(state.issues || [])); break
+  case 'issue view': emit(state.issues.find(issue => issue.number === Number(args[2]))); break
+  case 'issue list': emit(matching(state.issues || []).filter(issue => issue.number !== state.unindexedIssue)); break
   case 'pr create': {
     if (state.failNextCreate) {
       delete state.failNextCreate

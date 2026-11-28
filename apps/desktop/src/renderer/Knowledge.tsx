@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useLoaderData, useNavigate } from 'react-router-dom';
+import { useLoaderData, useNavigate, useRevalidator, useSearchParams } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
 import { Button, CopyPrompt, Empty, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
@@ -13,7 +13,17 @@ interface Folder {
   files: Article[];
 }
 const order = new Intl.Collator('zh-CN', { numeric: true });
-const lookupPrompt = '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。结合当前条件说明哪条经验适用，并附上该版本的 Wiki 条目链接；没有找到就说明查过哪里、还缺什么依据。';
+const lookupPrompt = '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。找到相关条目后，先打开同步快照中的正文，读出适用条件和验证方法，再决定本次任务怎么做。答复中说明采用了哪一步，并附上固定版本的原文链接。没有找到时说明查过哪里、还缺什么依据。';
+function wikiCitation(text: string, repo: string) {
+  const url = URL.parse(text);
+  const prefix = '/' + repo + '/blob/';
+  if (url?.origin !== 'https://github.com' || !url.pathname.toLowerCase().startsWith(prefix.toLowerCase())) return null;
+  const match = /^([a-f0-9]{40}|[a-f0-9]{64})\/wiki\/(.+)$/i.exec(url.pathname.slice(prefix.length));
+  if (!match) return null;
+  try { return { commit: match[1]!.toLowerCase(), path: decodeURIComponent(match[2]!), url: url.href }; }
+  catch { return null; }
+}
+
 function buildTree(entries: Article[]) {
   const root: Folder = { folders: new Map(), files: [] };
   for (const entry of entries) {
@@ -107,7 +117,11 @@ export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
   const { tools, run, report, reader, home } = useWorkbench();
   const navigate = useNavigate();
-  const [justJoined, setJustJoined] = useState(() => !!home.project && sessionStorage.getItem('joinedProject') === home.project.dir);
+  const { revalidate } = useRevalidator();
+  const [params] = useSearchParams();
+  const checkSource = params.get('guide') === 'source';
+  const [showLookup, setShowLookup] = useState(params.get('guide') === 'lookup');
+  const [justJoined, setJustJoined] = useState(() => !checkSource && !!home.project && sessionStorage.getItem('joinedProject') === home.project.dir);
   useEffect(() => { sessionStorage.removeItem('joinedProject'); }, []);
   const [query, setQuery] = useState('');
   const [selected, select] = useState(reader.current.article);
@@ -115,8 +129,14 @@ export function Knowledge() {
   const [expanded, setExpanded] = useState(reader.current.expanded);
   const [searchExpanded, setSearchExpanded] = useState(new Map<string, boolean>());
   const treeElement = useRef<HTMLElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const citation = wikiCitation(query.trim(), snapshot.repo);
+  const citationPath = citation?.path;
+  const otherVersion = !!citation && citation.commit !== snapshot.commit;
   const term = query.trim().toLocaleLowerCase();
   const matches = useMemo(() => {
+    if (otherVersion) return [];
+    if (citationPath) return entries.filter(e => e.path === citationPath);
     if (!term) return entries;
     const score = (e: Article) =>
       e.title.toLocaleLowerCase() === term
@@ -127,7 +147,7 @@ export function Knowledge() {
     return entries
       .filter((e) => [e.title, e.path, e.body].some((v) => v.toLocaleLowerCase().includes(term)))
       .sort((a, b) => score(b) - score(a));
-  }, [entries, term]);
+  }, [entries, term, citationPath, otherVersion]);
   const active = matches.find((e) => e.path === (term ? resultPath : selected)) ?? matches[0];
   const tree = useMemo(() => buildTree(matches), [matches]);
   function pick(path: string) {
@@ -234,8 +254,9 @@ export function Knowledge() {
               <input
                 type="search"
                 id="search"
+                ref={searchInput}
                 aria-label="搜索团队知识"
-                placeholder="搜索标题、正文或路径"
+                placeholder="搜条目或粘贴 Wiki 引用链接"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -249,7 +270,7 @@ export function Knowledge() {
               action={() =>
                 run(async () => {
                   const s = await api.sync();
-                  await navigate('/knowledge');
+                  await revalidate();
                   report(s.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
                 })
               }
@@ -267,16 +288,24 @@ export function Knowledge() {
           </div>
         </Heading>
       </div>
-      {justJoined && (
+      {(justJoined || showLookup) && (
         <section className="first-lookup" aria-label="首次查阅团队经验">
-          <h2>已加入 {snapshot.repo}</h2>
-          <p>在当前项目的 Agent 会话中交代任务后，试试这句提示词。</p>
+          <h2>{justJoined ? '已加入 ' + snapshot.repo : '让 Codex 查团队经验'}</h2>
+          <p>在 <strong>{base(home.project?.dir ?? '')}</strong> 的 Codex 会话里描述你的任务，再粘贴下面的提示词。</p>
           <blockquote>{lookupPrompt}</blockquote>
           <div className="actions">
             <CopyPrompt text={lookupPrompt} />
-            <Button kind="link" action={() => setJustJoined(false)}>收起</Button>
+            <Button kind="link" action={() => {
+              setJustJoined(false);
+              setShowLookup(false);
+              void navigate('/knowledge?guide=source');
+              searchInput.current?.focus();
+            }}>核对 Codex 引用</Button>
           </div>
         </section>
+      )}
+      {checkSource && (
+        <p className="source-guide">把 Codex 回复中的条目链接粘贴到上方搜索框，核对适用条件和版本。也可以按标题或关键词搜索。</p>
       )}
       {active ? (
         <div className="knowledge-split">
@@ -295,10 +324,16 @@ export function Knowledge() {
             />
           </section>
         </div>
+      ) : citation ? (
+        <Empty icon="book" title={otherVersion ? '引用与本地快照的版本不同' : '本地快照中没有这个引用条目'}
+          hint="打开 Codex 引用的 GitHub 原文，可以核对当时的内容。">
+          <Button action={() => setQuery('')}>清除搜索</Button>
+          <External url={citation.url} kind="primary">打开引用版本</External>
+        </Empty>
       ) : (
         <Empty icon={term ? 'search' : 'book'} title={term ? '没有匹配的条目' : '还没有知识条目'} hint="你可以向团队提问，说明遇到的问题和已查过的资料。">
           {term && <Button action={() => setQuery('')}>清除搜索</Button>}
-          <AskTeam search={query} kind="primary" />
+          <AskTeam checked={term ? '已在团队知识库搜索「' + query.trim() + '」，未找到匹配条目。' : ''} kind="primary" />
         </Empty>
       )}
     </>

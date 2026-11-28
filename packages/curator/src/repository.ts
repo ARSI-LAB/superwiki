@@ -3,6 +3,7 @@ import { join, posix } from 'node:path';
 import { git, gitBytes, isMemberInbox, memberInbox, validWikiSegment } from '@superwiki/core';
 import type { Meta, Pull } from './github.js';
 import { InvalidDecision, type Proposal } from './agent.js';
+import { memoryPath } from './memory.js';
 
 const shaPattern = /^[a-f0-9]{40,64}$/;
 export function checkSha(s: string) {
@@ -108,6 +109,7 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
   return { pages, paths, omitted: entries.length - Object.keys(pages).length };
 }
 interface Original {
+  head: string;
   path: string;
   body: string;
   parent: string;
@@ -163,8 +165,10 @@ export async function rawDraft(dir: string, pr: Pull, base: string): Promise<Ori
     }
   }
   if (!files.length) return;
-  const bytes = await gitBytes(dir, ['show', head + ':' + path]);
-  try { return { path, body: new TextDecoder('utf-8', { fatal: true }).decode(bytes), parent, files, skill, references, unreadAttachments }; }
+  const entry = files.find(file => file.path === path);
+  if (!entry) return;
+  const bytes = await gitBytes(dir, ['cat-file', 'blob', entry.oid]);
+  try { return { head, path, body: new TextDecoder('utf-8', { fatal: true }).decode(bytes), parent, files, skill, references, unreadAttachments }; }
   catch { return; }
 }
 export async function wikiTree(dir: string, base: string) {
@@ -197,6 +201,7 @@ export async function prepareCommit(
   p: Proposal,
   wiki: WikiContext,
   source: string,
+  proposedMemory?: string,
 ) {
   const sourceLine = '来源：' + pr.html_url;
   const title = p.title.replace(/[\[\]\\]/g, ' ').trim();
@@ -205,6 +210,11 @@ export async function prepareCommit(
   const entryBody = (skillEntry || /^#\s/m.test(body) ? body.trimEnd() : '# ' + p.title + '\n\n' + body.trim()) +
     '\n\n' + sourceLine + '\n';
   const files: Record<string, string> = { [p.path]: entryBody };
+  if (proposedMemory !== undefined) {
+    const parent = await git(dir, ['ls-tree', original.head, '--', 'curator']);
+    if (parent && !parent.startsWith('040000 tree ')) throw new InvalidDecision('curator 路径已被其他文件占用。');
+    files[memoryPath] = proposedMemory;
+  }
   function link(index: string, destination: string, label: string) {
     const relative = posix.relative(posix.dirname(index), destination);
     if (wiki.paths.has(index) && !Object.hasOwn(wiki.pages, index))
@@ -226,7 +236,7 @@ export async function prepareCommit(
   linkEntry(directory, p.path, title);
   if (p.path.startsWith('wiki/members/')) {
     const marker = memberInbox(p.path.split('/')[2]) + '/.gitkeep';
-    if (!await git(dir, ['ls-tree', pr.head.sha, '--', marker])) files[marker] = '';
+    if (!await git(dir, ['ls-tree', original.head, '--', marker])) files[marker] = '';
   }
   // Construct exactly the reviewed tree in a private index. No filters, hooks or code in
   // the submitted branch are executed, and no member workspace is modified.
@@ -239,7 +249,7 @@ export async function prepareCommit(
       GIT_COMMITTER_EMAIL: actor + '@users.noreply.github.com',
     },
   };
-  await git(dir, ['read-tree', pr.head.sha], opts);
+  await git(dir, ['read-tree', original.head], opts);
   const expected = new Set(Object.keys(files));
   for (const file of original.files) {
     await git(dir, ['update-index', '--force-remove', '--', file.path], opts);
@@ -276,7 +286,7 @@ export async function prepareCommit(
       '-r',
       '--name-only',
       '-z',
-      pr.head.sha,
+      original.head,
       sha,
     ])
   )

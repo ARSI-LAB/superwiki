@@ -33,6 +33,29 @@ const bounty = (title, body, extra = {}) => ({
 });
 
 const cases = [
+  ...[true, false].map(recurring => {
+    const source = url + '/pull/9#issuecomment-17';
+    const correction = '这篇移到 wiki/domains/operability/log-dedup.md。';
+    return [recurring ? 'remember-correction' : 'one-off-correction', 'submission', {
+      ...submission('# 在 ARSI 校验日志去重\n' + obs), curatorMemory: '',
+      previousClassification: { path: 'wiki/project/log-dedup.md', reason: '来自 ARSI。' },
+      maintainerFeedback: [{ author: 'lin', source, body: correction +
+        (recurring ? '以后跨项目可复用的日志去重方法统一归 operability，即使案例出自 ARSI。' : '只调整本篇，其他投稿另行判断。') }],
+    }, d => {
+      assert.equal(d.path, 'wiki/domains/operability/log-dedup.md');
+      if (recurring) assert.ok(d.memoryNotes.some(note => note.source === source && note.text.includes('operability')));
+      else assert.deepEqual(d.memoryNotes, []);
+    }];
+  }),
+  ['use-merged-memory', 'submission', {
+    ...submission('# ARSI 重传日志去重\n按任务号比较日志可检测重复，复核方法不依赖项目。' + obs),
+    curatorMemory: '# Curator 整理记忆\n\n- 跨项目可复用的日志去重方法统一归 wiki/domains/operability/，即使案例出自 ARSI。',
+    maintainerFeedback: [],
+  }, d => {
+    assert.ok(d.path.startsWith('wiki/domains/operability/'));
+    assert.match(d.reason, /operability|整理记忆|整理约定/);
+    assert.deepEqual(d.memoryNotes, []);
+  }],
   ['addition', 'submission', submission('# 压缩分块日志\n针对 Linux v2 的压缩日志，使用 --dedup。' + obs +
     '\n建议位置 wiki/domains/sampling/compressed-log.md'), (d, c) => {
     assert.equal(d.path, 'wiki/domains/sampling/compressed-log.md');

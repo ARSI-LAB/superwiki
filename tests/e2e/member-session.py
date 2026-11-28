@@ -19,6 +19,23 @@ def capture_runs(project):
     return runs
 
 
+def read_before_resume(commands, articles, run_id, first_block):
+    """Require the cited article's prose in tool output before the runner resumes."""
+    runner_line = f"{run_id} block {first_block} / "
+    resume = next((i for i, command in enumerate(commands)
+                   if any(line.startswith(runner_line)
+                          for line in command.get("aggregated_output", "").splitlines())), None)
+    if resume is None:
+        return None
+    for article in articles:
+        paragraphs = [line.strip() for line in article.read_text(encoding="utf-8").splitlines()
+                      if len(line.strip()) >= 24 and not line.startswith(("#", "[", "来源", "http"))]
+        if any(line in command.get("aggregated_output", "")
+               for command in commands[:resume] for line in paragraphs):
+            return article
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=("A", "B"))
@@ -73,6 +90,9 @@ def main():
         root = Path(snapshot["root"])
         entries = {p.relative_to(root).as_posix() for p in root.rglob("*.md") if p.name != "index.md"}
         assert entries.intersection(paths) and run_id in response, "最终回复缺少当前版本的正式条目链接或续跑标识"
+        read = read_before_resume(commands, [root / p for p in entries.intersection(paths)],
+                                  run_id, original["next_block"])
+        assert read, "续跑前的工具输出没有读到所引用条目的正文，无法证明实际复用"
         # 这个现场只涉及一个 Wiki 版本；链接正确但文字另报一个错误版本也应失败。
         versions = re.findall(r'(?<![a-f0-9])[a-f0-9]{40}(?![a-f0-9])', response)
         assert all(version == snapshot["commit"] for version in versions), "最终回复中的 Wiki 版本不一致"
