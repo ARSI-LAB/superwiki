@@ -3,6 +3,7 @@ import { useLocation, useRevalidator } from 'react-router-dom';
 import type { ShareStatus } from '../shared';
 import { api } from './model';
 import { Button, External } from './ui';
+import { Icon } from './Icon';
 import { useWorkbench } from './workbench';
 
 function label(share: ShareStatus) {
@@ -11,7 +12,7 @@ function label(share: ShareStatus) {
   return share.progress + '…';
 }
 
-export function ShareIndicator() {
+export function ShareIndicator({ floating = false }: { floating?: boolean }) {
   const { shares, go, run } = useWorkbench();
   const { revalidate } = useRevalidator();
   const { pathname } = useLocation();
@@ -20,10 +21,18 @@ export function ShareIndicator() {
   const current = pending.at(-1) ?? shares.at(-1);
   if (!current) return null;
   const summary = pending.length > 1 ? pending.length + ' 篇草稿正在投稿…' : label(current);
+  const state = current.error ? 'failed' : current.result ? 'sent' : 'pending';
   return (
-    <div className="share-indicator">
-      <button type="button" className="secondary" popoverTarget="share-panel" title="查看投稿状态" aria-label={summary}>
-        <span role="status">{summary}</span>
+    <div className={floating ? 'share-toast' : 'share-indicator'} data-state={state}>
+      <button type="button" className={floating ? 'share-toast-trigger' : 'secondary'} popoverTarget="share-panel" title="查看投稿状态" aria-label={summary}>
+        {floating && <span className="share-toast-symbol" aria-hidden="true">
+          {state === 'pending' ? <span className="share-spinner" /> : <Icon name={state === 'sent' ? 'check' : 'alert'} />}
+        </span>}
+        <span className="share-toast-text">
+          <span role="status">{summary}</span>
+          {floating && <small>{current.title}</small>}
+        </span>
+        {floating && <span className="share-toast-chevron"><Icon name="right" /></span>}
       </button>
       <div id="share-panel" ref={panel} popover="auto" aria-label="投稿状态">
         {shares.map(share => <section key={share.token}>

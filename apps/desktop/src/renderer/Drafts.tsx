@@ -80,7 +80,7 @@ function Editor({ draft }: { draft: Draft }) {
         </span>
         <button type="button" className="primary" disabled={publishing || busy}
           onClick={() => run(async () => setPreview(await api.preview(draft.file)))}>
-          {publishing ? '正在投稿…' : '预览分享'}
+          预览分享
         </button>
       </div>
       <textarea

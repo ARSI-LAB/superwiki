@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, shell } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -60,6 +60,7 @@ let window: BrowserWindow | null = null;
 let guardClose = false;
 const previews = new Map<string, PublishedPreview>();
 const shares = new Map<string, ShareStatus & { dir: string; repo: string }>();
+const reminders = new Map<string, { message: Notification; attemptedAt: number }>();
 function currentShares() {
   return [...shares.values()].filter(s => s.dir === settings.active?.dir && s.repo === settings.active?.repo);
 }
@@ -100,6 +101,7 @@ async function persist(next: Settings) {
   if (settings.active?.repo !== next.active?.repo || settings.active?.dir !== next.active?.dir) {
     session = randomUUID();
     app.dock?.setBadge('');
+    reminders.clear();
     previews.clear();
   }
   settings = next;
@@ -171,6 +173,45 @@ async function refreshTeamActivity(source: 'bounties' | 'reviews'): Promise<Acti
   });
   return activity;
 }
+// Called under withSettings so notification callbacks and project changes share one write queue.
+async function saveNotified(notified: string[]) {
+  const team = activeTeam();
+  if (notified.length === team.notified.length && notified.every((key, i) => key === team.notified[i])) return;
+  await persist({ ...settings, teams: settings.teams.map(t => t === team ? { ...t, notified } : t) });
+}
+
+function showReminder(key: string, item: core.ActivityItem) {
+  const previous = reminders.get(key);
+  // Some platforms can silently drop a request. Give it a poll interval to acknowledge.
+  if (previous && Date.now() - previous.attemptedAt < activityRefreshMs) return;
+  try {
+    const url = githubUrl(item.url);
+    const message = new Notification({ title: item.title, body: item.myAction });
+    reminders.set(key, { message, attemptedAt: Date.now() });
+    const acknowledge = (shown: boolean) => {
+      void withSettings(async () => {
+        if (reminders.get(key)?.message !== message) return;
+        const { notified } = activeTeam();
+        if (shown) {
+          if (!notified.includes(key)) await saveNotified([...notified, key]);
+        } else {
+          await saveNotified(notified.filter(receipt => receipt !== key));
+          reminders.delete(key);
+        }
+      }).catch(err => console.warn('无法保存通知回执', err));
+    };
+    message.once('show', () => acknowledge(true));
+    message.once('failed', () => acknowledge(false));
+    message.once('click', () => {
+      void shell.openExternal(url).catch(err => console.warn('无法打开通知链接', err));
+    });
+    message.show();
+  } catch (err) {
+    reminders.delete(key);
+    console.warn('无法发送待办通知', err);
+  }
+}
+
 async function refreshPersonalActivity() {
   const started = session;
   const result = await core.listActivity(current());
@@ -188,23 +229,20 @@ async function refreshPersonalActivity() {
       item, key: prefix + item.number + ':' + item.state
     }));
     app.dock?.setBadge(actions.length ? String(actions.length) : '');
-    const fresh = actions.filter(({ item, key }) => !team.notified.includes(key) &&
-      !(item.kind === 'bounty' && item.state === 'assigned' && team.notified.includes(repo + '#' + item.number)));
-    // Consume pre-account assignment receipts when their original task is observed.
-    const migrated = new Set(actions.filter(({ item }) => item.kind === 'bounty' && item.state === 'assigned')
-      .map(({ item }) => repo + '#' + item.number));
-    const notified = [...team.notified.filter(key => !key.startsWith(prefix) && !migrated.has(key)),
-      ...actions.map(action => action.key).sort()];
-    if (notified.length !== team.notified.length || notified.some((key, i) => team.notified[i] !== key)) {
-      await persist({ ...settings, teams: settings.teams.map(t => t === team ? { ...t, notified } : t) });
+    const activeKeys = new Set(actions.map(action => action.key));
+    for (const key of reminders.keys()) {
+      if (!activeKeys.has(key)) reminders.delete(key);
     }
+    const notified = new Set(team.notified.filter(key => !key.startsWith(prefix) || activeKeys.has(key)));
+    // Consume pre-account assignment receipts when their original task is observed.
+    for (const { item, key } of actions) {
+      if (item.kind === 'bounty' && item.state === 'assigned' && notified.delete(repo + '#' + item.number))
+        notified.add(key);
+    }
+    await saveNotified([...notified]);
     if (!Notification.isSupported()) return;
-    for (const { item } of fresh) {
-      const message = new Notification({ title: item.title, body: item.myAction });
-      message.on('click', () => {
-        void shell.openExternal(githubUrl(item.url));
-      });
-      message.show();
+    for (const { item, key } of actions) {
+      if (!notified.has(key)) showReminder(key, item);
     }
   });
   return result;
@@ -394,7 +432,8 @@ async function createWindow() {
     minHeight: 520,
     title: 'SuperWiki',
     backgroundColor: '#fbfcfc',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    titleBarStyle: process.platform === 'win32' ? 'hidden' : process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    titleBarOverlay: process.platform === 'win32' && { color: '#eef0f5', symbolColor: '#222936', height: 40 },
     webPreferences: {
       preload: path.join(dist, '../preload/preload.cjs'),
       sandbox: true,
@@ -427,6 +466,7 @@ else {
     window?.focus();
   });
   app.whenReady().then(async () => {
+    if (process.platform === 'win32') Menu.setApplicationMenu(null);
     app.dock?.setBadge('');
     try {
       const stored = JSON.parse(await readFile(storeFile, 'utf8'));
