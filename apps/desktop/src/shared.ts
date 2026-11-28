@@ -17,8 +17,7 @@ export const activityRefreshMs = 60_000;
 export interface ProjectSelection { repo: string; dir: string | null }
 export interface Workspace {
   teams: { repo: string; dirs: string[] }[];
-  adminMode: boolean;
-  project: { dir: string; repo: string } | null;
+  project: { dir: string; repo: string; personal?: boolean } | null;
   team: { repo: string; prompt?: string } | null;
 }
 export interface DesktopApi {
@@ -31,7 +30,7 @@ export interface DesktopApi {
     visibility: 'private' | 'public'
   ): Promise<{ repo: string; prompt: string; url: string }>;
   initialize(repo: string): Promise<{ repo: string; prompt: string; url: string }>;
-  join(projectDir: string, repo: string): ReturnType<typeof core.join>;
+  join(projectDir: string, repo: string, readOnly?: boolean): ReturnType<typeof core.join>;
   openDirectory(dir: string): Promise<boolean>;
   switchProject(selection: ProjectSelection): Promise<void>;
   removeProject(selection?: ProjectSelection): Promise<void>;
@@ -57,13 +56,12 @@ export interface DesktopApi {
   onPersonalActivity(listener: (activity: ActivitySnapshot) => void): () => void;
   getBounty(number: number): ReturnType<typeof core.getBounty>;
   createBounty(draft: core.TeamQuestion): Promise<string>;
-  setAdminMode(enabled: boolean): Promise<void>;
   start(repo: string): ReturnType<typeof curatorStatus>;
   configureCurator(repo: string, config: CuratorConfig): Promise<void>;
   controlCurator(repo: string, command: 'scan' | 'stop'): Promise<void>;
   status(repo: string): ReturnType<typeof curatorStatus>;
   assistant(): ReturnType<typeof memberStatus>;
-  configureAssistant(enabled: boolean, options: Partial<MemberOptions>): ReturnType<typeof memberStatus>;
+  configureAssistant(enabled: boolean | undefined, options: Partial<MemberOptions>): ReturnType<typeof memberStatus>;
   requestAssistant(task: 'review' | 'scan'): Promise<void>;
   assistantReply(number: number, version: string, body: string, action: 'save' | 'send' | 'dismiss'): Promise<void>;
   memberPrompt(): Promise<string>;

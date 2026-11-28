@@ -13,7 +13,7 @@ const api: DesktopApi = {
   chooseDirectory: () => call('choose-directory'),
   create: (owner, name, visibility) => call('create', owner, name, visibility),
   initialize: (repo) => call('initialize', repo),
-  join: (dir, repo) => call('join', dir, repo),
+  join: (dir, repo, readOnly) => call('join', dir, repo, readOnly),
   openDirectory: dir => call('open-directory', dir),
   switchProject: selection => call('switch-project', selection),
   removeProject: selection => call('remove-project', selection),
@@ -52,7 +52,6 @@ const api: DesktopApi = {
   refreshActivity: (source, afterPending) => call('refresh-activity', source, afterPending),
   getBounty: number => call('get-bounty', number),
   createBounty: (draft) => call('create-bounty', draft),
-  setAdminMode: (enabled) => call('set-admin-mode', enabled),
   onPersonalActivity(listener) {
     const update = async (_event: Electron.IpcRendererEvent, origin: string, activity: Parameters<typeof listener>[0]) => {
       if (origin === await session) listener(activity);

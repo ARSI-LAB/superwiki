@@ -33,8 +33,8 @@ export function checkBountyDecision(
   baseURL: string,
   related: { number: number; url: string }[],
 ): BountyDecision {
-  function maintain(reply: string): BountyDecision {
-    return { action: 'maintainer', assignee: '', reply };
+  function unclaimed(reply: string): BountyDecision {
+    return { action: 'unclaimed', assignee: '', reply };
   }
   if (decision.action === 'assigned') {
     const name = decision.assignee.toLowerCase();
@@ -47,7 +47,7 @@ export function checkBountyDecision(
           ?.includes(name),
     );
     if (!member || !allowed.some((x) => x.toLowerCase() === name))
-      return maintain('成员目录和当前仓库的可分派账号中没有可核对的匹配项，请维护者确认负责范围。');
+      return unclaimed('成员目录和当前仓库的可分派账号中没有可核对的匹配项。');
   }
   if (decision.action === 'answered') {
     const source = Object.keys(pages).find(
@@ -55,7 +55,7 @@ export function checkBountyDecision(
         decision.reply.includes(path) ||
         decision.reply.includes(path.split('/').map(encodeURIComponent).join('/')),
     );
-    if (!source) return maintain('当前答复尚未关联可核验的正式 Wiki 条目，请维护者核对来源。');
+    if (!source) return unclaimed('当前答复尚未关联可核验的正式 Wiki 条目，需要核对来源。');
     const url = baseURL + source.split('/').map(encodeURIComponent).join('/');
     if (!decision.reply.includes(url))
       return { ...decision, reply: decision.reply + '\n\n正式知识来源：' + url };
@@ -63,7 +63,7 @@ export function checkBountyDecision(
   if (decision.action === 'related') {
     const numbers = new Set([...decision.reply.matchAll(/#(\d+)\b/g)].map((match) => Number(match[1])));
     if (!related.some((issue) => numbers.has(issue.number) || decision.reply.includes(issue.url)))
-      return maintain('当前答复尚未对应到仓库中可核验的相关 Bounty，请维护者核对。');
+      return unclaimed('当前答复尚未对应到仓库中可核验的相关 Bounty，需要核对关联问题。');
   }
   return decision;
 }

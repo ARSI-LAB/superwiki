@@ -5,6 +5,8 @@ import { digest, readJson } from './state.js';
 import { validateWebhook } from './config.js';
 
 export interface MemberOptions {
+  reviewEnabled: boolean;
+  bountyEnabled: boolean;
   frequency: 'weekdays' | 'daily' | 'manual';
   time: string;
   bountyMode: 'poll' | 'webhook' | 'off';
@@ -13,9 +15,9 @@ export interface MemberOptions {
   secret?: string;
 }
 export const memberDefaults: MemberOptions = {
-  frequency: 'weekdays', time: '18:00', bountyMode: 'poll', pollMinutes: 30, port: 8788,
+  reviewEnabled: true, bountyEnabled: true, frequency: 'weekdays', time: '18:00', bountyMode: 'poll', pollMinutes: 30, port: 8788,
 };
-export interface MemberConfig extends MemberOptions { enabled: boolean; login: string; since: string; enabledAt: string }
+export interface MemberConfig extends MemberOptions { enabled: boolean; login: string; since: string; enabledAt: string; lastEnabledAt?: string }
 export interface Reply {
   number: number; title: string; url: string; version: string; body: string;
   status: 'ready' | 'sent' | 'dismissed'; login: string;
@@ -26,7 +28,8 @@ export interface MemberProgress {
 }
 export async function memberPaths(cwd: string) {
   const project = await findBinding(cwd);
-  if (!project?.memberLogin) throw Error('请先在本地代码目录完成 superwiki join。');
+  if (!project) throw Error('请先在本地代码目录完成 superwiki join。');
+  if (!project.memberLogin) throw Error('使用个人助手前，请在项目设置中选择「设置个人目录」，或执行 superwiki join ' + project.repo + '。');
   const base = process.env.SUPERWIKI_MEMBER_HOME || join(homedir(), '.superwiki', 'assistants');
   const bountyLock = join(base, digest([project.repo.toLowerCase(), project.memberLogin.toLowerCase()]) + '.bounty.lock');
   const root = join(base,
@@ -36,26 +39,29 @@ export async function memberPaths(cwd: string) {
 }
 export type MemberPaths = Awaited<ReturnType<typeof memberPaths>>;
 export async function configAt(p: MemberPaths): Promise<MemberConfig> {
-  return await readJson<MemberConfig>(p.config) ?? { ...memberDefaults, enabled: false, login: p.project.memberLogin!,
+  const stored = await readJson<MemberConfig>(p.config);
+  if (stored) return { ...memberDefaults, ...stored };
+  return { ...memberDefaults, enabled: false, login: p.project.memberLogin!,
     enabledAt: new Date().toISOString(), since: new Date(Date.now() - 7 * 86400_000).toISOString() };
 }
 export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): MemberConfig {
   const next = { ...old };
-  for (const k of ['frequency', 'time', 'bountyMode', 'pollMinutes', 'port'] as const) {
+  for (const k of ['reviewEnabled', 'bountyEnabled', 'frequency', 'time', 'bountyMode', 'pollMinutes', 'port'] as const) {
     if (patch[k] !== undefined) Object.assign(next, { [k]: patch[k] });
   }
+  if (typeof next.reviewEnabled !== 'boolean' || typeof next.bountyEnabled !== 'boolean') throw Error('请选择要启用的助手任务。');
   if (patch.secret) next.secret = patch.secret;
   if (!['daily', 'weekdays', 'manual'].includes(next.frequency) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(next.time))
     throw Error('请选择整理频率并填写本地时间 HH:MM。');
   if (!['off','poll','webhook'].includes(next.bountyMode) || !Number.isInteger(next.pollMinutes) || next.pollMinutes < 1 || next.pollMinutes > 10080)
     throw Error('请选择 Bounty 触发方式，轮询间隔为 1 到 10080 分钟。');
-  if (next.bountyMode === 'webhook') validateWebhook({ mode: 'webhook', port: next.port, secret: next.secret ?? '', publicUrl: '' });
+  if (next.bountyEnabled && next.bountyMode === 'webhook') validateWebhook({ mode: 'webhook', port: next.port, secret: next.secret ?? '', publicUrl: '' });
   return next;
 }
 
 /** Latest or next wall-clock slot, including the Friday slot after a weekend of sleep. */
 export function reviewSlot(config: MemberOptions, now: Date, next = false) {
-  if (config.frequency === 'manual') return;
+  if (!config.reviewEnabled || config.frequency === 'manual') return;
   const slot = new Date(now);
   const [h, m] = config.time.split(':').map(Number);
   slot.setHours(h, m, 0, 0);

@@ -17,7 +17,7 @@ export function updateAssistantTray(dir: string, repo: string, enabled: boolean,
     }
     if (!tray) {
       tray = new Tray(await app.getFileIcon(process.execPath, {size:'small'}));
-      tray.setToolTip('SuperWiki · 我的助手');
+      tray.setToolTip('SuperWiki · 项目自动化');
     }
     tray.setContextMenu(Menu.buildFromTemplate([
       { label:'打开 SuperWiki', click: () => void open() },

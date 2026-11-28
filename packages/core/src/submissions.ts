@@ -129,7 +129,8 @@ export async function publish(input: Preview | string, file?: string, progress?:
     const intent = await readJson<{branch:string; login:string; repo:string}>(intentFile);
     progress?.('正在确认 GitHub 账号');
     const login = await currentLogin();
-    if (receipt.pr && receipt.pr.login.toLowerCase() !== login.toLowerCase())
+    if (!receipt.pr) throw new Error('预览时没有确认投稿账号，请重新预览投稿目录。');
+    if (receipt.pr.login.toLowerCase() !== login.toLowerCase())
       throw new Error('当前 GitHub 账号与预览目录不符，请重新预览。');
     if (path.inboxLogin && login.toLowerCase() !== path.inboxLogin)
       throw new Error('请使用此个人目录对应的 GitHub 账号投稿。');

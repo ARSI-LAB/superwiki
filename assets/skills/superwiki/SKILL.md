@@ -13,7 +13,7 @@ description: 为当前代码项目的业务任务查阅团队已验证的做法�
 
 ## 个人目录
 
-`join` 返回本地个人目录。成员在其中的 `index.md` 填写职责、环境和经验，`inbox/` 可以存放 Markdown 或完整 Skill。在成员明确要求分享个人首页时，使用 `superwiki share-profile` 创建 PR。分享首页只包含首页与所需的目录链接和占位文件。
+只读接入用 `superwiki join <owner/repo> --read-only` 安装 Skill 和同步正式知识。普通 `join` 还会返回本地个人目录。成员在其中的 `index.md` 填写职责、环境和经验，`inbox/` 可以存放 Markdown 或完整 Skill。在成员明确要求分享个人首页时，使用 `superwiki share-profile` 创建 PR。分享首页只包含首页与所需的目录链接和占位文件。
 
 ## 留下可分享的发现
 

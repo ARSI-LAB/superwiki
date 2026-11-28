@@ -3,7 +3,7 @@ import type { settingsLoader, curatorLoader } from './loaders';
 import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
-import { api, errorText, states, when } from './model';
+import { api, curatorOwnerHint, errorText, labels, states, when } from './model';
 import { Button, CopyPrompt, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 
@@ -100,7 +100,7 @@ export function Onboarding() {
             const value = (key: string) => String(data.get(key) ?? '').trim();
             run(async () => {
               if (join) {
-                const joined = await api.join(value('dir'), team || value('repo'));
+                const joined = await api.join(value('dir'), team || value('repo'), data.has('readOnly'));
                 sessionStorage.setItem('joinedProject', joined.projectDir);
               } else if (create)
                 await api.create(
@@ -172,13 +172,14 @@ export function Onboarding() {
           {join && (
             <section className="join-details" aria-labelledby="join-details-heading">
               <h2 id="join-details-heading">加入时会执行的操作</h2>
+              <label><input type="checkbox" name="readOnly" /> 只读接入，跳过个人账号和目录设置</label>
               <ul>
                 <li>绑定所选项目与团队 Wiki，并从 GitHub 同步知识快照到本地。</li>
                 <li>
                   在项目根目录安装 Codex Skill <code>.agents/skills/superwiki/SKILL.md</code>。
                 </li>
                 <li>
-                  在 <code>.superwiki/</code> 保存项目配置和知识缓存，创建个人目录和草稿目录，并将该目录加入 Git 本地忽略规则。
+                  在 <code>.superwiki/</code> 保存项目配置和知识缓存，创建草稿目录，并将该目录加入 Git 本地忽略规则。
                 </li>
               </ul>
             </section>
@@ -201,12 +202,13 @@ export function Onboarding() {
 }
 
 export function Settings() {
-  const { home, run, report } = useWorkbench();
+  const { home, run, report, go } = useWorkbench();
   const navigate = useNavigate();
   const { info, prompt } = useLoaderData<typeof settingsLoader>();
   const [login, setLogin] = useState('正在读取…');
   useEffect(() => {
     let current = true;
+    if (!home.project?.personal) return;
     api.login().then(
       (value) => {
         if (current) setLogin('@' + value);
@@ -218,7 +220,7 @@ export function Settings() {
     return () => {
       current = false;
     };
-  }, [info]);
+  }, [info, home.project?.personal]);
   const snapshot = info.status === 'fulfilled' ? info.value?.snapshot : null;
   const team = home.team?.repo || home.project?.repo;
   const url = 'https://github.com/' + team;
@@ -242,10 +244,12 @@ export function Settings() {
                 {team} <Icon name="external" />
               </a>
             </dd>
+            {home.project?.personal && <>
             <dt>GitHub 登录账号</dt>
             <dd data-login aria-live="polite">
               {login}
             </dd>
+            </>}
             <dt>本地代码目录</dt>
             <dd>{home.project ? <code>{home.project.dir}</code> : '尚未加入'}</dd>
             {home.project && (
@@ -297,6 +301,11 @@ export function Settings() {
                 加入本地代码项目
               </Button>
             )}
+            {home.project && !home.project.personal && <Button action={() => run(async () => {
+              await api.join(home.project!.dir, home.project!.repo);
+              window.location.reload();
+            })}>设置个人目录</Button>}
+            <Button action={() => go('/curator')}>{labels.curator}</Button>
             <Button action={() => run(async () => {
               await api.removeProject();
               window.location.reload();
@@ -373,7 +382,7 @@ export function Curator() {
       await api.configureCurator(repo, { mode, port: Number(port), publicUrl, secret });
       setSecret('');
       setStatus(start ? await api.start(repo) : await api.status(repo));
-      report(start ? '本机 Curator 已启动' : '触发配置已保存');
+      report(start ? '本机已启动自动处理' : '触发配置已保存');
     });
   }
   function command(value: 'scan' | 'stop') {
@@ -384,7 +393,7 @@ export function Curator() {
   }
   return (
     <>
-      <Heading title="Curator" desc={repo} />
+      <Heading title={labels.curator} desc={`启动后会在 ${repo} 的原 PR 中整理投稿，并在团队问题中引用已有答案，或请人查证。`} />
       <div className="curator-layout">
         <section className="panel curator-runtime" aria-labelledby="curator-runtime-heading">
           <div className="curator-panel-header">
@@ -419,7 +428,7 @@ export function Curator() {
           <div className="curator-runtime-footer">
             {status.running && <div className="actions">
               <Button icon="refresh" kind="primary" action={() => command('scan')}>立即补扫</Button>
-              <Button action={() => command('stop')}>停止本机 Curator</Button>
+              <Button action={() => command('stop')}>停止本机自动处理</Button>
             </div>}
             <details className="curator-diagnostics">
               <summary>诊断信息</summary>
@@ -461,8 +470,9 @@ export function Curator() {
               ? <>后续轮询间隔为 <strong>{interval}</strong>。</>
               : '请检查本机配置的轮询间隔。')}
           </p>}
+          <p>{curatorOwnerHint}</p>
           {!status.running && <div className="actions">
-            <Button kind="primary" action={() => apply(true)}>启动本机 Curator</Button>
+            <Button kind="primary" action={() => apply(true)}>在本机启动 Curator</Button>
             <Button action={() => apply(false)}>保存配置</Button>
           </div>}
         </section>

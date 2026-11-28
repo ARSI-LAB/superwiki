@@ -63,7 +63,7 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
 export async function configureCurator(repoInput: string, config: Config, opts: Options = {}) {
   const dir = await ensureState(repoSlug(repoInput), opts);
   const release = await acquire(dir.lock, true);
-  if (!release) throw Error('请先停止本机 Curator，再更改触发配置');
+  if (!release) throw Error('请先停止本机自动处理，再更改触发配置');
   try {
     await saveConfig(dir.config, config);
   } finally {
@@ -72,10 +72,10 @@ export async function configureCurator(repoInput: string, config: Config, opts: 
 }
 
 export async function controlCurator(repoInput: string, command: 'scan' | 'stop', opts: Options = {}) {
-  if (command !== 'scan' && command !== 'stop') throw Error('未知 Curator 操作');
+  if (command !== 'scan' && command !== 'stop') throw Error('未知的自动处理操作');
   const dir = paths(repoSlug(repoInput), opts);
   const lock = await owner(dir.lock);
-  if (!lock) throw Error('本机 Curator 尚未运行');
+  if (!lock) throw Error('本机尚未启动自动处理');
   // Commands are scoped to this worker so a delayed request cannot affect its successor.
   try {
     await writeFile(join(dir.root, 'control-' + lock.token, command), '', { mode: 0o600 });
@@ -120,10 +120,10 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
     if (earlyError) throw earlyError;
     const state = await curatorStatus(repo, opts);
     if (state.activeMode) return state;
-    if (exitCode !== null && !state.running) throw new Error(state.lastError || 'Curator 进程已退出，请检查 ' + dir.log);
+    if (exitCode !== null && !state.running) throw new Error(state.lastError || '自动处理进程已退出，请检查 ' + dir.log);
     await wait(75);
   }
-  throw new Error('Curator 尚未就绪，请检查 ' + dir.log);
+  throw new Error('自动处理进程尚未就绪，请检查 ' + dir.log);
 }
 export async function runCurator(repoInput: string, opts: Options = {}): Promise<Status> {
   const repo = repoSlug(repoInput);

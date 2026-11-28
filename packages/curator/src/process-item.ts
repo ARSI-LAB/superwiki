@@ -215,20 +215,21 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     ]);
     if (!isBounty(latest) || latest.state !== 'open' || input !== version)
       return stamp(kind, number, 'changed', 'Bounty 已更新，等待下一轮', issue.html_url);
-    let summary = decision.reply;
-    if (decision.action === 'assigned' || decision.action === 'maintainer') {
-      const assignee =
-        decision.action === 'assigned'
-          ? allowed.find((l) => l.toLowerCase() === decision!.assignee.toLowerCase())
-          : (allowed.find((l) => l.toLowerCase() === meta.owner.login.toLowerCase()) ??
-            allowed.find((l) => l.toLowerCase() === actor.toLowerCase()));
-      if (assignee) {
-        if (!latest.assignees.some((x) => x.login.toLowerCase() === assignee.toLowerCase()))
-          await host.assign(number, assignee);
-        summary += '\n\n负责人：@' + assignee;
-      } else summary += '\n\n请在此问题中确认负责人。';
+    // Older retry journals used "maintainer" for work without a matching assignee.
+    const action: string = decision.action;
+    if (['assigned', 'unclaimed', 'maintainer'].includes(action)) {
+      const owners = latest.assignees.map(person => person.login);
+      if (!owners.length && action === 'assigned') {
+        const match = allowed.find(login => login.toLowerCase() === decision.assignee.toLowerCase());
+        if (match) {
+          await host.assign(number, match);
+          owners.push(match);
+        }
+      }
+      const summary = owners.length ? '负责人：' + owners.map(login => '@' + login).join('、') : '待认领。';
+      return report(owners.length ? 'assigned' : 'unclaimed', decision.reply + '\n\n' + summary, issue.html_url, input);
     }
-    return report(decision.action, summary, issue.html_url, input);
+    return report(decision.action, decision.reply, issue.html_url, input);
   }
   async function submission(pr: Pull) {
     if (!isSubmission(pr, repo) || pr.base.ref !== meta.default_branch)

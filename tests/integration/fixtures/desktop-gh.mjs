@@ -19,6 +19,10 @@ if (command === 'api --paginate' && args[2] === '--slurp' &&
       process.exit(1);
     }
   }
+  if (command === 'api user' && existsSync(state + '.no-account')) {
+    appendFileSync(state + '.no-account', 'account lookup\n');
+    process.exit(1);
+  }
   if (command === 'api user' && existsSync(state + '.delay-login')) await delay(1000);
   await import('./member-gh.mjs');
 }

@@ -87,19 +87,19 @@ function ActivityDetail({ item, review, close, refreshing, stale }: { item: Acti
       )}
       {!!item.assignees?.length && <p>负责人　{item.assignees.join(', ')}</p>}
       {section('问题详情', item.body)}
-      {section('Curator 处理结果', item.curatorReply)}
+      {section('自动处理结果', item.curatorReply)}
       {section(submission ? '最近回复' : '最近成员回复', memberReply)}
       {!submission && item.state !== 'closed' && (
         <div className="actions">
           <CopyPrompt kind="secondary" key={item.updatedAt} disabled={refreshing}
-            label={memberReply ? '复制复验提示词' : '复制查证提示词'} text={[
+            label="复制给 Codex" text={[
             '请在当前项目中根据下面的团队问题核对适用条件，实际验证，并整理可回复到原讨论的结果和证据。',
             item.title, item.url, item.body,
             memberReply && '最近成员回复（节选）\n' + memberReply,
-            item.curatorReply && 'Curator 处理结果（节选）\n' + item.curatorReply,
+            item.curatorReply && '自动处理结果（节选）\n' + item.curatorReply,
           ].filter(Boolean).join('\n\n')} />
           <span className="meta" role="status">{refreshing ? '正在从 GitHub 更新讨论…'
-            : stale ? '当前显示上次读取的讨论，可在 GitHub 核对更新。' : '粘贴到当前项目的 Codex 会话中进行验证。'}</span>
+            : stale ? '当前显示上次读取的讨论，可在 GitHub 核对更新。' : '粘贴到当前项目的 Codex 会话中，让它帮你验证答案。'}</span>
         </div>
       )}
       {!!item.files?.length && (

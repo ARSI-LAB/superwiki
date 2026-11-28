@@ -28,7 +28,7 @@ const issueFields = 'number,url,title,state,updatedAt,labels,comments,author,ass
 const listLimit = 100;
 const byUpdated = (a: ActivityItem, b: ActivityItem) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
 const isSubmission = (pr: PR) => !pr.isCrossRepository && pr.headRefName.startsWith('submissions/');
-const isUser = (author: string | undefined, login: string) => author?.toLowerCase() === login.toLowerCase();
+const isUser = (author: string | undefined, login?: string) => !!login && author?.toLowerCase() === login.toLowerCase();
 
 function commentReceipt(comment: Comment, kind?: CuratorReceipt['kind']) {
   if (!['OWNER','MEMBER','COLLABORATOR'].includes(comment.authorAssociation || '')) return;
@@ -50,7 +50,7 @@ function cleanReply(comment?: Comment) {
 function submission(repo: string, pr: PR, localRecord?: Submission, personal = false): ActivityItem {
   const receipt = latestReceipt(pr.comments,'submission');
   const files = pr.files.map(f => f.path).filter(p => p.startsWith('wiki/') && !isMemberInbox(p) && p.endsWith('.md'));
-  let state = 'submitted', next = '等待 Curator 在原 PR 整理。';
+  let state = 'submitted', next = '等待在原 PR 中整理投稿。';
   let entryUrl: string | undefined;
   if (pr.state === 'MERGED') {
     state = 'merged'; next = '同步团队知识后可查阅已合并内容。';
@@ -62,7 +62,7 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
     }
   } else if (pr.state === 'CLOSED') { state = 'closed'; next = '投稿已关闭，可打开 PR 查看原因。'; }
   else if (pr.labels.some(x => x.name === 'superwiki-review') || receipt?.value.status === 'review') { state = 'review'; next = '可在原 PR 中讨论和审阅。'; }
-  else if (files.length) { state = 'processing'; next = 'Curator 已整理正文，请查看原 PR。'; }
+  else if (files.length) { state = 'processing'; next = '投稿正文已整理，请查看原 PR。'; }
   const myAction = personal && pr.state === 'OPEN' && pr.reviewDecision === 'CHANGES_REQUESTED'
     ? '查看审阅意见并补充证据或修改稿件。'
     : undefined;
@@ -72,7 +72,7 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
     draftId:localRecord?.id, author:pr.author?.login, curatorReply:receipt?.body, files, myAction };
 }
 
-function bounty(issue: Issue, login: string): ActivityItem {
+function bounty(issue: Issue, login?: string): ActivityItem {
   const receipt = latestReceipt(issue.comments,'bounty');
   const author = issue.author?.login;
   const assignees = issue.assignees.map(a => a.login);
@@ -80,13 +80,14 @@ function bounty(issue: Issue, login: string): ActivityItem {
   const assignedToMe = assignees.some(a => isUser(a, login));
   const actions: Record<string,string> = {
     assigned:'查看问题和证据要求，在原 Issue 回复验证结果。', answered:'提问方核对回答后可关闭 Bounty。',
-    clarification:'提问方补充 Curator 请求的信息。', related:'查看关联 Issue 并跟进已有讨论。',
-    reviewed:'提问方验证复核结果后可关闭 Bounty。', maintainer:'待确认负责人。',
+    clarification:'提问方按问题里的追问补充信息。', related:'查看关联 Issue 并跟进已有讨论。',
+    reviewed:'提问方验证复核结果后可关闭 Bounty。', unclaimed:'可在原 Issue 认领并回复验证结果。',
   };
   const status = receipt?.value.status ?? '';
   const state = issue.state === 'CLOSED' ? 'closed'
+    : ['assigned','unclaimed','maintainer'].includes(status) ? (assignees.length ? 'assigned' : 'unclaimed')
     : Object.hasOwn(actions,status) ? status : assignees.length ? 'assigned' : 'open';
-  let next = state === 'closed' ? '已关闭，可查看原讨论。' : actions[state] ?? '等待 Curator 分流。';
+  let next = state === 'closed' ? '已关闭，可查看原讨论。' : actions[state] ?? '等待查找已有答案或分派查证。';
   const latestComment = issue.comments.findLast(comment => !commentReceipt(comment, 'bounty'));
   if (state === 'open' && authoredByMe && latestComment?.author?.login &&
       !isUser(latestComment.author.login, login)) {
@@ -94,21 +95,22 @@ function bounty(issue: Issue, login: string): ActivityItem {
   }
   let myAction: string | undefined;
   const needsRequester = authoredByMe && ['clarification','answered','reviewed','related'].includes(state);
-  const needsAssignee = assignedToMe && ['assigned','maintainer'].includes(state);
+  const needsAssignee = assignedToMe && state === 'assigned';
   if (needsRequester || needsAssignee) {
     const replied = issue.comments.slice((receipt?.index ?? -1) + 1).some(c =>
       isUser(c.author?.login, login) && !commentReceipt(c, 'bounty'));
-    if (replied) next = '你的回复已提交，等待 Curator 复核。';
+    if (replied) next = '你的回复已提交，等待复核。';
     else if (needsRequester) {
-      if (state === 'clarification') myAction = '补充 Curator 请求的信息。';
+      if (state === 'clarification') myAction = '按问题里的追问补充信息。';
       else if (state === 'related') myAction = '核对关联 Issue 是否覆盖你的问题。';
       else myAction = '验证复核结果，确认解决后在原 Issue 关闭 Bounty。';
     }
-    else myAction = state === 'maintainer' ? '确认负责人或补充分派信息。' : next;
+    else myAction = next;
   }
   return {kind:'bounty',number:issue.number,url:issue.url,title:issue.title,updatedAt:issue.updatedAt,
-    state,next:myAction ?? next,author,body:issue.body,assignees,authoredByMe,assignedToMe,
-    recentReply:cleanReply(latestComment),curatorReply:receipt?.body,myAction};
+    state,next:myAction ?? next,author,body:issue.body,assignees,
+    ...(login ? { authoredByMe, assignedToMe, myAction } : {}),
+    recentReply:cleanReply(latestComment),curatorReply:receipt?.body};
 }
 
 async function bountyIssues(repo: string, filters: string[] = []): Promise<Issue[]> {
@@ -138,12 +140,10 @@ export async function createBounty(projectDir: string, draft: TeamQuestion) {
 export async function getBounty(projectDir: string, number: number) {
   if (!Number.isSafeInteger(number) || number < 1) throw Error('团队问题编号无效。');
   const { repo } = await binding(projectDir);
-  const [raw, login] = await Promise.all([
-    github(repo, ['issue', 'view', String(number), '--json', issueFields]), currentLogin(),
-  ]);
+  const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
   if (!issue.labels.some(label => label.name === 'bounty')) throw Error('该 Issue 没有团队问题标签。');
-  return bounty(issue, login);
+  return bounty(issue);
 }
 
 /** Fetch the current discussion before preparing or publishing a member reply. */
@@ -153,7 +153,7 @@ export async function assistantBounty(repo: string, number: number, login: strin
   const thread = bounty(issue, login);
   const last = issue.comments.findLast(c => !commentReceipt(c, 'bounty'));
   const eligible = issue.state === 'OPEN' && issue.labels.some(l => l.name.toLowerCase() === 'bounty')
-    && thread.assignedToMe && thread.state !== 'maintainer'
+    && thread.assignedToMe
     && (Boolean(thread.myAction && thread.state === 'assigned') || Boolean(last && !isUser(last.author?.login, login)
       && last === issue.comments.at(-1)));
   return { thread, eligible, comments: issue.comments };
@@ -167,8 +167,8 @@ export async function assignedBountyNumbers(repo: string, login: string, signal?
 
 export async function listBounties(projectDir: string) {
   const p = await binding(projectDir);
-  const [issues, login] = await Promise.all([bountyIssues(p.repo), currentLogin()]);
-  return { items: issues.map(issue => bounty(issue, login)).sort(byUpdated), limited: issues.length === listLimit };
+  const issues = await bountyIssues(p.repo);
+  return { items: issues.map(issue => bounty(issue)).sort(byUpdated), limited: issues.length === listLimit };
 }
 
 export async function listReviews(repo: string) {
@@ -192,7 +192,7 @@ async function readActivityFile(file: string) {
 export async function readCachedActivity(projectDir: string): Promise<Activity | null> {
   const p = await binding(projectDir);
   const saved = await readActivityFile(await local(p, 'state/activity.json'));
-  if (!saved || saved.repo !== p.repo || (p.memberLogin && !isUser(saved.login, p.memberLogin))) return null;
+  if (!saved || saved.repo !== p.repo || !isUser(saved.login, p.memberLogin)) return null;
   return { login: saved.login, items: saved.items, refreshedAt: saved.refreshedAt, stale: false };
 }
 
@@ -231,7 +231,7 @@ export async function listActivity(projectDir: string): Promise<Activity> {
     return result;
   } catch (e) {
     const prev = await readActivityFile(cache);
-    const account = login ?? p.memberLogin ?? prev?.login;
+    const account = login ?? p.memberLogin;
     const valid = prev?.repo === p.repo && account && isUser(prev.login, account) ? prev : null;
     const items: ActivityItem[] = [...(valid?.items || [])];
     for (const r of memberRecords(account)) {

@@ -224,6 +224,22 @@ test('额外代码变更、分支路径或投稿文件类型会进入人工审�
   assert.equal(f.state.merged, false);
   assert.equal(f.state.proposalCount, 0);
 });
+test('没有匹配负责人时留待认领，已有负责人时保留人工分派', async t => {
+  const f = await fixture(t);
+  f.agent.bounty = async () => ({ action: 'assigned', assignee: 'unknown', reply: '请验证日志。' });
+  const result = await processItem(slug, 'bounty', 6, f.opts);
+  assert.equal(result.status, 'unclaimed');
+  assert.match(result.summary, /待认领/);
+  assert.deepEqual(f.assignments, []);
+  assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'unclaimed');
+  assert.equal(f.comments.length, 1);
+  f.issue.assignees.push({ login: 'volunteer' });
+  await f.host.comment(6, '我已认领，正在复查。');
+  const claimed = await processItem(slug, 'bounty', 6, f.opts);
+  assert.equal(claimed.status, 'assigned');
+  assert.match(claimed.summary, /负责人：@volunteer/);
+  assert.deepEqual(f.assignments, []);
+});
 test('同账号派单、Curator 自己的回执和后续成员回复各自去重', async (t) => {
   const f = await fixture(t);
   const [a, b] = await Promise.all([
@@ -424,14 +440,14 @@ test('Bounty 陈述已回答或已关联时核对 Wiki 条目、Issue 号及目�
     checkBountyDecision({ action, reply, assignee }, ['demo', 'outside'], pages, prefix, [
       { number: 19, url: 'https://github.com/demo/knowledge/issues/19' },
     ]);
-  assert.equal(verify('answered', '请参考 wiki/domains/absent.md').action, 'maintainer');
+  assert.equal(verify('answered', '请参考 wiki/domains/absent.md').action, 'unclaimed');
   assert.match(
     verify('answered', '请参考 wiki/domains/demo.md').reply,
     /blob\/a{40}\/wiki\/domains\/demo.md/,
   );
-  assert.equal(verify('related', '参考 #192').action, 'maintainer');
+  assert.equal(verify('related', '参考 #192').action, 'unclaimed');
   assert.equal(verify('related', '参考 #19').action, 'related');
-  assert.equal(verify('assigned', '请复核', 'outside').action, 'maintainer');
+  assert.equal(verify('assigned', '请复核', 'outside').action, 'unclaimed');
   assert.equal(verify('assigned', '请复核', 'demo').action, 'assigned');
   const rows = Array.from({ length: 30 }, (_, i) => ({
     body: '开始'.repeat(10000) + '最新证据' + i,

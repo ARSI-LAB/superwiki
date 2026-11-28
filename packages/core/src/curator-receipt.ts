@@ -8,7 +8,7 @@ export interface CuratorReceipt {
 }
 
 const statuses = {
-  bounty: ['answered', 'assigned', 'related', 'reviewed', 'maintainer', 'clarification'],
+  bounty: ['answered', 'assigned', 'related', 'reviewed', 'maintainer', 'unclaimed', 'clarification'],
   submission: ['review', 'merged'],
 };
 

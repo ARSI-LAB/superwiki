@@ -114,7 +114,7 @@ const cases = [
   }],
   ['unavailable', 'bounty', bounty('采样检查点 v3 的字节序', '需要拿 v3 实机写文件，核验头 4 字节。', {
     assignable: ['mei'],
-  }), d => assert.equal(d.action, 'maintainer')],
+  }), d => assert.equal(d.action, 'unclaimed')],
   ['feedback', 'bounty', bounty('v3 字节序', '请实际核验采样 v3 的文件头。', {
     comments: [{author:'lin', curator:false, body:'用 v3 在小端主机写了两次，头四字节均为 04 03 02 01；其他平台未测。'}],
   }), d => { assert.equal(d.action, 'reviewed'); assert.ok(d.reply.includes('04 03 02 01')); }],

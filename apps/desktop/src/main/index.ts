@@ -132,14 +132,14 @@ async function rememberTeam(result: { repo: string; prompt: string; url: string 
 }
 function teamActivityFile(source: 'bounties' | 'reviews') {
   if (source !== 'bounties' && source !== 'reviews') throw Error('未知的活动列表。');
-  return path.join(path.dirname(storeFile), 'activity', activeTeam().repo.toLowerCase(), `${source}-v1.json`);
+  return path.join(path.dirname(storeFile), 'activity', activeTeam().repo.toLowerCase(), source === 'bounties' ? 'bounties-v2.json' : 'reviews-v1.json');
 }
 async function readActivityCache(source: ActivitySource): Promise<ActivitySnapshot | null> {
   if (source === 'personal') return core.readCachedActivity(current());
   const file = teamActivityFile(source);
   const repo = activeTeam().repo;
   const saved = await readFile(file, 'utf8').catch(err => {
-    if (err.code !== 'ENOENT') throw err;
+    if (err.code !== 'ENOENT' || source === 'bounties') throw err;
     return readFile(path.join(path.dirname(storeFile), source + '-v1.json'), 'utf8');
   }).then(raw => JSON.parse(raw) as {
     repo: string;
@@ -296,7 +296,15 @@ async function verifySelection({ repo, dir }: ProjectSelection) {
 }
 function register() {
   handle('session', () => session);
-  bind('home', () => workspace(settings));
+  bind('home', async () => {
+    const home = workspace(settings);
+    if (home.project) {
+      // Keep the project switcher accessible when a registered checkout was moved.
+      const binding = await core.findBinding(home.project.dir).catch(() => null);
+      home.project.personal = !!binding?.memberLogin && binding.repo.toLowerCase() === home.project.repo.toLowerCase();
+    }
+    return home;
+  });
   bind('login', core.currentLogin);
   bind('choose-directory', async () => {
     if (!window) return null;
@@ -325,8 +333,8 @@ function register() {
     await persist(select(settings, repo, dir));
     return { repo: known.repo, url: core.repoURL(repo), prompt };
   }, true);
-  bind('join', async (dir, input) => {
-    const result = await core.join(absoluteDirectory(dir), core.repoSlug(input));
+  bind('join', async (dir, input, readOnly) => {
+    const result = await core.join(absoluteDirectory(dir), core.repoSlug(input), readOnly === true);
     await persist(remember(settings, result.repo, result.projectDir));
     return result;
   }, true);
@@ -334,7 +342,7 @@ function register() {
     const p = await core.findBinding(absoluteDirectory(dir));
     if (!p) return false;
     // Complete an interrupted join before registering it in the desktop.
-    if (!p.memberLogin) await core.join(p.projectDir, p.repo);
+    if (!p.memberLogin) await core.join(p.projectDir, p.repo, true);
     await persist(remember(settings, p.repo, p.projectDir));
     return true;
   }, true);
@@ -412,11 +420,6 @@ function register() {
   bind('refresh-activity', getActivity);
   bind('get-bounty', number => core.getBounty(current(), number));
   bind('create-bounty', (draft) => core.createBounty(current(), draft));
-  bind('set-admin-mode', async enabled => {
-    const team = activeTeam();
-    if (typeof enabled !== 'boolean') throw Error('请选择是否显示维护工具。');
-    await persist({ ...settings, teams: settings.teams.map(t => t === team ? { ...t, adminMode: enabled } : t) });
-  }, true);
   bind('start', (repo) => startCurator(allowedTeam(repo)));
   bind('configure-curator', (repo, config) => configureCurator(allowedTeam(repo), config));
   bind('control-curator', (repo, command) => controlCurator(allowedTeam(repo), command));
@@ -509,7 +512,7 @@ else {
     }
     for (const team of settings.teams) for (const dir of team.dirs)
       void verifySelection({ repo: team.repo, dir }).then(async () => {
-        if ((await memberStatus(dir)).config.enabled) {
+        if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
           await resumeMember(dir);
           await updateAssistantTray(dir, team.repo, true, openWindow);
         }
@@ -517,7 +520,11 @@ else {
     register();
     await createWindow();
     setInterval(() => {
-      if (settings.active?.dir) void getActivity('personal').catch(() => {});
+      const dir = settings.active?.dir;
+      const started = session;
+      if (dir) void core.findBinding(dir).then(p => {
+        if (p?.memberLogin && started === session) return getActivity('personal');
+      }).catch(() => {});
     }, activityRefreshMs).unref();
     app.on('activate', () => {
       if (!window) void createWindow();

@@ -1,4 +1,5 @@
 import { Icon } from './Icon';
+import { labels } from './model';
 import { CopyPrompt } from './ui';
 import { useWorkbench } from './workbench';
 import './project-home.css';
@@ -56,7 +57,7 @@ export function ProjectHome() {
   return (
     <div className="project-home">
       <header className="project-home-heading">
-        <h1 tabIndex={-1}>项目主页</h1>
+        <h1 tabIndex={-1}>{labels.home}</h1>
         <span><Icon name="git" />{home.project?.repo}</span>
         <p>选一个场景在桌面开始，或复制提示词到当前项目的 Codex 会话。</p>
       </header>

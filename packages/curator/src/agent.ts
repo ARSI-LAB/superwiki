@@ -22,7 +22,7 @@ export const bountyStatuses = [
   'clarification',
   'related',
   'reviewed',
-  'maintainer',
+  'unclaimed',
 ] as const;
 export interface BountyDecision {
   action: (typeof bountyStatuses)[number];

@@ -6,6 +6,7 @@ try {
   const { values } = parseArgs({
     options: {
       'member-project': { type: 'string' },
+      'member-task': { type: 'string' },
       repo: { type: 'string' },
       once: { type: 'boolean' },
       'interval-ms': { type: 'string' },
@@ -13,7 +14,9 @@ try {
     },
   });
   if (values['member-project']) {
-    await runMember(values['member-project']);
+    const task = values['member-task'];
+    if (task !== 'review' && task !== 'scan') throw Error('缺少成员助手任务类型。');
+    await runMember(values['member-project'], task, values.once);
   } else {
     if (!values.repo) throw new Error('请用 --repo owner/name 指定团队知识库');
     const status = await runCurator(values.repo, {

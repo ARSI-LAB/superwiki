@@ -142,7 +142,7 @@ async function installSkill(project: Project) {
   await writeJson(file, installed);
 }
 
-export async function join(projectDir: string, input: string) {
+export async function join(projectDir: string, input: string, readOnly = false) {
   const root = await projectRoot(projectDir);
   const candidate = repoSlug(input);
   const state = await checked(root, '.superwiki/state/join.lock');
@@ -158,6 +158,11 @@ export async function join(projectDir: string, input: string) {
     await mkdir(await local(project, 'drafts'), { recursive: true });
     await mkdir(await local(project, 'memory'), { recursive: true });
     const snapshot = await syncBound(project);
+    if (readOnly) {
+      await installSkill(project);
+      if (!prior) await writeJson(config, { repo, formatVersion: 1 });
+      return { ...project, memberLogin: prior?.memberLogin, memberDir: undefined, snapshot };
+    }
     const memberLogin = await currentLogin().then(login => login.toLowerCase()).catch(err => {
       if (snapshot.stale && prior?.memberLogin && /^[a-z\d][a-z\d-]*$/.test(prior.memberLogin)) return prior.memberLogin;
       throw err;

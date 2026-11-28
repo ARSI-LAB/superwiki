@@ -6,7 +6,6 @@ interface TeamSettings {
   repo: string;
   prompt?: string;
   dirs: string[];
-  adminMode: boolean;
   notified: string[];
 }
 export interface Settings {
@@ -43,7 +42,7 @@ export function select(settings: Settings, repo: string, dir: string | null): Se
 }
 export function remember(settings: Settings, repo: string, dir: string | null, prompt?: string): Settings {
   const existing = findTeam(settings, repo);
-  const team = existing ?? { repo, dirs: [], adminMode: false, notified: [] };
+  const team = existing ?? { repo, dirs: [], notified: [] };
   if (dir && settings.teams.some(other => other !== existing && other.dirs.includes(dir)))
     throw Error('这个本地目录已登记到另一个知识库。请先从工作台移除旧记录。');
   const dirs = dir && !team.dirs.includes(dir) ? [...team.dirs, dir] : team.dirs;
@@ -69,7 +68,6 @@ export function workspace(settings: Settings): Workspace {
   return {
     project: active?.dir ? { dir: active.dir, repo: active.repo } : null,
     team: team ? { repo: team.repo, ...(team.prompt ? { prompt: team.prompt } : {}) } : null,
-    adminMode: team?.adminMode ?? false,
     teams: settings.teams.map(({ repo, dirs }) => ({ repo, dirs }))
   };
 }
@@ -87,7 +85,6 @@ export function readSettings(value: unknown): Settings {
     const repo = repoName(project ? project.repo : team?.repo);
     const prompt = team && repoName(team.repo).toLowerCase() === repo.toLowerCase() && typeof team.prompt === 'string' ? team.prompt : undefined;
     const result = remember(emptySettings(), repo, project ? directory(project.dir) : null, prompt);
-    result.teams[0]!.adminMode = data.adminMode === true;
     result.teams[0]!.notified = notifications(data.notified, repo);
     return result;
   }
@@ -104,7 +101,7 @@ export function readSettings(value: unknown): Settings {
       if (dirs.has(dir)) return invalid();
       dirs.add(dir);
     }
-    return { repo, dirs: paths, adminMode: team.adminMode === true, notified: notifications(team.notified, repo),
+    return { repo, dirs: paths, notified: notifications(team.notified, repo),
       ...(typeof team.prompt === 'string' ? { prompt: team.prompt } : {}) };
   });
   const result: Settings = { version: 2, teams, active: null };

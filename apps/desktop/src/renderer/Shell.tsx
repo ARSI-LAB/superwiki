@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useRevalidator } from 'react-router-dom';
+import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router-dom';
 import type { ShareStatus, Workspace } from '../shared';
 import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
@@ -23,16 +23,15 @@ export function Shell() {
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [shares, setShares] = useState<ShareStatus[]>([]);
   useEffect(() => api.onShares(setShares), []);
-  const { revalidate } = useRevalidator();
   const [tasks, setTasks] = useState({ count: 0, stale: false });
   useEffect(() => {
-    if (!home.project) return;
+    if (!home.project?.personal) return;
     const unsubscribe = api.onPersonalActivity(({ items, stale }) => {
       setTasks({ count: items.filter(item => item.myAction).length, stale });
     });
     void api.refreshActivity('personal').catch(() => {});
     return unsubscribe;
-  }, [home.project?.dir]);
+  }, [home.project?.dir, home.project?.personal]);
   const busy = closing || working || navigation.state !== 'idle';
 
   useEffect(
@@ -157,34 +156,8 @@ export function Shell() {
                   {entry('reviews', 'reviews')}
                 </nav>
               )}
-              {home.adminMode && (
-                <nav className="nav-group maintenance-nav" aria-label="维护">
-                  <div className="nav-label" aria-hidden="true">
-                    维护
-                  </div>
-                  {entry('curator', 'activity')}
-                </nav>
-              )}
             </div>
             <nav className="settings-nav" aria-label="设置">
-              <button
-                className="nav-item"
-                type="button"
-                aria-pressed={home.adminMode}
-                title={home.adminMode ? '隐藏维护工具' : '显示维护工具'}
-                disabled={busy}
-                onClick={() => void run(async () => {
-                  await api.setAdminMode(!home.adminMode);
-                  if (home.adminMode && pathname === '/curator') {
-                    await navigate(home.project ? '/knowledge' : '/settings', { replace: true });
-                  } else {
-                    await revalidate();
-                  }
-                })}
-              >
-                <Icon name={home.adminMode ? 'toggleOn' : 'toggleOff'} />
-                <span>维护工具</span>
-              </button>
               {entry('settings', 'admin')}
             </nav>
             <ProjectSwitcher />
