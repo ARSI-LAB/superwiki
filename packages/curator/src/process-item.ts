@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkBountyDecision, discussion } from './bounty.js';
-import { appendNotes, maintainerFeedback, memoryPath, readMemory } from './memory.js';
+import { appendNotes, submissionFeedback, memoryPath, readMemory } from './memory.js';
 import { git, InvalidWikiTree, readWikiTree, repoSlug } from '@superwiki/core';
 import {
   codexAgent,
@@ -229,7 +229,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         if (!latest.assignees.some((x) => x.login.toLowerCase() === assignee.toLowerCase()))
           await host.assign(number, assignee);
         summary += '\n\n负责人：@' + assignee;
-      } else summary += '\n\n请仓库维护者接手。';
+      } else summary += '\n\n请在此问题中确认负责人。';
     }
     return report(decision.action, summary, issue.html_url, input);
   }
@@ -258,7 +258,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       }
       return report(
         'merged',
-        url ? '已合并。正式条目：' + url : '投稿已合并，请从该提交核对维护者最终采用的条目。',
+        url ? '已合并。正式条目：' + url : '投稿已合并，请从该提交核对最终收录的条目。',
         pr.html_url,
         existing.source,
         url ? existing.path : undefined,
@@ -269,16 +269,16 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     let source = digest([repo.toLowerCase(), number, pr.head.sha]);
     const manual = async (reason: string, input = source, path?: string) => {
       if (!pr.labels.some((x) => x.name === 'superwiki-review')) await host.label(number, 'superwiki-review');
-      return report('review', '等待维护者审阅。' + reason, pr.html_url, input, path);
+      return report('review', '等待审阅。' + reason, pr.html_url, input, path);
     };
     if (
       pr.user?.login?.toLowerCase() !== pr.head.ref.split('/')[1].toLowerCase() ||
       !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.author_association)
     ) {
-      return manual('投稿分支与作者身份或仓库成员资格无法对应，请维护者确认来源。');
+      return manual('投稿分支与作者身份或仓库成员资格无法对应，请核对投稿来源。');
     }
     if (pr.draft) return stamp(kind, number, 'draft', '等待作者完成草稿 PR', pr.html_url);
-    const feedbackFor = (items: Comment[]) => maintainerFeedback(host, pr, meta.owner.login,
+    const feedbackFor = (items: Comment[]) => submissionFeedback(host, pr, meta.owner.login,
       items.filter(c => !receipt(c) && !journal.receiptIds?.includes(c.id)));
     let feedback;
     try {
@@ -324,7 +324,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         omittedWikiPages: wiki.omitted,
         defaultCommit: base,
         curatorMemory: memory.body,
-        maintainerFeedback: feedback,
+        submissionFeedback: feedback,
         previousClassification: tracked && { path: tracked.path, reason: tracked.reason },
       };
       let proposal;
@@ -345,7 +345,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       if (original.skill && !proposal.path.endsWith('/SKILL.md'))
         return manual('请为完整 Skill 选择正式目录并保留 SKILL.md 入口。');
       if (original.skill && [...wiki.paths].some(path => path.startsWith(proposal.path.slice(0, -'SKILL.md'.length))))
-        return manual('目标 Skill 目录已有内容，请维护者核对整个目录后整理。');
+        return manual('目标 Skill 目录已有内容，请核对整个目录后整理。');
       const reason = reviewReason(proposal, original.body, wiki.pages) ||
         (original.unreadAttachments ? '请核对未完整纳入审阅的 Skill 配套文件。' : '');
       const changedBase =
@@ -365,7 +365,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
           (path) => path.startsWith(proposal.path + '/') || proposal.path.startsWith(path + '/'),
         )
       )
-        return manual('建议条目与已有目录或文件路径冲突，请维护者核对。');
+        return manual('建议条目与已有目录或文件路径冲突，请核对相关路径。');
       let curated: string;
       let proposedMemory: string | undefined;
       try {
@@ -418,7 +418,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     }
     if (pr.head.sha === prepared.head) {
       if (feedback.length && !isDeepStrictEqual(await feedbackFor(await host.comments(number)), feedback))
-        return stamp(kind, number, 'changed', '维护者已更新意见，等待重新整理。', pr.html_url);
+        return stamp(kind, number, 'changed', 'PR 反馈已更新，等待重新整理。', pr.html_url);
       const current = await host.pull(number);
       if (!isSubmission(current, repo) || current.base.ref !== meta.default_branch ||
           current.state !== 'open' || current.head.sha !== prepared.head)
@@ -443,7 +443,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return stamp(kind, number, 'changed', '提交已变化，待重新核对', pr.html_url);
     const verifiedBase = await checkout(dirs.checkout, meta);
     if (latest.draft || latest.labels.some((x) => x.name === 'superwiki-review'))
-      return manual(prepared.reason + ' 维护者或作者已将此投稿标记为待审。', prepared.source, prepared.path);
+      return manual(prepared.reason + ' 此投稿已标记为待审。', prepared.source, prepared.path);
     if ((await wikiTree(dirs.checkout, verifiedBase)) !== prepared.baseWiki)
       return manual(
         '审阅期间默认分支的 Wiki 已变化，请核对最新规则、索引及正文。',
@@ -461,7 +461,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       if ((await readMemory(dirs.checkout, verifiedBase)).oid !== (prepared.baseMemory ?? ''))
         return manual('审阅期间整理记忆已变化，请按最新约定核对分类。', prepared.source, prepared.path);
       if (!isDeepStrictEqual(await feedbackFor(await host.comments(number)), feedback))
-        return stamp(kind, number, 'changed', '维护者已更新意见，等待重新整理。', pr.html_url);
+        return stamp(kind, number, 'changed', 'PR 反馈已更新，等待重新整理。', pr.html_url);
     } catch (error) {
       if (error instanceof InvalidDecision) return manual(error.message, prepared.source, prepared.path);
       throw error;

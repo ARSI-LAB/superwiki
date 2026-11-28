@@ -1506,3 +1506,11 @@ body:has(:is(.modal-footer, .form-page, .ide-review-body) .error[role='alert']) 
 .project-picker h2 { margin-bottom: 6px; font-size: 14px; color: var(--muted); }
 .project-picker .choice small { overflow-wrap: anywhere; }
 .current-project { margin-left: auto; }
+
+.assistant-page { display: grid; gap: 18px; }
+.assistant-page .panel { display: grid; gap: 12px; }
+.assistant-fields { display: flex; flex-wrap: wrap; gap: 14px; }
+.assistant-page label { display: grid; gap: 6px; }
+.assistant-page textarea { width: 100%; resize: vertical; }
+.assistant-page dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+.assistant-page dd { margin: 0; }

@@ -1,6 +1,6 @@
 import { mkdir, access } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { git, gitBytes, isMemberInbox, memberInbox, validWikiSegment } from '@superwiki/core';
+import { git, gitBytes, readGitBlobs, isMemberInbox, memberInbox, validWikiSegment, writeGitTree, type TreeEdit } from '@superwiki/core';
 import type { Meta, Pull } from './github.js';
 import { InvalidDecision, type Proposal } from './agent.js';
 import { memoryPath } from './memory.js';
@@ -35,7 +35,7 @@ export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
 }
 interface BlobEntry {
   path: string;
-  sha: string;
+  oid: string;
   size: number;
   regular: boolean;
 }
@@ -58,7 +58,7 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
     const [mode, type, sha, length] = line.slice(0, tab).split(/\s+/);
     entries.push({
       path,
-      sha,
+      oid: sha,
       size: Number(length),
       regular: type === 'blob' && ['100644', '100755'].includes(mode) && !/[\r\n]/.test(path),
     });
@@ -87,24 +87,10 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
   // Read all selected blobs in one plumbing call. File lengths are bytes; UTF-8 Markdown
   // can include Git-looking line prefixes and multi-byte characters.
   const pages: Record<string, string> = Object.create(null);
-  if (selected.length) {
-    const batch = await gitBytes(dir, ['cat-file', '--batch'], {
-      input: selected.map((e) => e.sha).join('\n') + '\n',
-    });
-    let offset = 0;
-    for (const entry of selected) {
-      const eol = batch.indexOf(10, offset);
-      if (eol < 0 || batch.subarray(offset, eol).toString() !== entry.sha + ' blob ' + entry.size)
-        throw new Error('Git 批量读取结果与知识快照不符');
-      offset = eol + 1;
-      const bytes = batch.subarray(offset, offset + entry.size);
-      offset += entry.size + 1;
-      try {
-        pages[entry.path] = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      } catch {
-        /* Omit non-UTF-8 Markdown and require human review of completeness. */
-      }
-    }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  for await (const [entry, bytes] of readGitBlobs(dir, selected)) {
+    try { pages[entry.path] = decoder.decode(bytes); }
+    catch { /* Non-UTF-8 Markdown counts as omitted and requires review. */ }
   }
   return { pages, paths, omitted: entries.length - Object.keys(pages).length };
 }
@@ -180,7 +166,7 @@ export function reviewReason(proposal: Proposal, original: string, wiki: Record<
   const evidence = proposal.evidence.trim().replace(/\s+/g, ' ');
   if (evidence.length < 6 || !original.replace(/\s+/g, ' ').includes(evidence))
     return '整理结果引用的验证观察未能在原稿中核实。';
-  if (!proposal.path.startsWith('wiki/domains/')) return '项目规则和成员记录需要维护者确认。';
+  if (!proposal.path.startsWith('wiki/domains/')) return '项目规则和成员记录需要审阅确认。';
   if (Object.hasOwn(wiki, proposal.path)) return '这次投稿改动已有正式条目，请核对更正范围。';
   if (
     /(?:建议归类|建议位置|suggested (?:path|category))[^#]{0,200}wiki\/(?:project|members)\//i.test(original)
@@ -218,7 +204,7 @@ export async function prepareCommit(
   function link(index: string, destination: string, label: string) {
     const relative = posix.relative(posix.dirname(index), destination);
     if (wiki.paths.has(index) && !Object.hasOwn(wiki.pages, index))
-      throw new InvalidDecision('索引无法完整读取，请维护者核对 ' + index);
+      throw new InvalidDecision('索引无法完整读取，请核对 ' + index);
     const current = files[index] ?? wiki.pages[index] ?? '# ' + posix.basename(posix.dirname(index)) + '\n';
     if (!current.includes('](' + relative + ')')) files[index] = current.trimEnd() + '\n\n- [' + label + '](' + relative + ')\n';
   }
@@ -240,34 +226,23 @@ export async function prepareCommit(
   }
   // Construct exactly the reviewed tree in a private index. No filters, hooks or code in
   // the submitted branch are executed, and no member workspace is modified.
-  const opts = {
-    env: {
-      GIT_INDEX_FILE: join(dir, '.git', 'curator-index'),
-      GIT_AUTHOR_NAME: actor,
-      GIT_AUTHOR_EMAIL: actor + '@users.noreply.github.com',
-      GIT_COMMITTER_NAME: actor,
-      GIT_COMMITTER_EMAIL: actor + '@users.noreply.github.com',
-    },
-  };
-  await git(dir, ['read-tree', original.head], opts);
-  const expected = new Set(Object.keys(files));
+  const edits: TreeEdit[] = [];
   for (const file of original.files) {
-    await git(dir, ['update-index', '--force-remove', '--', file.path], opts);
-    expected.add(file.path);
+    edits.push({ path: file.path, remove: true });
     if (original.skill && file.path !== original.path) {
-      const target = posix.join(posix.dirname(p.path), posix.relative(posix.dirname(original.path), file.path));
-      await git(dir, ['update-index', '--add', '--cacheinfo', file.mode, file.oid, target], opts);
-      expected.add(target);
+      const path = posix.join(posix.dirname(p.path), posix.relative(posix.dirname(original.path), file.path));
+      edits.push({ path, mode: file.mode, oid: file.oid });
     }
   }
-  for (const [path, body] of Object.entries(files)) {
-    const hash = await git(dir, ['hash-object', '-w', '--stdin'], { ...opts, input: body });
-    await git(dir, ['update-index', '--add', '--cacheinfo', '100644,' + hash + ',' + path], opts);
-  }
-  const tree = await git(dir, ['write-tree'], opts);
+  for (const [path, body] of Object.entries(files)) edits.push({ path, mode: '100644', body });
+  const expected = new Set(edits.map(edit => edit.path));
+  const tree = await writeGitTree(dir, original.head, edits);
   const sha = checkSha(
     await git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', pr.head.sha], {
-      ...opts,
+      env: {
+        GIT_AUTHOR_NAME: actor, GIT_AUTHOR_EMAIL: actor + '@users.noreply.github.com',
+        GIT_COMMITTER_NAME: actor, GIT_COMMITTER_EMAIL: actor + '@users.noreply.github.com',
+      },
       input:
         '整理投稿 #' +
         pr.number +

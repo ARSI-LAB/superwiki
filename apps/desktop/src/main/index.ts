@@ -6,8 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import * as core from '@superwiki/core';
-import { startCurator, curatorStatus, configureCurator, controlCurator } from '@superwiki/curator';
+import { configureMember, memberStatus, memberReply, requestMemberTask, resumeMember, startCurator, curatorStatus, configureCurator, controlCurator } from '@superwiki/curator';
 import { activityRefreshMs, type ActivitySnapshot, type ActivitySource, type PublishedPreview, type ProjectSelection, type ShareStatus } from '../shared.js';
+import { hasAssistantTray, updateAssistantTray } from './assistant-tray.js';
 import { emptySettings, findTeam, readSettings, remember, removeProject, select, workspace, type Settings } from './settings.js';
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
@@ -304,7 +305,17 @@ function register() {
     await verifySelection({ repo, dir });
     await persist(next);
   }, true);
-  bind('remove-project', selection => persist(removeProject(settings, selection)), true);
+  bind('remove-project', async selection => {
+    const target = selection ?? settings.active;
+    const next = removeProject(settings, selection);
+    if (target?.dir) {
+      const binding = await core.findBinding(target.dir).catch(() => null);
+      if (binding && binding.repo === target.repo && binding.memberLogin && (await memberStatus(target.dir)).config.enabled)
+        await configureMember(target.dir, false);
+    }
+    if (target?.dir) await updateAssistantTray(target.dir, target.repo, false, openWindow);
+    await persist(next);
+  }, true);
   bind('project', () => core.getProject(current()));
   bind('drafts', () => core.listDrafts(current()));
   bind('create-example-draft', async () => {
@@ -327,11 +338,8 @@ function register() {
   });
   bind('draft', (file) => core.readDraft(current(), file));
   bind('save', async (file, body, previous) => {
-    const dir = current();
-    const draft = await core.readDraft(dir, file);
-    if (draft.body !== previous && draft.body !== body)
-      throw Error('草稿已在其他位置更改。请保留你的编辑，重新载入草稿后再保存。');
-    await core.saveDraft(dir, file, body);
+    if (typeof previous !== 'string') throw Error('缺少草稿的原始版本，请重新载入草稿。');
+    await core.saveDraft(current(), file, body, previous);
   });
   bind('preview', async (file) => {
     const started = session;
@@ -368,13 +376,22 @@ function register() {
   bind('create-bounty', (draft) => core.createBounty(current(), draft));
   bind('set-admin-mode', async enabled => {
     const team = activeTeam();
-    if (typeof enabled !== 'boolean') throw Error('请选择管理员模式。');
+    if (typeof enabled !== 'boolean') throw Error('请选择是否显示维护工具。');
     await persist({ ...settings, teams: settings.teams.map(t => t === team ? { ...t, adminMode: enabled } : t) });
   }, true);
   bind('start', (repo) => startCurator(allowedTeam(repo)));
   bind('configure-curator', (repo, config) => configureCurator(allowedTeam(repo), config));
   bind('control-curator', (repo, command) => controlCurator(allowedTeam(repo), command));
   bind('status', (repo) => curatorStatus(allowedTeam(repo)));
+  bind('assistant', () => memberStatus(current()));
+  bind('configure-assistant', async (enabled, options) => {
+    const dir = current(), repo = activeTeam().repo;
+    const state = await configureMember(dir, enabled, options);
+    await updateAssistantTray(dir, repo, state.config.enabled, openWindow);
+    return state;
+  });
+  bind('request-assistant', task => requestMemberTask(current(), task));
+  bind('assistant-reply', (number, version, body, action) => memberReply(current(), number, version, body, action));
   bind('member-prompt', currentPrompt);
   bind('copy-draft-text', (body: string) => clipboard.writeText(body));
   bind('open', (url) => shell.openExternal(githubUrl(url)));
@@ -385,6 +402,10 @@ function register() {
     guardClose = false;
     setImmediate(() => window?.close());
   });
+}
+async function openWindow() {
+  if (!window) await createWindow();
+  window?.show(); window?.focus();
 }
 async function createWindow() {
   window = new BrowserWindow({
@@ -423,8 +444,7 @@ async function createWindow() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
-    window?.show();
-    window?.focus();
+    void openWindow();
   });
   app.whenReady().then(async () => {
     app.dock?.setBadge('');
@@ -447,6 +467,13 @@ else {
         return;
       }
     }
+    for (const team of settings.teams) for (const dir of team.dirs)
+      void verifySelection({ repo: team.repo, dir }).then(async () => {
+        if ((await memberStatus(dir)).config.enabled) {
+          await resumeMember(dir);
+          await updateAssistantTray(dir, team.repo, true, openWindow);
+        }
+      }).catch(error => console.warn('助手未恢复', String(error)));
     register();
     await createWindow();
     setInterval(() => {
@@ -456,5 +483,5 @@ else {
       if (!window) void createWindow();
     });
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (!hasAssistantTray()) app.quit(); });
 }

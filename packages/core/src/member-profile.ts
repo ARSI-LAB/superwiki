@@ -1,9 +1,8 @@
-import { link, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
 import { currentLogin, defaultHead, git, gitBytes } from './adapters.js';
-import { binding, local, locked, readJson, scratch, sha, writeJson, type Project } from './local.js';
+import { binding, local, locked, readJson, sha, writeJson, writeNewFile, type Project } from './local.js';
 import { isMemberInbox, validWikiSegment } from './wiki-format.js';
+import { writeGitTree } from './git-tree.js';
 import { publishTree } from './wiki-editor.js';
 
 interface MemberState {
@@ -22,15 +21,8 @@ export async function prepareMember(p: Project, login: string, commit: string) {
   let profile: Buffer | undefined;
   async function seed(path: string, bytes: Buffer, mode = 0o644) {
     const target = await local(p, 'members', login, path);
-    await mkdir(dirname(target), { recursive: true });
-    // Publish a complete file exclusively, preserving edits even if a previous join was interrupted.
-    const stage = join(dirname(target), '.seed-' + randomUUID());
-    try {
-      await writeFile(stage, bytes, { mode, flag: 'wx' });
-      await link(stage, target);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || !(await lstat(target)).isFile()) throw err;
-    } finally { await rm(stage, { force: true }); }
+    if (!await writeNewFile(target, bytes, mode) && !(await lstat(target)).isFile())
+      throw Error('成员目录中的目标不是普通文件：' + target);
   }
   // Curator can collect member notes before the member publishes a profile.
   for (const source of existing ? [official] : [official, template]) {
@@ -94,15 +86,7 @@ export async function shareProfile(projectDir: string) {
     if (!await git(dir, ['ls-tree', base, '--', path + '/inbox/.gitkeep']))
       files.set(path + '/inbox/.gitkeep', Buffer.alloc(0));
 
-    const tree = await scratch(async tmp => {
-      const env = { GIT_INDEX_FILE: join(tmp, 'index') };
-      await git(dir, ['read-tree', base], { env });
-      for (const [name, body] of files) {
-        const oid = await git(dir, ['hash-object', '-w', '--stdin'], { input: body });
-        await git(dir, ['update-index', '--add', '--cacheinfo', '100644', oid, name], { env });
-      }
-      return git(dir, ['write-tree'], { env });
-    });
+    const tree = await writeGitTree(dir, base, [...files].map(([path, body]) => ({ path, mode: '100644', body })));
     if (tree === await git(dir, ['rev-parse', base + '^{tree}'])) throw Error('个人首页与已收录版本一致。');
     const receipt = await publishTree(dir, { repo: p.repo, id: 'profile-' + login + '-' + base.slice(0, 12), base, tree },
       '更新 @' + login + ' 的个人首页', p.repo, login, '由成员确认分享个人首页和成员索引。');

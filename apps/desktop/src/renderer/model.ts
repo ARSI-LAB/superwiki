@@ -6,6 +6,7 @@ export const when = (t?: string | null) =>
 export const base = (dir: string) => dir.split(/[/\\]/).filter(Boolean).at(-1) || dir;
 export const labels = {
   home: '主页',
+  assistant: '我的助手',
   tasks: '我的待办',
   drafts: '待分享',
   submissions: '我的投稿',
@@ -20,7 +21,7 @@ export const states: Record<string, string> = {
   submitted: '已提交',
   processing: '整理中',
   'changes-requested': '需要修改',
-  review: '待维护者审阅',
+  review: '待审阅',
   merged: '已合并',
   closed: '已关闭',
   assigned: '已分派',
@@ -28,7 +29,7 @@ export const states: Record<string, string> = {
   clarification: '等待补充',
   related: '已关联',
   reviewed: '已复核',
-  maintainer: '待维护者处理',
+  maintainer: '待确认',
   open: '已开启',
   unknown: '状态未知',
   organized: '已整理',

@@ -119,12 +119,14 @@ export function Knowledge() {
   const navigate = useNavigate();
   const { revalidate } = useRevalidator();
   const [params] = useSearchParams();
-  const checkSource = params.get('guide') === 'source';
+  const guide = params.get('guide');
+  const checkSource = guide === 'source';
+  const rules = guide === 'rules';
   const [showLookup, setShowLookup] = useState(params.get('guide') === 'lookup');
-  const [justJoined, setJustJoined] = useState(() => !checkSource && !!home.project && sessionStorage.getItem('joinedProject') === home.project.dir);
+  const [justJoined, setJustJoined] = useState(() => !guide && !!home.project && sessionStorage.getItem('joinedProject') === home.project.dir);
   useEffect(() => { sessionStorage.removeItem('joinedProject'); }, []);
-  const [query, setQuery] = useState('');
-  const [selected, select] = useState(reader.current.article);
+  const [query, setQuery] = useState(rules && !entries.some(e => e.path === 'project/index.md') ? 'project/' : '');
+  const [selected, select] = useState(rules ? 'project/index.md' : reader.current.article);
   const [resultPath, setResultPath] = useState('');
   const [expanded, setExpanded] = useState(reader.current.expanded);
   const [searchExpanded, setSearchExpanded] = useState(new Map<string, boolean>());
@@ -303,6 +305,9 @@ export function Knowledge() {
             }}>核对 Codex 引用</Button>
           </div>
         </section>
+      )}
+      {guide === 'correction' && (
+        <p className="source-guide">搜索条目或粘贴原文链接，核对适用条件和实测结果。确认需要更正后，点「编辑此页」修改并预览差异。</p>
       )}
       {checkSource && (
         <p className="source-guide">把 Codex 回复中的条目链接粘贴到上方搜索框，核对适用条件和版本。也可以按标题或关键词搜索。</p>

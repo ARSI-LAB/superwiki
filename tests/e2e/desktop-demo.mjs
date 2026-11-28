@@ -49,7 +49,7 @@ export async function exerciseDesktop(action, opts) {
     await page.locator('#loading').waitFor({ state: 'hidden', timeout: 120_000 });
   };
   const openCurator = async () => {
-    const mode = button('管理员模式');
+    const mode = button('维护工具');
     if (await mode.getAttribute('aria-pressed') !== 'true') await mode.click();
     await button('Curator').click();
     await finish();

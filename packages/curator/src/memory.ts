@@ -19,7 +19,7 @@ export async function readMemory(dir: string, commit: string) {
   }
 }
 
-export async function maintainerFeedback(
+export async function submissionFeedback(
   host: Host, pr: Pull, owner: string, comments: Comment[],
 ): Promise<ReviewFeedback[]> {
   const discussion = comments.map(c => ({
@@ -28,25 +28,27 @@ export async function maintainerFeedback(
   const reviews = await host.reviewFeedback?.(pr.number) ?? [];
   const entries = [...discussion, ...reviews]
     .filter(c => c.body.trim() && !c.author.endsWith('[bot]'));
-  const allowed = new Set<string>();
+  const allowed = new Set([owner.toLowerCase()]);
   for (const login of new Set(entries.map(c => c.author.toLowerCase()))) {
-    if (login === owner.toLowerCase() || await host.canMaintain?.(login)) allowed.add(login);
+    if (allowed.has(login)) continue;
+    const member = host.isCollaborator ? await host.isCollaborator(login) : await host.canMaintain?.(login);
+    if (member) allowed.add(login);
   }
   const feedback = entries.filter(c => allowed.has(c.author.toLowerCase()));
   if (feedback.reduce((total, c) => total + c.body.length, 0) > 72_000)
-    throw new InvalidDecision('维护者讨论过长，请在原 PR 人工整理投稿和记忆。');
+    throw new InvalidDecision('投稿讨论过长，请在原 PR 核对分类和整理约定。');
   return feedback.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '') || a.source.localeCompare(b.source));
 }
 
 export function appendNotes(body: string, notes: NonNullable<Proposal['memoryNotes']>, feedback: ReviewFeedback[]) {
   let result = body;
   for (const note of notes) {
-    if (!feedback.some(c => c.source === note.source))
-      throw new InvalidDecision('记忆提案需要引用本 PR 中可核实的维护者意见。');
+    if (!feedback.some(c => c.source === note.source && c.body.includes(note.scopeQuote.trim())))
+      throw new InvalidDecision('记忆提案需要从本 PR 的团队反馈中引用适用于后续投稿的原话。');
     const line = '- ' + note.text.trim() + ' [来源](' + note.source + ')';
     if (!result.split('\n').includes(line)) result = (result.trimEnd() || '# Curator 整理记忆') + '\n\n' + line + '\n';
   }
   if (Buffer.byteLength(result) > maxBytes)
-    throw new InvalidDecision('记忆提案超过 120 KB，请维护者先合并重复约定。');
+    throw new InvalidDecision('记忆提案超过 120 KB，请先合并重复约定。');
   return result;
 }

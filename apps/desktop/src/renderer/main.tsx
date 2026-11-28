@@ -1,3 +1,4 @@
+import { Assistant, AssistantLoadError } from './Assistant';
 import { bountyLoader, curatorLoader, settingsLoader, draftsLoader } from './loaders';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, redirect, RouterProvider, useNavigate, useRouteError } from 'react-router-dom';
@@ -49,6 +50,7 @@ const router = createMemoryRouter([
           return redirect(home.project ? '/home' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome');
         },
       },
+      { path: 'assistant', Component: Assistant, loader: () => api.assistant(), ErrorBoundary: AssistantLoadError },
       { path: 'home', Component: ProjectHome },
       { path: 'projects', Component: Projects },
       { path: 'welcome', Component: Welcome },

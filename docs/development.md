@@ -7,7 +7,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-`pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新。修改 Electron 主进程或 preload 后，正常退出桌面工作台，再运行 `pnpm dev`，让窗口加载同一版本的 IPC 接口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
+`pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新，主进程代码变更后会重新构建并重启 Electron，preload 变更后会重新构建并刷新窗口。此前已经运行的旧版开发进程需要退出并重新运行一次 `pnpm dev`。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
 在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Codex CLI，支持 PATH 中的 `codex.exe` 或通过 `npm install --global @openai/codex` 安装的入口。
 
@@ -43,7 +43,7 @@ pnpm dev
 
 ## 维护机器配置
 
-Curator 默认轮询。桌面「管理员模式 → Curator」按仓库在维护机器保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
+Curator 默认轮询。桌面「维护工具 → Curator」按仓库在维护机器保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
 
 配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
 

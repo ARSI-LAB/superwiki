@@ -300,3 +300,5 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
   }
   return curatorStatus(repo, opts);
 }
+
+export { memberStatus, configureMember, resumeMember, requestMemberTask, memberReply, type MemberOptions } from './member.js';

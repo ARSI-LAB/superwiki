@@ -51,6 +51,8 @@ export interface Host {
   issue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
   reviewFeedback?(n: number): Promise<ReviewFeedback[]>;
+  isCollaborator?(login: string): Promise<boolean>;
+  /** Compatibility with injected hosts that predate read-only collaborator feedback. */
   canMaintain?(login: string): Promise<boolean>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   openBounties(): Promise<Issue[]>;
@@ -113,9 +115,14 @@ export function makeHost(repo: string): Host {
           : []);
       return [...entries(reviews, '#pullrequestreview-'), ...entries(inline, '#discussion_r')];
     },
-    canMaintain: async login => {
-      const { permission } = await get<{ permission: string }>('/collaborators/' + encodeURIComponent(login) + '/permission');
-      return ['admin', 'maintain', 'write'].includes(permission);
+    isCollaborator: async login => {
+      try {
+        await github(repo, ['api', '--silent', endpoint + '/collaborators/' + encodeURIComponent(login)]);
+        return true;
+      } catch (error) {
+        if (/\bHTTP 404\b/.test(String(error))) return false;
+        throw error;
+      }
     },
     assignmentEvents: async (n) => {
       const events = await list<{

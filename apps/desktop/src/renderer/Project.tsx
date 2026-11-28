@@ -201,7 +201,7 @@ export function Onboarding() {
 }
 
 export function Settings() {
-  const { home, go, run, report } = useWorkbench();
+  const { home, run, report } = useWorkbench();
   const navigate = useNavigate();
   const { info, prompt } = useLoaderData<typeof settingsLoader>();
   const [login, setLogin] = useState('正在读取…');

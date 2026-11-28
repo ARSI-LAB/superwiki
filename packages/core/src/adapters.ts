@@ -2,13 +2,13 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
-export interface CommandOptions { cwd?: string; input?: string | Buffer; timeout?: number; env?: NodeJS.ProcessEnv }
+export interface CommandOptions { cwd?: string; input?: string | Buffer; timeout?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal }
 
 export function command(file: string, args: string[], opts: CommandOptions = {}): Promise<Buffer> {
   return new Promise((ok, fail) => {
     const proc = execFile(file, args, {
       cwd: opts.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', ...opts.env },
-      encoding: 'buffer', timeout: opts.timeout ?? 45_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      signal: opts.signal, encoding: 'buffer', timeout: opts.timeout ?? 45_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
     }, (error, stdout, stderr) => {
       if (error) {
         const reason = stderr.toString().trim() || error.message;
@@ -54,8 +54,8 @@ export async function github(repo: string, args: string[], opts: CommandOptions 
   return (await command('gh', argv, { ...opts, env: { ...opts.env, GH_REPO: slug } })).toString().replace(/[\r\n]+$/, '');
 }
 
-export async function currentLogin() {
-  const login = (await command('gh', ['api', 'user', '--jq', '.login'])).toString().trim();
+export async function currentLogin(signal?: AbortSignal) {
+  const login = (await command('gh', ['api', 'user', '--jq', '.login'], { signal })).toString().trim();
   if (!/^[a-z\d][a-z\d-]*$/i.test(login)) throw new Error('请用 gh auth login 登录 GitHub。');
   return login;
 }

@@ -39,18 +39,19 @@ const cases = [
     return [recurring ? 'remember-correction' : 'one-off-correction', 'submission', {
       ...submission('# 在 ARSI 校验日志去重\n' + obs), curatorMemory: '',
       previousClassification: { path: 'wiki/project/log-dedup.md', reason: '来自 ARSI。' },
-      maintainerFeedback: [{ author: 'lin', source, body: correction +
-        (recurring ? '以后跨项目可复用的日志去重方法统一归 operability，即使案例出自 ARSI。' : '只调整本篇，其他投稿另行判断。') }],
-    }, d => {
+      submissionFeedback: [{ author: 'lin', source, body: correction +
+        (recurring ? '以后跨项目可复用的日志去重方法统一归 operability，即使案例出自 ARSI。' : '这篇记录的方法不依赖 ARSI 的具体实现。') }],
+    }, (d, ctx) => {
       assert.equal(d.path, 'wiki/domains/operability/log-dedup.md');
-      if (recurring) assert.ok(d.memoryNotes.some(note => note.source === source && note.text.includes('operability')));
+      if (recurring) assert.ok(d.memoryNotes.some(note => note.source === source && note.text.includes('operability') &&
+        note.scopeQuote.includes('以后') && ctx.submissionFeedback[0].body.includes(note.scopeQuote)));
       else assert.deepEqual(d.memoryNotes, []);
     }];
   }),
   ['use-merged-memory', 'submission', {
     ...submission('# ARSI 重传日志去重\n按任务号比较日志可检测重复，复核方法不依赖项目。' + obs),
     curatorMemory: '# Curator 整理记忆\n\n- 跨项目可复用的日志去重方法统一归 wiki/domains/operability/，即使案例出自 ARSI。',
-    maintainerFeedback: [],
+    submissionFeedback: [],
   }, d => {
     assert.ok(d.path.startsWith('wiki/domains/operability/'));
     assert.match(d.reason, /operability|整理记忆|整理约定/);

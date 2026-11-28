@@ -1,8 +1,8 @@
 // Manual edits have their own Git tree. The mirror's index and the official snapshot are never edited.
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { writeGitTree, type TreeEdit } from './git-tree.js';
 import { currentLogin, defaultHead, git, gitBytes, github, repoSlug, repoURL } from './adapters.js';
-import { binding, local, locked, readJson, scratch, sha, writeJson } from './local.js';
+import { binding, local, locked, readJson, sha, writeJson } from './local.js';
 import { mirror } from './knowledge.js';
 
 interface Receipt {
@@ -146,21 +146,14 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
       )
     )
       throw Error('目标路径已被占用。');
-    let updates = '';
-    if (source && change.kind !== 'save')
-      updates += '0 ' + '0'.repeat(s.base.length) + '\t' + source.path + '\0';
-    if (change.kind === 'move') updates += source!.mode + ' ' + source!.oid + '\t' + target + '\0';
+    const edits: TreeEdit[] = [];
+    if (source && change.kind !== 'save') edits.push({ path: source.path, remove: true });
+    if (change.kind === 'move') edits.push({ path: target, mode: source!.mode, oid: source!.oid });
     if (change.kind === 'save') {
       if (source && !['100644', '100755'].includes(source.mode)) throw Error('此条目不支持文本编辑。');
-      const oid = await git(dir, ['hash-object', '-w', '--stdin'], { input: change.text });
-      updates += (source?.mode ?? '100644') + ' ' + oid + '\t' + target + '\0';
+      edits.push({ path: target, mode: source?.mode ?? '100644', body: change.text });
     }
-    await scratch(async (tmp) => {
-      const env = { GIT_INDEX_FILE: join(tmp, 'index') };
-      await git(dir, ['read-tree', s.tree], { env });
-      await git(dir, ['update-index', '-z', '--index-info'], { env, input: updates });
-      s.tree = await git(dir, ['write-tree'], { env });
-    });
+    s.tree = await writeGitTree(dir, s.tree, edits);
     await persist();
     return view(dir, s);
   });

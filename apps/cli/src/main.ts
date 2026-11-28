@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { init, join, sync, previewForPublish, publish, listActivity, getProject, shareProfile } from '@superwiki/core'
-import { curatorStatus, startCurator, runCurator } from '@superwiki/curator'
+import { configureMember, memberReply, memberStatus, requestMemberTask, curatorStatus, startCurator, runCurator } from '@superwiki/curator'
 
 const usage = `SuperWiki · 项目团队知识库
 
@@ -14,6 +14,13 @@ const usage = `SuperWiki · 项目团队知识库
   superwiki publish <文件或 Skill 目录>                确认将指定版本发布为投稿 PR
   superwiki share-profile                     确认分享本地个人首页并创建 PR
   superwiki activity                          查看投稿和分派给我的 Bounty
+  superwiki assistant enable|disable|status    开关或查看当前项目助手
+  superwiki assistant configure               配置 --frequency weekdays|daily|manual --time HH:MM
+                                              --bounty-mode poll|webhook|off --poll-minutes N --port N
+                                              Webhook 密钥从 SUPERWIKI_MEMBER_WEBHOOK_SECRET 读取
+  superwiki assistant reply --issue N --revision 版本 --body-file 文件
+                                              确认发送预览后的 Bounty 回复
+  superwiki assistant review|scan             立即整理经验或检查 Bounty
   superwiki curator run [--repo owner/repo]   启动本机独立 Curator
   superwiki curator status [--repo owner/repo]
   superwiki curator run --once --repo owner/repo
@@ -36,7 +43,11 @@ function human(command: string, value: unknown): string {
     }
     case 'share-profile': return '个人首页 PR · ' + result.url
     case 'sync': return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}`
-    case 'preview': return `目标仓库  ${result.repo}\n草稿  ${result.id}\nSHA-256  ${result.hash}\n\n${result.files ? printable(result.files) : result.body}`
+    case 'preview': {
+      const pr = result.pr as Result | undefined
+      const details = pr ? '\nPR 标题  ' + pr.title + '\nPR 说明  ' + pr.body + '\n新增路径  ' + pr.path : ''
+      return `目标仓库  ${result.repo}${details}\n草稿  ${result.id}\nSHA-256  ${result.hash}\n\n${result.files ? printable(result.files) : result.body}`
+    }
     case 'publish': return `投稿 PR #${result.number} · ${result.repo}\n${result.url}`
     case 'activity': {
       const items = result.items as Result[]
@@ -52,6 +63,9 @@ export async function main(args: string[]): Promise<void> {
   const { values, positionals: words } = parseArgs({
     args, allowPositionals: true, options: {
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+      issue: { type: 'string' }, revision: { type: 'string' }, 'body-file': { type: 'string' },
+      frequency: { type: 'string' }, time: { type: 'string' }, 'bounty-mode': { type: 'string' },
+      'poll-minutes': { type: 'string' }, port: { type: 'string' },
       'update-cli': { type: 'boolean' }, json: { type: 'boolean' }, project: { type: 'string' }, repo: { type: 'string' }, once: { type: 'boolean' }
     }
   })
@@ -79,6 +93,26 @@ export async function main(args: string[]): Promise<void> {
       if (target) throw new Error(`${command} 不接受位置参数。`)
       result = command === 'sync' ? await sync(project) : await listActivity(project)
       break
+    case 'assistant': {
+      if (target === 'status') result = await memberStatus(project)
+      else if (target === 'reply') {
+        if (!values.issue || !values.revision || !values['body-file']) throw Error('请用 status 预览后指定 --issue、--revision 和 --body-file。')
+        const number = Number(values.issue)
+        await memberReply(project, number, values.revision, await readFile(values['body-file'], 'utf8'), 'send')
+        result = { replied: number }
+      } else if (target === 'review' || target === 'scan') {
+        await requestMemberTask(project, target)
+        result = { queued: target }
+      } else if (target === 'enable' || target === 'disable' || target === 'configure') {
+        result = await configureMember(project, target === 'configure' ? undefined : target === 'enable', {
+          frequency: values.frequency as 'daily'|'weekdays'|'manual'|undefined, time: values.time,
+          bountyMode: values['bounty-mode'] as 'poll'|'webhook'|'off'|undefined,
+          pollMinutes: values['poll-minutes'] === undefined ? undefined : Number(values['poll-minutes']),
+          port: values.port === undefined ? undefined : Number(values.port), secret: process.env.SUPERWIKI_MEMBER_WEBHOOK_SECRET,
+        })
+      } else throw Error('请选择 assistant enable、disable、configure、status、review 或 scan。')
+      break
+    }
     case 'curator': {
       if (!['run','status'].includes(target) || (values.once && target !== 'run')) throw new Error('使用 curator run 或 curator status。')
       const repo = values.repo || (await getProject(project)).repo

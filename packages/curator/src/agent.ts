@@ -15,7 +15,7 @@ export interface Proposal {
   verified: boolean;
   evidence: string;
   review: boolean;
-  memoryNotes?: { source: string; text: string }[];
+  memoryNotes?: { source: string; scopeQuote: string; text: string }[];
 }
 export const bountyStatuses = [
   'assigned',
@@ -47,7 +47,7 @@ const schemas = {
     review: bool,
     memoryNotes: {
       type: 'array',
-      items: { type: 'object', additionalProperties: false, properties: { source: string, text: string }, required: ['source', 'text'] },
+      items: { type: 'object', additionalProperties: false, properties: { source: string, scopeQuote: string, text: string }, required: ['source', 'scopeQuote', 'text'] },
     },
   },
   bounty: { action: { type: 'string', enum: bountyStatuses }, assignee: string, reply: string },
@@ -67,6 +67,7 @@ export function validateProposal(value: Proposal) {
     typeof value.review !== 'boolean' ||
     (value.memoryNotes !== undefined && (!Array.isArray(value.memoryNotes) ||
       value.memoryNotes.some(note => !note || typeof note.source !== 'string' ||
+        typeof note.scopeQuote !== 'string' || !note.scopeQuote.trim() ||
         typeof note.text !== 'string' || !note.text.trim() || note.text.length > 2000 || /[\r\n]/.test(note.text))))
   )
     throw new InvalidDecision('Curator 返回的投稿结构无效');
@@ -93,7 +94,7 @@ export function validateBounty(value: BountyDecision) {
   return value;
 }
 
-function codexCommand(): { file: string; prefix: string[] } {
+export function codexCommand(): { file: string; prefix: string[] } {
   if (process.platform !== 'win32') return { file: 'codex', prefix: [] };
   for (const entry of (process.env.PATH ?? '').split(delimiter)) {
     const dir = entry.replace(/^"(.*)"$/, '$1');
@@ -106,7 +107,7 @@ function codexCommand(): { file: string; prefix: string[] } {
     if (existsSync(join(dir, 'codex.cmd')) && existsSync(script))
       return { file: process.execPath, prefix: [script] };
   }
-  throw new Error('找不到 Codex CLI。请将 codex.exe 或 npm 全局安装 Codex 的目录加入 PATH 后重新启动 Curator。');
+  throw new Error('找不到 Codex CLI。请将 codex.exe 或 npm 全局安装 Codex 的目录加入 PATH 后重试。');
 }
 async function decide<T>(kind: Kind, context: unknown): Promise<T> {
   const root =

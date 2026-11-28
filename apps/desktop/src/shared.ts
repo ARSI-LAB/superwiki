@@ -1,5 +1,5 @@
 import type * as core from '@superwiki/core';
-import type { CuratorConfig, curatorStatus } from '@superwiki/curator';
+import type { CuratorConfig, curatorStatus, MemberOptions, memberStatus } from '@superwiki/curator';
 
 export type PublishedPreview = Awaited<ReturnType<typeof core.preview>>;
 export interface ShareStatus {
@@ -62,6 +62,10 @@ export interface DesktopApi {
   configureCurator(repo: string, config: CuratorConfig): Promise<void>;
   controlCurator(repo: string, command: 'scan' | 'stop'): Promise<void>;
   status(repo: string): ReturnType<typeof curatorStatus>;
+  assistant(): ReturnType<typeof memberStatus>;
+  configureAssistant(enabled: boolean, options: Partial<MemberOptions>): ReturnType<typeof memberStatus>;
+  requestAssistant(task: 'review' | 'scan'): Promise<void>;
+  assistantReply(number: number, version: string, body: string, action: 'save' | 'send' | 'dismiss'): Promise<void>;
   memberPrompt(): Promise<string>;
   copyDraftText(body: string): Promise<void>;
   open(url: string): Promise<void>;

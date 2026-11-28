@@ -1,7 +1,7 @@
 import { commitIdentity, currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
-import { draftPath, readSelection, submissionKey, type Preview } from './drafts.js';
+import { writeGitTree } from './git-tree.js';
+import { draftPath, readSelection, submissionDescription, submissionKey, type Preview } from './drafts.js';
 import { binding, local, locked, readJson, scratch, sha, writeJson } from './local.js';
-import { memberInbox } from './wiki-format.js';
 
 export interface Submission { repo: string; id: string; number: number; url: string; branch: string; hash: string; title: string }
 
@@ -32,7 +32,7 @@ async function verifyOriginal(dir: string, path: string, blobs: Blob[]) {
 type Progress = (message: string) => void;
 async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelection>>, branch: string, login: string, progress?: Progress): Promise<Pull> {
   const v = selection.preview;
-  const path = memberInbox(login) + '/' + v.id + (v.files ? '' : '.md');
+  const { path, title, body } = submissionDescription(v, login);
   const remoteRef = 'refs/heads/' + branch;
   return scratch(async dir => {
     await git(dir, ['init','--quiet']);
@@ -68,11 +68,9 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
       await git(dir, ['fetch','--depth=1','--no-tags','origin','refs/heads/' + base]);
       if (await git(dir, ['ls-tree','FETCH_HEAD','--',path])) throw new Error('默认分支已使用该草稿标识。');
       await commitIdentity(dir,login);
-      await git(dir, ['read-tree', 'FETCH_HEAD']);
-      for (const blob of blobs) {
-        await git(dir, ['update-index', '--add', '--cacheinfo', blob.mode, blob.oid, path + blob.suffix]);
-      }
-      const tree = await git(dir, ['write-tree']);
+      const tree = await writeGitTree(dir, 'FETCH_HEAD', blobs.map(blob => ({
+        path: path + blob.suffix, mode: blob.mode, oid: blob.oid,
+      })));
       const commit = await git(dir, ['commit-tree', tree, '-p', 'FETCH_HEAD'], { input: '提交知识草稿：' + v.title + '\n' });
       progress?.('正在推送草稿');
       try { await git(dir, ['push','--force-with-lease=' + remoteRef + ':','origin',commit + ':' + remoteRef]); }
@@ -86,7 +84,7 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
     const base = parseDefaultHead(refs);
     progress?.('正在创建投稿 PR');
     try {
-      const url = (await github(v.repo, ['pr','create','--base',base,'--head',branch,'--title',v.title.slice(0,240),'--body','来自成员确认的草稿 `' + path + '`。请在本 PR 整理并保留来源。','--label','superwiki-submission'])).trim();
+      const url = (await github(v.repo, ['pr','create','--base',base,'--head',branch,'--title',title,'--body',body,'--label','superwiki-submission'])).trim();
       const number = Number(/\/pull\/(\d+)\/?$/.exec(url)?.[1]);
       if (Number.isSafeInteger(number) && number > 0) return { number,url,headRefName:branch,isCrossRepository:false };
     } catch (e) {
@@ -108,7 +106,7 @@ export async function publish(input: Preview | string, file?: string, progress?:
   const path = await draftPath(project,selected);
   const key = submissionKey(path.id, path.inboxLogin);
   return locked(await local(project,'state/submissions',key + '.lock'),async () => {
-    const receipt = expected ? expected : await readJson<Pick<Preview, 'repo'|'file'|'hash'>>(
+    const receipt = expected ? expected : await readJson<Pick<Preview, 'repo'|'file'|'hash'|'pr'>>(
       await local(project, 'state/previews', key + '.json'));
     const selection = await readSelection(project, path.file).catch(cause => {
       if (!receipt) throw cause;
@@ -131,6 +129,8 @@ export async function publish(input: Preview | string, file?: string, progress?:
     const intent = await readJson<{branch:string; login:string; repo:string}>(intentFile);
     progress?.('正在确认 GitHub 账号');
     const login = await currentLogin();
+    if (receipt.pr && receipt.pr.login.toLowerCase() !== login.toLowerCase())
+      throw new Error('当前 GitHub 账号与预览目录不符，请重新预览。');
     if (path.inboxLogin && login.toLowerCase() !== path.inboxLogin)
       throw new Error('请使用此个人目录对应的 GitHub 账号投稿。');
     if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase())) throw new Error('请使用最初发布草稿的 GitHub 账号续办。');

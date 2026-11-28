@@ -27,6 +27,18 @@ switch (command) {
     break
   case 'pr list': emit(matching(Object.values(state.pulls)).filter(p=>!args.includes('--head') || p.headRefName===value('--head'))); break
   case 'pr view': emit(Object.values(state.pulls).find(pr => pr.number === Number(args[2]))); break
+  case 'api --paginate': {
+    if (!args[2].includes('/issues?state=open&labels=bounty&per_page=100&assignee=' + login)) process.exit(2)
+    emit((state.issues || []).filter(i=>i.state==='OPEN' && i.assignees.some(a=>a.login===login) && i.labels.some(l=>l.name==='bounty')).map(i=>i.number).join('\n'))
+    break
+  }
+  case 'issue comment': {
+    const issue=state.issues.find(i=>i.number===Number(args[2]))
+    issue.comments.push({author:{login},body:readFileSync(0,'utf8')})
+    writeFileSync(store,JSON.stringify(state))
+    emit(issue.url)
+    break
+  }
   case 'issue create': {
     if (state.offline) { console.error('GitHub 暂时无法连接'); process.exit(1) }
     if (value('--repo') !== process.env.SUPERWIKI_TEST_REPO || value('--body-file') !== '-') process.exit(2)

@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { atomicWrite, binding, checked, local, locked, readJson, writeJson, type Project } from './local.js';
+import { atomicWrite, binding, checked, local, locked, readJson, writeJson, writeNewFile, type Project } from './local.js';
 import type { Submission } from './submissions.js';
-import { validWikiSegment } from './wiki-format.js';
+import { currentLogin } from './adapters.js';
+import { memberInbox, validWikiSegment } from './wiki-format.js';
 
 export interface Draft { id: string; file: string; body: string; title: string }
 interface SkillFile { path: string; mode: string; bytes: Buffer }
 export interface Preview extends Draft {
   projectDir: string; repo: string; hash: string;
+  pr?: { title: string; path: string; body: string; login: string };
   files?: { path: string; size: number; mode: string; hash: string; text?: string }[];
 }
 
@@ -49,11 +51,26 @@ async function boundDraft(p: Project, input: string) {
 export async function readDraft(projectDir: string, file: string) {
   return boundDraft(await binding(projectDir), file);
 }
-export async function saveDraft(projectDir: string, file: string, body: string) {
+export async function saveDraft(projectDir: string, file: string, body: string, previous?: string) {
   if (typeof body !== 'string') throw new Error('草稿正文必须是文本。');
-  const target = await draftPath(await binding(projectDir), file || randomUUID());
-  await atomicWrite(target.entry, body);
-  return describe(target.id, target.file, body);
+  const project = await binding(projectDir);
+  const target = await draftPath(project, file || randomUUID());
+  const key = submissionKey(target.id, target.inboxLogin);
+  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+    if (previous !== undefined) {
+      const current = decode(await readFile(target.entry));
+      if (current !== previous && current !== body)
+        throw Error('草稿已在其他位置更改。请保留你的编辑，重新载入草稿后再保存。');
+    }
+    await atomicWrite(target.entry, body);
+    return describe(target.id, target.file, body);
+  });
+}
+/** Install a complete new draft atomically without replacing the member's edits. */
+export async function createAssistantDraft(projectDir: string, id: string, body: string) {
+  const project = await binding(projectDir);
+  const target = await draftPath(project, id);
+  return writeNewFile(target.entry, body);
 }
 export function submissionKey(id: string, inboxLogin?: string) {
   return inboxLogin ? 'inbox.' + inboxLogin + '.' + id : id;
@@ -115,10 +132,24 @@ export async function readSelection(p: Project, input: string) {
     hash: target.skill ? digest(JSON.stringify(manifest.map(f => [f.path, f.mode, f.hash]))) : digest(entry.bytes),
     ...(target.skill ? { files: manifest } : {}),
   };
+
   return { preview, files };
 }
+export function submissionDescription(draft: Preview, login: string) {
+  const path = memberInbox(login) + '/' + draft.id + (draft.files ? '' : '.md');
+  return { login, title: draft.title.slice(0,240), path, body: '来自成员确认的草稿 `' + path + '`。请在本 PR 整理并保留来源。' };
+}
+
 export async function preview(projectDir: string, file: string) {
-  return (await readSelection(await binding(projectDir), file)).preview;
+  const project = await binding(projectDir);
+  return boundPreview(project, file);
+}
+
+async function boundPreview(project: Project, file: string) {
+  const { preview } = await readSelection(project, file);
+  const login = await currentLogin().catch(() => project.memberLogin);
+  if (login) preview.pr = submissionDescription(preview, login);
+  return preview;
 }
 
 /** Remember the exact selection shown by this CLI invocation, across processes. */
@@ -127,9 +158,9 @@ export async function previewForPublish(projectDir: string, file: string) {
   const path = await draftPath(project, file);
   const key = submissionKey(path.id, path.inboxLogin);
   return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
-    const { preview } = await readSelection(project, file);
+    const preview = await boundPreview(project, file);
     const { repo, file: selected, hash } = preview;
-    await writeJson(await local(project, 'state/previews', key + '.json'), { repo, file: selected, hash });
+    await writeJson(await local(project, 'state/previews', key + '.json'), { repo, file: selected, hash, pr: preview.pr });
     return preview;
   });
 }

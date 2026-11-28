@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
 import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
+import { readGitBlobs } from './git-blobs.js';
 import { binding, checked, local, locked, maybeRead, projectRoot, renameLocal, readJson, sha, writeJson, type Project } from './local.js';
 
 import { isMemberInbox, validWikiSegment } from './wiki-format.js';
@@ -55,19 +56,19 @@ export async function checkFormat(checkout: string, ref: string) {
   if (version !== 1) throw new Error('此 Wiki 的 formatVersion 为 ' + String(version) + '，当前客户端仅支持版本 1。');
 }
 
-interface WikiBlob { oid: string; executable: boolean }
+interface WikiBlob { oid: string; size: number; executable: boolean }
 
 export class InvalidWikiTree extends Error {}
 
 export async function readWikiTree(checkout: string, commit: string) {
   const files = new Map<string,WikiBlob>();
-  const entries = (await gitBytes(checkout, ['ls-tree', '-rz', commit, '--', 'wiki'])).toString().split('\0').filter(Boolean);
+  const entries = (await gitBytes(checkout, ['ls-tree', '-rzl', commit, '--', 'wiki'])).toString().split('\0').filter(Boolean);
   const keys = new Map<string,string>();
   for (const entry of entries) {
     if (isMemberInbox(entry.slice(entry.indexOf('\t') + 1))) continue;
-    const match = /^100(?:644|755) blob ([a-f0-9]{40,64})\t(wiki\/.+)$/s.exec(entry);
+    const match = /^100(?:644|755) blob ([a-f0-9]{40,64}) +(\d+)\t(wiki\/.+)$/s.exec(entry);
     if (!match) throw new InvalidWikiTree('正式知识只支持普通文件。');
-    const name = match[2]!;
+    const name = match[3]!;
     const parts = name.split('/');
     for (let i = 0; i < parts.length; i++) {
       const segment = parts[i]!;
@@ -77,7 +78,7 @@ export async function readWikiTree(checkout: string, commit: string) {
       if (keys.has(key) && keys.get(key) !== prefix) throw new InvalidWikiTree('知识库路径存在大小写或 Unicode 规范化冲突：' + keys.get(key) + ' / ' + prefix);
       keys.set(key, prefix);
     }
-    files.set(name, { oid: match[1]!, executable: entry.startsWith('100755 ') });
+    files.set(name, { oid: match[1]!, size: Number(match[2]), executable: entry.startsWith('100755 ') });
   }
   if (!files.has('wiki/index.md')) throw new InvalidWikiTree('知识库缺少 wiki/index.md。');
   return files;
@@ -122,10 +123,11 @@ async function materialize(checkout: string, commit: string, cache: string) {
   const backup = join(cache, '.replaced-' + randomUUID());
   let moved = false;
   try {
-    for (const [name, blob] of files) {
-      const file = join(stage, ...name.split('/'));
+    const entries = Array.from(files, ([name, blob]) => ({ name, ...blob }));
+    for await (const [blob, contents] of readGitBlobs(checkout, entries)) {
+      const file = join(stage, ...blob.name.split('/'));
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, await gitBytes(checkout, ['cat-file','blob',blob.oid]), { flag: 'wx', mode: blob.executable ? 0o755 : 0o644 });
+      await writeFile(file, contents, { flag: 'wx', mode: blob.executable ? 0o755 : 0o644 });
     }
     // The replacement is fully staged before moving the incomplete copy aside.
     try { await renameLocal(destination, backup); moved = true; }

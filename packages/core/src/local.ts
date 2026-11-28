@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -28,13 +28,30 @@ export async function renameLocal(from: string, to: string) {
   }
 }
 
-export async function atomicWrite(file: string, body: string | Buffer) {
+async function stagedWrite<T>(file: string, body: string | Buffer, mode: number, install: (stage: string) => Promise<T>) {
   await mkdir(dirname(file), { recursive: true });
   const stage = join(dirname(file), '.' + basename(file) + '.' + randomUUID());
-  try {
-    await writeFile(stage, body, { flag: 'wx', mode: 0o600 });
-    await renameLocal(stage, file);
-  } finally { await rm(stage, { force: true }); }
+  await writeFile(stage, body, { flag: 'wx', mode }).catch(async error => {
+    if (error.code !== 'EEXIST') await rm(stage, { force: true });
+    throw error;
+  });
+  try { return await install(stage); }
+  finally { await rm(stage, { force: true }); }
+}
+
+export function atomicWrite(file: string, body: string | Buffer) {
+  return stagedWrite(file, body, 0o600, stage => renameLocal(stage, file));
+}
+
+/** Publish the complete contents only if the destination is still absent. */
+export function writeNewFile(file: string, body: string | Buffer, mode = 0o600) {
+  return stagedWrite(file, body, mode, async stage => {
+    try { await link(stage, file); return true; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      throw error;
+    }
+  });
 }
 
 export async function writeJson(file: string, value: unknown) {

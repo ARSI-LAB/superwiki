@@ -11,7 +11,7 @@ export interface ActivityItem {
   authoredByMe?: boolean; assignedToMe?: boolean; myAction?: string;
 }
 export interface Activity { login?: string; items: ActivityItem[]; refreshedAt: string | null; stale: boolean; error?: string }
-interface Comment { body: string; authorAssociation?: string; author?: { login: string } | null }
+interface Comment { url?: string; body: string; authorAssociation?: string; author?: { login: string } | null }
 interface Fields {
   number: number; url: string; title: string; state: string; updatedAt: string; labels: {name:string}[]; comments: Comment[];
   author?: { login: string } | null;
@@ -67,7 +67,7 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
       entryUrl = repoURL(repo) + '/blob/' + pr.mergeCommit.oid + '/' + path.split('/').map(encodeURIComponent).join('/');
     }
   } else if (pr.state === 'CLOSED') { state = 'closed'; next = '投稿已关闭，可打开 PR 查看原因。'; }
-  else if (pr.labels.some(x => x.name === 'superwiki-review') || receipt?.value.status === 'review') { state = 'review'; next = '等待维护者在 GitHub 审阅。'; }
+  else if (pr.labels.some(x => x.name === 'superwiki-review') || receipt?.value.status === 'review') { state = 'review'; next = '可在原 PR 中讨论和审阅。'; }
   else if (files.length) { state = 'processing'; next = 'Curator 已整理正文，请查看原 PR。'; }
   const myAction = personal && pr.state === 'OPEN' && pr.reviewDecision === 'CHANGES_REQUESTED'
     ? '查看审阅意见并补充证据或修改稿件。'
@@ -87,7 +87,7 @@ function bounty(issue: Issue, login: string): ActivityItem {
   const actions: Record<string,string> = {
     assigned:'查看问题和证据要求，在原 Issue 回复验证结果。', answered:'提问方核对回答后可关闭 Bounty。',
     clarification:'提问方补充 Curator 请求的信息。', related:'查看关联 Issue 并跟进已有讨论。',
-    reviewed:'提问方验证复核结果后可关闭 Bounty。', maintainer:'等待维护者确认负责人。',
+    reviewed:'提问方验证复核结果后可关闭 Bounty。', maintainer:'待确认负责人。',
   };
   const status = receipt?.value.status ?? '';
   const state = issue.state === 'CLOSED' ? 'closed'
@@ -150,6 +150,25 @@ export async function getBounty(projectDir: string, number: number) {
   const issue = JSON.parse(raw) as Issue;
   if (!issue.labels.some(label => label.name === 'bounty')) throw Error('该 Issue 没有团队问题标签。');
   return bounty(issue, login);
+}
+
+/** Fetch the current discussion before preparing or publishing a member reply. */
+export async function assistantBounty(repo: string, number: number, login: string, signal?: AbortSignal) {
+  if (!Number.isSafeInteger(number) || number < 1) throw Error('团队问题编号无效。');
+  const issue: Issue = JSON.parse(await github(repo, ['issue', 'view', String(number), '--json', issueFields], { signal }));
+  const thread = bounty(issue, login);
+  const last = issue.comments.findLast(c => !commentReceipt(c, 'bounty'));
+  const eligible = issue.state === 'OPEN' && issue.labels.some(l => l.name.toLowerCase() === 'bounty')
+    && thread.assignedToMe && thread.state !== 'maintainer'
+    && (Boolean(thread.myAction && thread.state === 'assigned') || Boolean(last && !isUser(last.author?.login, login)
+      && last === issue.comments.at(-1)));
+  return { thread, eligible, comments: issue.comments };
+}
+
+export async function assignedBountyNumbers(repo: string, login: string, signal?: AbortSignal) {
+  const rows = await github(repo, ['api', '--paginate', 'repos/' + repo + '/issues?state=open&labels=bounty&per_page=100&assignee='
+    + encodeURIComponent(login), '--jq', '.[] | select(.pull_request == null) | .number'], { signal });
+  return rows.split(/\s+/).filter(Boolean).map(Number);
 }
 
 export async function listBounties(projectDir: string) {

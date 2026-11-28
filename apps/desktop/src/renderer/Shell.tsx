@@ -134,26 +134,31 @@ export function Shell() {
                     <div className="nav-label" aria-hidden="true">
                       我的工作
                     </div>
+                    {entry('assistant', 'activity')}
                     {entry('tasks', 'tasks', tasks.count)}
                     {entry('drafts', 'drafts')}
                     {entry('submissions', 'submissions')}
                   </nav>
-                  <nav className="nav-group" aria-label="团队知识">
-                    <div className="nav-label" aria-hidden="true">
-                      团队知识
-                    </div>
-                    {entry('knowledge', 'book')}
-                    {entry('editor', 'file')}
-                    {entry('bounties', 'bounty')}
-                  </nav>
                 </>
+              )}
+              {home.team && (
+                <nav className="nav-group" aria-label="团队知识">
+                  <div className="nav-label" aria-hidden="true">团队知识</div>
+                  {home.project && (
+                    <>
+                      {entry('knowledge', 'book')}
+                      {entry('editor', 'file')}
+                      {entry('bounties', 'bounty')}
+                    </>
+                  )}
+                  {entry('reviews', 'reviews')}
+                </nav>
               )}
               {home.adminMode && (
                 <nav className="nav-group maintenance-nav" aria-label="维护">
                   <div className="nav-label" aria-hidden="true">
                     维护
                   </div>
-                  {entry('reviews', 'reviews')}
                   {entry('curator', 'activity')}
                 </nav>
               )}
@@ -163,11 +168,11 @@ export function Shell() {
                 className="nav-item"
                 type="button"
                 aria-pressed={home.adminMode}
-                title={home.adminMode ? '关闭管理员模式' : '开启管理员模式'}
+                title={home.adminMode ? '隐藏维护工具' : '显示维护工具'}
                 disabled={busy}
                 onClick={() => void run(async () => {
                   await api.setAdminMode(!home.adminMode);
-                  if (home.adminMode && (pathname === '/reviews' || pathname === '/curator')) {
+                  if (home.adminMode && pathname === '/curator') {
                     await navigate(home.project ? '/knowledge' : '/settings', { replace: true });
                   } else {
                     await revalidate();
@@ -175,7 +180,7 @@ export function Shell() {
                 })}
               >
                 <Icon name={home.adminMode ? 'toggleOn' : 'toggleOff'} />
-                <span>管理员模式</span>
+                <span>维护工具</span>
               </button>
               {entry('settings', 'admin')}
             </nav>

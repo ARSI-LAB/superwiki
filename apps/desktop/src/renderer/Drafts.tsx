@@ -140,6 +140,11 @@ function Editor({ draft }: { draft: Draft }) {
           <p>
             目标仓库　<strong>{preview.repo}</strong>
           </p>
+          {preview.pr && <div>
+            <p>PR 标题　<strong>{preview.pr.title}</strong></p>
+            <p>PR 说明　{preview.pr.body}</p>
+            <p>新增路径　<code>{preview.pr.path}</code></p>
+          </div>}
           <p className="meta">
             {preview.files
               ? '以下文件将一起提交到 GitHub。'

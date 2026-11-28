@@ -11,7 +11,7 @@ import { prepareMember } from './member-profile.js';
 const labels = [
   ['bounty', '007F85', '团队知识缺口和证据征集'],
   ['superwiki-submission', '4168AF', '成员确认分享的知识投稿'],
-  ['superwiki-review', 'C07923', '需要维护者审阅的知识变更'],
+  ['superwiki-review', 'C07923', '需要审阅的知识变更'],
 ];
 
 function onboardingBlock(readme: string) {

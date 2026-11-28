@@ -20,9 +20,9 @@ const pages = {
     '遇到知识库没有覆盖的问题时，可以向团队提问。',
   ],
   reviews: [
-    'Curator 交给维护者审阅的投稿 PR',
+    '需要审阅的投稿 PR',
     '暂无待审阅投稿',
-    'Curator 标记需要维护者审阅的投稿会出现在这里。',
+    '需要讨论或确认的投稿会出现在这里。',
   ],
 };
 function ActivityStatus({ state }: { state: Activity['state'] }) {
@@ -62,7 +62,7 @@ function ActivityDetail({ item, review, close, refreshing, stale }: { item: Acti
       actions={
         <>
           <Button action={close}>关闭详情</Button>
-          <External url={item.url} kind={item.entryUrl || review ? 'secondary' : 'primary'}>{review ? '在 GitHub 审阅并合并' : submission ? '打开投稿 PR' : '打开团队问题'}</External>
+          <External url={item.url} kind={item.entryUrl || review ? 'secondary' : 'primary'}>{review ? '打开 PR 讨论' : submission ? '打开投稿 PR' : '打开团队问题'}</External>
           {item.entryUrl && (
             <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
               打开正式条目
@@ -126,6 +126,7 @@ export function ActivityList() {
 function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filter: string; source: ActivitySource }) {
   const { go, home } = useWorkbench();
   const { search } = useLocation();
+  const [openAssigned, setOpenAssigned] = useState(() => filter === 'assigned' && new URLSearchParams(search).get('state') === 'open');
   const linkedQuestion = useLoaderData<typeof bountyLoader>();
   const linkedItem = Number(new URLSearchParams(search).get('item')) || null;
   const [selected, setSelected] = useState(linkedItem);
@@ -162,7 +163,7 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
     if (view === 'tasks') return !!item.myAction;
     if (view === 'submissions') return item.kind === 'submission';
     if (source !== 'personal') return true;
-    return item.kind === 'bounty' && (filter === 'authored' ? item.authoredByMe : item.assignedToMe);
+    return item.kind === 'bounty' && (filter === 'authored' ? item.authoredByMe : item.assignedToMe && (!openAssigned || item.state !== 'closed'));
   });
   const matches = term ? items.filter(item =>
     [item.title, item.body, item.recentReply, item.curatorReply, '#' + item.number]
@@ -207,6 +208,10 @@ function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filt
               </button>
             ))}
           </div>
+          {filter === 'assigned' && (
+            <label><input type="checkbox" checked={openAssigned}
+              onChange={e => setOpenAssigned(e.target.checked)} /> 仅看开放问题</label>
+          )}
           <input type="search" aria-label="搜索团队问题" placeholder="搜当前列表的标题、内容或编号"
             value={query} onChange={event => setQuery(event.target.value)} />
           {refreshButton}
