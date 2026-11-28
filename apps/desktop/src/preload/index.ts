@@ -1,8 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DesktopApi } from '../shared.js';
 
-function call(name: string, ...args: unknown[]) {
-  return ipcRenderer.invoke(`superwiki:${name}`, ...args);
+// Each renderer document keeps its original project session. A delayed editor
+// callback from an old document cannot act on the next selection.
+const session = ipcRenderer.invoke('superwiki:session');
+async function call(name: string, ...args: unknown[]) {
+  return ipcRenderer.invoke(`superwiki:${name}`, await session, ...args);
 }
 const api: DesktopApi = {
   home: () => call('home'),
@@ -11,12 +14,33 @@ const api: DesktopApi = {
   create: (owner, name, visibility) => call('create', owner, name, visibility),
   initialize: (repo) => call('initialize', repo),
   join: (dir, repo) => call('join', dir, repo),
+  openDirectory: dir => call('open-directory', dir),
+  switchProject: selection => call('switch-project', selection),
+  removeProject: selection => call('remove-project', selection),
   project: () => call('project'),
   drafts: () => call('drafts'),
+  createExampleDraft: () => call('create-example-draft'),
   draft: (file) => call('draft', file),
   save: (file, body, previous) => call('save', file, body, previous),
   preview: (file) => call('preview', file),
   publish: (token) => call('publish', token),
+  startShare: token => call('start-share', token),
+  dismissShare: token => call('dismiss-share', token),
+  onShares(listener) {
+    let received = false;
+    let active = true;
+    const update = async (_event: Electron.IpcRendererEvent, origin: string, shares: Parameters<typeof listener>[0]) => {
+      if (active && origin === await session) {
+        received = true;
+        listener(shares);
+      }
+    };
+    ipcRenderer.on('superwiki:shares', update);
+    void call('shares').then(shares => {
+      if (active && !received) listener(shares);
+    }).catch(() => {});
+    return () => { active = false; ipcRenderer.off('superwiki:shares', update); };
+  },
   sync: () => call('sync'),
   knowledge: (query) => call('knowledge', query),
   wikiEditor: () => call('wiki-editor'),
@@ -24,15 +48,16 @@ const api: DesktopApi = {
   changeWikiFile: (revision, change) => call('wiki-change', revision, change),
   wikiDiff: (revision) => call('wiki-diff', revision),
   publishWikiEdit: (revision, title, target) => call('wiki-publish', revision, title, target),
-  activity: () => call('activity'),
+  activityCache: (source) => call('activity-cache', source),
+  refreshActivity: (source, afterPending) => call('refresh-activity', source, afterPending),
   createBounty: (draft) => call('create-bounty', draft),
-  bounties: () => call('bounties'),
   setAdminMode: (enabled) => call('set-admin-mode', enabled),
-  reviews: () => call('reviews'),
-  onTasksUpdated(listener) {
-    const update = (_event: Electron.IpcRendererEvent, count: number, stale: boolean) => listener(count, stale);
-    ipcRenderer.on('superwiki:tasks-updated', update);
-    return () => { ipcRenderer.off('superwiki:tasks-updated', update); };
+  onPersonalActivity(listener) {
+    const update = async (_event: Electron.IpcRendererEvent, origin: string, activity: Parameters<typeof listener>[0]) => {
+      if (origin === await session) listener(activity);
+    };
+    ipcRenderer.on('superwiki:personal-activity', update);
+    return () => { ipcRenderer.off('superwiki:personal-activity', update); };
   },
   start: (repo) => call('start', repo),
   configureCurator: (repo, config) => call('configure-curator', repo, config),

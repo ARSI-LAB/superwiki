@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useRevalidator } from 'react-router-dom';
-import type { Workspace } from '../shared';
-import { api, base, errorText, labels, type ProjectView } from './model';
+import type { ShareStatus, Workspace } from '../shared';
+import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
+import { useInbox } from './inbox';
 import { Icon } from './Icon';
+import { ProjectSwitcher } from './ProjectSwitcher';
+import { ShareIndicator } from './ShareIndicator';
 
 export function Shell() {
   const home = useLoaderData() as Workspace;
-  const team = home.team?.repo ?? home.project?.repo;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
@@ -20,11 +22,13 @@ export function Shell() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
+  const [shares, setShares] = useState<ShareStatus[]>([]);
+  useEffect(() => api.onShares(setShares), []);
   const { revalidate } = useRevalidator();
-  const [tasks, setTasks] = useState({ count: 0, stale: false });
+  const inbox = useInbox(home.project);
+  const taskCount = inbox.activity?.items.filter(item => item.myAction).length ?? 0;
   const busy = closing || working || navigation.state !== 'idle';
 
-  useEffect(() => api.onTasksUpdated((count, stale) => setTasks({ count, stale })), []);
   useEffect(
     () =>
       api.onClosing(async () => {
@@ -39,9 +43,6 @@ export function Shell() {
       }),
     [],
   );
-  useEffect(() => {
-    if (home.project) void api.activity().catch(() => {});
-  }, [home.project?.dir]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 4200);
@@ -73,7 +74,7 @@ export function Shell() {
   const go = (path: string) => {
     void run(() => Promise.resolve(navigate(path)));
   };
-  const entry = (view: ProjectView, icon: string) => (
+  const entry = (view: ProjectView, icon: string, count = 0) => (
     <button
       className="nav-item"
       type="button"
@@ -84,20 +85,16 @@ export function Shell() {
       onClick={() => go('/' + view)}
       aria-current={pathname === '/' + view ? 'page' : undefined}
       aria-description={
-        view === 'tasks'
-          ? tasks.count
-            ? (tasks.stale ? '上次查询有' : '有') + tasks.count + ' 项需要你处理'
-            : tasks.stale
-              ? '待办状态暂未更新'
-              : undefined
-          : undefined
+        view === 'messages' && count ? count + ' 条未读消息' :
+        view === 'tasks' && count ? (inbox.activity?.stale ? '上次查询有' : '有') + count + ' 项需要你处理' :
+        view === 'tasks' && inbox.activity?.stale ? '待办状态暂未更新' : undefined
       }
     >
       <Icon name={icon} />
       <span>{labels[view]}</span>
-      {view === 'tasks' && (
-        <span className="nav-count" aria-hidden="true" hidden={!tasks.count}>
-          {tasks.count > 99 ? '99+' : tasks.count}
+      {count > 0 && (
+        <span className="nav-count" aria-hidden="true">
+          {count > 99 ? '99+' : count}
         </span>
       )}
     </button>
@@ -105,7 +102,7 @@ export function Shell() {
   const projectPage = pathname.slice(1) in labels;
   return (
     <WorkbenchContext.Provider
-      value={{ home, busy, error, report: setNotice, run, go, reader, save, tools }}
+      value={{ home, inbox, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
     >
       {projectPage ? (
         <div className="shell">
@@ -114,14 +111,8 @@ export function Shell() {
               'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')
             }
           >
-            <div className="project-summary" role="group" aria-label="当前项目">
-              <Icon name={home.project ? 'folder' : 'book'} />
-              <strong title={home.project?.dir}>
-                {home.project ? base(home.project.dir) : '团队知识库'}
-              </strong>
-              <small title={team}>{team}</small>
-            </div>
             <div className="workbench-tools flex items-center gap-2 shrink-0" ref={setTools} />
+            <ShareIndicator />
           </header>
           <aside>
             <div className="rail-brand" role="img" aria-label="SuperWiki" title="SuperWiki">
@@ -137,7 +128,8 @@ export function Shell() {
                     <div className="nav-label" aria-hidden="true">
                       我的工作
                     </div>
-                    {entry('tasks', 'tasks')}
+                    {entry('messages', 'messages', inbox.count)}
+                    {entry('tasks', 'tasks', taskCount)}
                     {entry('drafts', 'drafts')}
                     {entry('submissions', 'submissions')}
                   </nav>
@@ -182,6 +174,7 @@ export function Shell() {
               </button>
               {entry('settings', 'admin')}
             </nav>
+            <ProjectSwitcher />
           </aside>
           <main className="pane min-w-0 min-h-0 overflow-auto flex flex-col">
             <div className="page">

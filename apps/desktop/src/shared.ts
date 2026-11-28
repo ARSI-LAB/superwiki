@@ -2,8 +2,21 @@ import type * as core from '@superwiki/core';
 import type { CuratorConfig, curatorStatus } from '@superwiki/curator';
 
 export type PublishedPreview = Awaited<ReturnType<typeof core.preview>>;
+export interface ShareStatus {
+  token: string;
+  file: string;
+  title: string;
+  progress: string;
+  result?: { url: string; number: number };
+  error?: string;
+}
 export type ProjectInfo = Awaited<ReturnType<typeof core.getProject>>;
+export type ActivitySource = 'personal' | 'bounties' | 'reviews';
+export type ActivitySnapshot = core.Activity & { limited?: boolean };
+export const activityRefreshMs = 60_000;
+export interface ProjectSelection { repo: string; dir: string | null }
 export interface Workspace {
+  teams: { repo: string; dirs: string[] }[];
   adminMode: boolean;
   project: { dir: string; repo: string } | null;
   team: { repo: string; prompt?: string } | null;
@@ -19,12 +32,19 @@ export interface DesktopApi {
   ): Promise<{ repo: string; prompt: string; url: string }>;
   initialize(repo: string): Promise<{ repo: string; prompt: string; url: string }>;
   join(projectDir: string, repo: string): ReturnType<typeof core.join>;
+  openDirectory(dir: string): Promise<boolean>;
+  switchProject(selection: ProjectSelection): Promise<void>;
+  removeProject(selection?: ProjectSelection): Promise<void>;
   project(): Promise<ProjectInfo>;
   drafts(): ReturnType<typeof core.listDrafts>;
+  createExampleDraft(): Promise<string>;
   draft(file: string): ReturnType<typeof core.readDraft>;
   save(file: string, body: string, previous: string): Promise<void>;
   preview(file: string): Promise<PublishedPreview & { token: string }>;
   publish(token: string): Promise<{ url: string; number: number }>;
+  startShare(token: string): Promise<void>;
+  onShares(listener: (shares: ShareStatus[]) => void): () => void;
+  dismissShare(token: string): Promise<void>;
   sync(): ReturnType<typeof core.sync>;
   knowledge(query?: string): ReturnType<typeof core.listKnowledge>;
   wikiEditor(): ReturnType<typeof core.wikiEditor>;
@@ -32,12 +52,11 @@ export interface DesktopApi {
   changeWikiFile(revision: string, change: core.WikiChange): ReturnType<typeof core.changeWikiFile>;
   wikiDiff(revision: string): ReturnType<typeof core.wikiDiff>;
   publishWikiEdit(revision: string, title: string, pushRepo: string): ReturnType<typeof core.publishWikiEdit>;
-  activity(): ReturnType<typeof core.listActivity>;
+  activityCache(source: ActivitySource): Promise<ActivitySnapshot | null>;
+  refreshActivity(source: ActivitySource, afterPending?: boolean): Promise<ActivitySnapshot>;
+  onPersonalActivity(listener: (activity: ActivitySnapshot) => void): () => void;
   createBounty(draft: core.TeamQuestion): Promise<string>;
-  bounties(): ReturnType<typeof core.listBounties>;
   setAdminMode(enabled: boolean): Promise<void>;
-  reviews(): ReturnType<typeof core.listReviews>;
-  onTasksUpdated(listener: (count: number, stale: boolean) => void): () => void;
   start(repo: string): ReturnType<typeof curatorStatus>;
   configureCurator(repo: string, config: CuratorConfig): Promise<void>;
   controlCurator(repo: string, command: 'scan' | 'stop'): Promise<void>;

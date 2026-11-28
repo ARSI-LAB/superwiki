@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import * as core from '@superwiki/core';
 import { startCurator, curatorStatus, configureCurator, controlCurator } from '@superwiki/curator';
-import type { PublishedPreview } from '../shared.js';
-import { readSettings, type Settings } from './settings.js';
+import { activityRefreshMs, type ActivitySnapshot, type ActivitySource, type PublishedPreview, type ProjectSelection, type ShareStatus } from '../shared.js';
+import { emptySettings, findTeam, readSettings, remember, removeProject, select, workspace, type Settings } from './settings.js';
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
 const page = path.join(dist, '../renderer', 'index.html');
@@ -52,77 +52,162 @@ if (process.platform === 'darwin') {
 }
 
 const storeFile = path.join(app.getPath('userData'), 'workspaces.json');
-let settings: Settings = { project: null, team: null, adminMode: false, notified: [] };
+let settings = emptySettings();
+let session = randomUUID();
 let pendingSettings = Promise.resolve();
 let window: BrowserWindow | null = null;
 let guardClose = false;
 const previews = new Map<string, PublishedPreview>();
+const shares = new Map<string, ShareStatus & { dir: string; repo: string }>();
+function currentShares() {
+  return [...shares.values()].filter(s => s.dir === settings.active?.dir && s.repo === settings.active?.repo);
+}
+function notifyShares() {
+  if (window && !window.webContents.isDestroyed())
+    window.webContents.send('superwiki:shares', session, currentShares());
+}
+function submitShare(token: string) {
+  const preview = previews.get(token);
+  if (!preview || preview.projectDir !== current()) throw Error('预览已过期，请重新预览草稿。');
+  const previous = currentShares().find(s => s.file === preview.file);
+  if (previous && !previous.error && !previous.result) throw Error('这篇草稿正在投稿。');
+  if (previous) shares.delete(previous.token);
+  const share = { token, file: preview.file, title: preview.title, dir: preview.projectDir, repo: preview.repo, progress: '正在核对草稿' };
+  shares.set(token, share);
+  notifyShares();
+  const update = (change: Partial<ShareStatus>) => {
+    Object.assign(share, change);
+    notifyShares();
+  };
+  return core.publish(preview, undefined, progress => update({ progress })).then(result => {
+    previews.delete(token);
+    update({ result: { url: result.url, number: result.number } });
+    return result;
+  }, err => {
+    update({ error: err instanceof Error ? err.message : String(err) });
+    throw err;
+  });
+}
 
-function withSettings<T>(action: () => Promise<T>): Promise<T> {
+function withSettings<T>(action: () => T | Promise<T>): Promise<T> {
   const result = pendingSettings.then(action);
   pendingSettings = result.then(() => {}, () => {});
   return result;
 }
-async function persist(next: Settings) {
-  await mkdir(path.dirname(storeFile), { recursive: true });
-  const temp = storeFile + '.' + randomUUID();
+async function writePrivateJson(file: string, value: unknown) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const temp = file + '.' + randomUUID();
   try {
-    await writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600, flag: 'wx' });
-    await rename(temp, storeFile);
-    settings = next;
+    await writeFile(temp, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' });
+    await rename(temp, file);
   } finally {
     await rm(temp, { force: true });
   }
 }
-function current() {
-  if (!settings.project) throw Error('请先加入本地代码项目。');
-  return settings.project.dir;
+async function persist(next: Settings) {
+  await writePrivateJson(storeFile, next);
+  if (settings.active?.repo !== next.active?.repo || settings.active?.dir !== next.active?.dir) {
+    session = randomUUID();
+    previews.clear();
+  }
+  settings = next;
 }
-function configuredRepo(input: string) {
-  const repo = core.repoSlug(input);
-  if (settings.team && settings.team.repo.toLowerCase() !== repo.toLowerCase())
-    throw Error('工作台已绑定团队知识库 ' + settings.team.repo + '，只能使用当前项目。');
-  return settings.team?.repo ?? repo;
+function current() {
+  if (!settings.active?.dir) throw Error('请先加入本地代码项目。');
+  return settings.active.dir;
+}
+function activeTeam() {
+  const team = settings.active && findTeam(settings, settings.active.repo);
+  if (!team) throw Error('请先选择团队知识库。');
+  return team;
 }
 function allowedTeam(input: string) {
-  if (!settings.team) throw Error('请先创建或加入团队知识库。');
-  return configuredRepo(input);
+  const team = activeTeam();
+  if (team.repo.toLowerCase() !== core.repoSlug(input).toLowerCase())
+    throw Error('操作目标与当前已绑定团队知识库不符。');
+  return team.repo;
 }
 async function currentPrompt() {
-  if (!settings.team) throw Error('请先创建或加入团队知识库。');
-  return settings.team.prompt ??
-    (settings.project ? core.projectPrompt(settings.project.dir) : core.memberPrompt(settings.team.repo));
+  const team = activeTeam();
+  return team.prompt ?? (settings.active?.dir ? core.projectPrompt(current()) : core.memberPrompt(team.repo));
 }
 async function rememberTeam(result: { repo: string; prompt: string; url: string }) {
-  await persist({ ...settings, team: { repo: result.repo, prompt: result.prompt } });
+  await persist(remember(settings, result.repo, null, result.prompt));
   return result;
 }
-let pendingActivity: ReturnType<typeof core.listActivity> | undefined;
-function getActivity() {
-  pendingActivity ??= refreshActivity().finally(() => { pendingActivity = undefined; });
-  return pendingActivity;
+function teamActivityFile(source: 'bounties' | 'reviews') {
+  if (source !== 'bounties' && source !== 'reviews') throw Error('未知的活动列表。');
+  return path.join(path.dirname(storeFile), 'activity', activeTeam().repo.toLowerCase(), `${source}-v1.json`);
 }
-async function refreshActivity() {
-  const dir = current();
-  const result = await core.listActivity(dir);
-  if (window && !window.webContents.isDestroyed()) {
-    window.webContents.send('superwiki:tasks-updated', result.items.filter(item => item.myAction).length, result.stale);
+async function readActivityCache(source: ActivitySource): Promise<ActivitySnapshot | null> {
+  if (source === 'personal') return core.readCachedActivity(current());
+  const file = teamActivityFile(source);
+  const repo = activeTeam().repo;
+  const saved = await readFile(file, 'utf8').catch(err => {
+    if (err.code !== 'ENOENT') throw err;
+    return readFile(path.join(path.dirname(storeFile), source + '-v1.json'), 'utf8');
+  }).then(raw => JSON.parse(raw) as {
+    repo: string;
+    activity: ActivitySnapshot;
+  }).catch(() => null);
+  return saved?.repo === repo && Array.isArray(saved.activity?.items) ? saved.activity : null;
+}
+const pendingActivity = new Map<string, Promise<ActivitySnapshot>>();
+function getActivity(source: ActivitySource, afterPending = false): Promise<ActivitySnapshot> {
+  const started = session;
+  const key = started + ':' + source;
+  const pending = pendingActivity.get(key);
+  if (pending) {
+    if (!afterPending) return pending;
+    return pending.catch(() => {}).then(() => {
+      checkSession(started);
+      return getActivity(source);
+    });
+  }
+  const refresh = source === 'personal' ? refreshPersonalActivity() : refreshTeamActivity(source);
+  const result = refresh.finally(() => pendingActivity.delete(key));
+  pendingActivity.set(key, result);
+  return result;
+}
+async function refreshTeamActivity(source: 'bounties' | 'reviews'): Promise<ActivitySnapshot> {
+  const file = teamActivityFile(source);
+  const repo = activeTeam().repo;
+  const list = await (source === 'bounties' ? core.listBounties(current()) : core.listReviews(repo));
+  const activity = { ...list, refreshedAt: new Date().toISOString(), stale: false };
+  await writePrivateJson(file, { repo, activity }).catch(() => {
+    // A failed cache write should not suppress a successful refresh.
+  });
+  return activity;
+}
+async function refreshPersonalActivity() {
+  const started = session;
+  const result = await core.listActivity(current());
+  if (session === started && window && !window.webContents.isDestroyed()) {
+    window.webContents.send('superwiki:personal-activity', session, result);
   }
   if (result.stale) return result;
   await withSettings(async () => {
-    if (settings.project?.dir !== dir) return;
-    const repo = settings.project.repo;
-    const assigned = result.items.filter((item) =>
-      item.kind === 'bounty' && item.assignedToMe && item.myAction &&
-      ['assigned', 'maintainer'].includes(item.state) &&
-      !settings.notified.includes(repo + '#' + item.number)
-    );
-    if (!assigned.length) return;
-    const notified = [...settings.notified, ...assigned.map((item) => repo + '#' + item.number)];
-    await persist({ ...settings, notified });
+    if (session !== started) return;
+    const team = activeTeam();
+    const repo = team.repo;
+    if (!result.login) return;
+    const prefix = repo + '#user:' + result.login.toLowerCase() + ':';
+    const actions = result.items.filter(item => item.myAction).map(item => ({
+      item, key: prefix + item.number + ':' + item.state
+    }));
+    const fresh = actions.filter(({ item, key }) => !team.notified.includes(key) &&
+      !(item.kind === 'bounty' && item.state === 'assigned' && team.notified.includes(repo + '#' + item.number)));
+    // Consume pre-account assignment receipts when their original task is observed.
+    const migrated = new Set(actions.filter(({ item }) => item.kind === 'bounty' && item.state === 'assigned')
+      .map(({ item }) => repo + '#' + item.number));
+    const notified = [...team.notified.filter(key => !key.startsWith(prefix) && !migrated.has(key)),
+      ...actions.map(action => action.key).sort()];
+    if (notified.length !== team.notified.length || notified.some((key, i) => team.notified[i] !== key)) {
+      await persist({ ...settings, teams: settings.teams.map(t => t === team ? { ...t, notified } : t) });
+    }
     if (!Notification.isSupported()) return;
-    for (const item of assigned) {
-      const message = new Notification({ title: '有新 Bounty 分派给你', body: item.title });
+    for (const { item } of fresh) {
+      const message = new Notification({ title: item.title, body: item.myAction });
       message.on('click', () => {
         void shell.openExternal(githubUrl(item.url));
       });
@@ -143,7 +228,10 @@ function githubUrl(value: string) {
     throw Error('只可从工作台打开 GitHub HTTPS 链接。');
   return url.toString();
 }
-function bind(name: string, fn: (...args: any[]) => unknown) {
+function checkSession(expected: unknown) {
+  if (expected !== session) throw Error('当前项目已切换，请重新打开该操作。');
+}
+function handle(name: string, fn: (...args: any[]) => unknown) {
   ipcMain.handle('superwiki:' + name, async (event, ...args) => {
     if (
       !window ||
@@ -155,8 +243,28 @@ function bind(name: string, fn: (...args: any[]) => unknown) {
     return fn(...args);
   });
 }
+function bind(name: string, fn: (...args: any[]) => unknown, serialize = false) {
+  handle(name, (expected, ...args) => {
+    const invoke = () => {
+      checkSession(expected);
+      return fn(...args);
+    };
+    return serialize ? withSettings(invoke) : invoke();
+  });
+}
+function absoluteDirectory(dir: unknown): string {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) throw Error('请选择本地代码项目的绝对路径。');
+  return dir;
+}
+async function verifySelection({ repo, dir }: ProjectSelection) {
+  if (!dir) return;
+  const project = await core.findBinding(dir);
+  if (project?.projectDir !== dir || project.repo.toLowerCase() !== repo.toLowerCase())
+    throw Error('本地目录的绑定已更改，请重新添加项目。');
+}
 function register() {
-  bind('home', () => ({ project: settings.project, team: settings.team, adminMode: settings.adminMode }));
+  handle('session', () => session);
+  bind('home', () => workspace(settings));
   bind('login', core.currentLogin);
   bind('choose-directory', async () => {
     if (!window) return null;
@@ -166,38 +274,64 @@ function register() {
     });
     return result.canceled ? null : result.filePaths[0];
   });
-  bind('create', (owner, name, visibility) => withSettings(async () => {
-    if (settings.team) throw Error('工作台已绑定团队知识库 ' + settings.team.repo + '。');
+  bind('create', async (owner, name, visibility) => {
     if (
       ![owner, name].every((v) => typeof v === 'string' && /^[a-z\d][a-z\d._-]*$/i.test(v)) ||
       !['private', 'public'].includes(visibility)
-    )
-      throw Error('请填写有效的 GitHub 账号或组织、仓库名及可见性。');
-    return rememberTeam(await core.createWiki(owner + '/' + name, visibility));
-  }));
-  bind('initialize', (input) => withSettings(async () => {
-    const repo = configuredRepo(input);
-    if (settings.team) return { repo, url: core.repoURL(repo), prompt: await currentPrompt() };
-    return rememberTeam(await core.init(repo));
-  }));
-  bind('join', (dir, input) => withSettings(async () => {
-    const repo = configuredRepo(input);
-    if (typeof dir !== 'string' || !path.isAbsolute(dir)) throw Error('请选择本地代码项目的绝对路径。');
-    if (settings.project) {
-      const root = await realpath(await core.git(dir, ['rev-parse', '--show-toplevel']));
-      if (root !== settings.project.dir)
-        throw Error('工作台已绑定本地项目 ' + settings.project.dir + '，只能使用当前项目。');
-    }
-    const result = await core.join(dir, repo);
-    await persist({
-      ...settings,
-      project: { dir: result.projectDir, repo: result.repo },
-      team: { ...settings.team, repo: result.repo }
-    });
+    ) throw Error('请填写有效的 GitHub 账号或组织、仓库名及可见性。');
+    const repo = core.repoSlug(owner + '/' + name);
+    if (findTeam(settings, repo)) throw Error('工作台中已有这个知识库，请从项目列表打开。');
+    return rememberTeam(await core.createWiki(repo, visibility));
+  }, true);
+  bind('initialize', async input => {
+    const repo = core.repoSlug(input);
+    const known = findTeam(settings, repo);
+    if (!known) return rememberTeam(await core.init(repo));
+    const dir = settings.active?.repo === known.repo ? settings.active.dir : known.dirs[0] ?? null;
+    await verifySelection({ repo, dir });
+    const prompt = known.prompt ?? (dir ? await core.projectPrompt(dir) : core.memberPrompt(repo));
+    await persist(select(settings, repo, dir));
+    return { repo: known.repo, url: core.repoURL(repo), prompt };
+  }, true);
+  bind('join', async (dir, input) => {
+    const result = await core.join(absoluteDirectory(dir), core.repoSlug(input));
+    await persist(remember(settings, result.repo, result.projectDir));
     return result;
-  }));
+  }, true);
+  bind('open-directory', async dir => {
+    const p = await core.findBinding(absoluteDirectory(dir));
+    if (!p) return false;
+    // Complete an interrupted join before registering it in the desktop.
+    if (!p.memberLogin) await core.join(p.projectDir, p.repo);
+    await persist(remember(settings, p.repo, p.projectDir));
+    return true;
+  }, true);
+  bind('switch-project', async ({ repo, dir }) => {
+    const next = select(settings, repo, dir);
+    await verifySelection({ repo, dir });
+    await persist(next);
+  }, true);
+  bind('remove-project', selection => persist(removeProject(settings, selection)), true);
   bind('project', () => core.getProject(current()));
   bind('drafts', () => core.listDrafts(current()));
+  bind('create-example-draft', async () => {
+    const draft = await core.saveDraft(current(), 'demo-' + randomUUID(), [
+      '# 示例经验：从检查点恢复采样任务',
+      '',
+      '> 演示用模拟记录。以下批次和结果均为示例数据。',
+      '',
+      '## 适用场景',
+      '采样任务按批次保存进度，运行中断后需要接着计算。',
+      '',
+      '## 做法',
+      '查看原工作目录中的检查点，确认任务标识和采样参数，再用相同的目录与参数重新启动。',
+      '',
+      '## 模拟观察',
+      '任务共 10 批，在第 3 批保存后中断。恢复日志从第 4 批开始，最终记录了全部 10 批。',
+      ''
+    ].join('\n'));
+    return draft.file;
+  });
   bind('draft', (file) => core.readDraft(current(), file));
   bind('save', async (file, body, previous) => {
     const dir = current();
@@ -207,18 +341,26 @@ function register() {
     await core.saveDraft(dir, file, body);
   });
   bind('preview', async (file) => {
+    const started = session;
     const result = await core.preview(current(), file);
+    checkSession(started);
     const token = randomUUID();
     previews.clear();
     previews.set(token, result);
     return { ...result, token };
   });
-  bind('publish', async (token) => {
-    const preview = previews.get(token);
-    if (!preview || preview.projectDir !== current()) throw Error('预览已过期，请重新预览草稿。');
-    const result = await core.publish(preview);
-    previews.delete(token);
-    return result;
+  bind('publish', submitShare);
+  bind('start-share', token => {
+    // The job records asynchronous failures for the status panel.
+    void submitShare(token).catch(() => {});
+  });
+  bind('shares', currentShares);
+  bind('dismiss-share', token => {
+    const share = currentShares().find(s => s.token === token);
+    if (share && (share.result || share.error)) {
+      shares.delete(token);
+      notifyShares();
+    }
   });
   bind('sync', () => core.sync(current()));
   bind('knowledge', (query) => core.listKnowledge(current(), query));
@@ -227,14 +369,14 @@ function register() {
   bind('wiki-change', (revision, change) => core.changeWikiFile(current(), revision, change));
   bind('wiki-diff', (revision) => core.wikiDiff(current(), revision));
   bind('wiki-publish', (revision, title, target) => core.publishWikiEdit(current(), revision, title, target));
-  bind('activity', getActivity);
+  bind('activity-cache', readActivityCache);
+  bind('refresh-activity', getActivity);
   bind('create-bounty', (draft) => core.createBounty(current(), draft));
-  bind('bounties', () => core.listBounties(current()));
-  bind('set-admin-mode', (enabled) => withSettings(async () => {
-    if (!settings.team || typeof enabled !== 'boolean') throw Error('请在已绑定的团队知识库中切换管理员模式。');
-    await persist({ ...settings, adminMode: enabled });
-  }));
-  bind('reviews', () => core.listReviews(allowedTeam(settings.team?.repo ?? '')));
+  bind('set-admin-mode', async enabled => {
+    const team = activeTeam();
+    if (typeof enabled !== 'boolean') throw Error('请选择管理员模式。');
+    await persist({ ...settings, teams: settings.teams.map(t => t === team ? { ...t, adminMode: enabled } : t) });
+  }, true);
   bind('start', (repo) => startCurator(allowedTeam(repo)));
   bind('configure-curator', (repo, config) => configureCurator(allowedTeam(repo), config));
   bind('control-curator', (repo, command) => controlCurator(allowedTeam(repo), command));
@@ -292,7 +434,17 @@ else {
   });
   app.whenReady().then(async () => {
     try {
-      settings = readSettings(JSON.parse(await readFile(storeFile, 'utf8')));
+      const stored = JSON.parse(await readFile(storeFile, 'utf8'));
+      settings = readSettings(stored);
+      if (settings.active) {
+        try { await verifySelection(settings.active); }
+        catch {
+          // A checkout can be moved or rebound while the app is closed. Keep its
+          // entry available in the picker for retry or removal.
+          await persist({ ...settings, active: null });
+        }
+      }
+      if (stored.version === undefined) await persist(settings);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         dialog.showErrorBox('无法读取工作台配置', storeFile + '\n' + String(err));
@@ -302,18 +454,9 @@ else {
     }
     register();
     await createWindow();
-    let polling = false;
-    setInterval(async () => {
-      if (!settings.project || polling) return;
-      polling = true;
-      try {
-        await getActivity();
-      } catch {
-        /* Activity view shows refresh failures. */
-      } finally {
-        polling = false;
-      }
-    }, 60_000).unref();
+    setInterval(() => {
+      if (settings.active?.dir) void getActivity('personal').catch(() => {});
+    }, activityRefreshMs).unref();
     app.on('activate', () => {
       if (!window) void createWindow();
     });

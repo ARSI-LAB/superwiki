@@ -28,6 +28,15 @@ export { processItem } from './process-item.js';
 export { signed, webhook } from './webhook.js';
 export type { Options as CuratorOptions, Result as CuratorResult, Status as CuratorStatus } from './state.js';
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function pollInterval(opts: Options) {
+  const interval = Number(opts.pollIntervalMs ?? process.env.SUPERWIKI_CURATOR_INTERVAL_MS ?? 45_000);
+  return Number.isSafeInteger(interval) && interval >= 100 ? interval : undefined;
+}
+function lastActivity(result: Result) {
+  return Math.max(Date.parse(result.at), Date.parse(result.assignments?.[0]?.at ?? result.at));
+}
+
 export async function curatorStatus(repoInput: string, opts: Options = {}): Promise<Status> {
   const repo = repoSlug(repoInput);
   const dir = paths(repo, opts);
@@ -42,10 +51,11 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
     if (snapshot?.startedAt === lock.startedAt && snapshot.pid === lock.pid) {
       status.config = snapshot.config ?? status.config;
       status.activeMode = snapshot.activeMode;
+      status.pollIntervalMs = snapshot.pollIntervalMs;
       status.listenPort = snapshot.listenPort;
       if (status.listenPort && receipt?.startedAt === lock.startedAt) status.delivery = receipt.delivery;
     }
-  }
+  } else status.pollIntervalMs = pollInterval(opts);
   if (snapshot?.lastPollAt) status.lastPollAt = snapshot.lastPollAt;
   if (snapshot?.lastError) status.lastError = snapshot.lastError;
   return status;
@@ -84,7 +94,7 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
   const args = [entry, '--repo', repo];
   const stateDir = opts.stateDir ?? process.env.SUPERWIKI_CURATOR_HOME;
   if (stateDir) args.push('--state-dir', resolve(stateDir));
-  if (opts.pollIntervalMs) args.push('--interval-ms', String(opts.pollIntervalMs));
+  if (opts.pollIntervalMs !== undefined) args.push('--interval-ms', String(opts.pollIntervalMs));
   const log = await open(dir.log, 'a', 0o600);
   let earlyError: Error | undefined,
     exitCode: number | null = null;
@@ -116,7 +126,7 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
 }
 export async function runCurator(repoInput: string, opts: Options = {}): Promise<Status> {
   const repo = repoSlug(repoInput);
-  const interval = Number(opts.pollIntervalMs ?? process.env.SUPERWIKI_CURATOR_INTERVAL_MS ?? 45000);
+  const interval = pollInterval(opts);
   const dir = await ensureState(repo, opts);
   const release = await acquire(dir.lock);
   if (!release) return curatorStatus(repo, opts);
@@ -147,7 +157,7 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
   let server: ReturnType<typeof webhook> | undefined;
   try {
     const config = await readConfig(dir.config);
-    if (config.mode === 'poll' && (!Number.isSafeInteger(interval) || interval < 100)) {
+    if (config.mode === 'poll' && interval === undefined) {
       throw new Error('轮询间隔至少为 100 毫秒');
     }
     const lock = (await owner(dir.lock))!;
@@ -188,6 +198,7 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
         status.listenPort = config.port;
       }
       status.activeMode = config.mode;
+      if (config.mode === 'poll') status.pollIntervalMs = interval;
       delete status.lastError;
       await storeJson(dir.status, status);
     }
@@ -234,7 +245,7 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
         } catch (error) {
           errors.push((error as Error).message);
         }
-        nextPoll = Date.now() + interval;
+        if (interval !== undefined) nextPoll = Date.now() + interval;
       }
       while (!stopped && queue.size) {
         const [key, value] = queue.entries().next().value!;
@@ -250,7 +261,7 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
               result,
               ...status.recent.filter((r) => r.kind !== result.kind || r.number !== result.number),
             ]
-              .sort((a, b) => b.at.localeCompare(a.at))
+              .sort((a, b) => lastActivity(b) - lastActivity(a))
               .slice(0, 60);
           }
         } catch (error) {

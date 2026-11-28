@@ -1,13 +1,14 @@
-import type { Activity, activityLoader } from './loaders';
-import { useState } from 'react';
-import { useLoaderData, useLocation } from 'react-router-dom';
-import { api, labels, states } from './model';
-import { Button, Empty, External, Heading, Modal, Refresh, Status } from './ui';
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { activityRefreshMs, type ActivitySnapshot, type ActivitySource } from '../shared';
+import { api, errorText, labels, states, when } from './model';
+import { Button, Empty, External, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { markdown } from './markdown';
 import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
 
+type Activity = ActivitySnapshot['items'][number];
 const filters = { all: '全部', authored: '我发起的', assigned: '分派给我' };
 const pages = {
   tasks: ['当前需要你回复、修改或验证的事项', '目前没有待办', '需要你处理的问题或投稿会出现在这里。'],
@@ -29,7 +30,7 @@ function ActivityStatus({ state }: { state: Activity['state'] }) {
   return <Status tone={tone}>{states[state] || state}</Status>;
 }
 
-function Detail({ item, review, close }: { item: Activity; review: boolean; close(): void }) {
+export function ActivityDetail({ item, review, close }: { item: Activity; review: boolean; close(): void }) {
   const { run } = useWorkbench();
   const submission = item.kind === 'submission';
   function section(title: string, body?: string) {
@@ -97,26 +98,72 @@ function Detail({ item, review, close }: { item: Activity; review: boolean; clos
   );
 }
 export function ActivityList() {
-  const { view, filter, items, limited, stale, error, meta } = useLoaderData<typeof activityLoader>();
+  const { pathname, search } = useLocation();
+  const view = pathname.slice(1) as keyof typeof pages;
+  const filter = new URLSearchParams(search).get('filter') || 'all';
+  const source = view === 'reviews' || (view === 'bounties' && filter === 'all') ? view : 'personal';
+  return <ActivityPage key={view + ':' + source} view={view} filter={filter} source={source} />;
+}
+
+function ActivityPage({ view, filter, source }: { view: keyof typeof pages; filter: string; source: ActivitySource }) {
   const { go, home } = useWorkbench();
   const { search } = useLocation();
   const [selected, setSelected] = useState(() => Number(new URLSearchParams(search).get('item')) || null);
+  const [activity, setActivity] = useState<ActivitySnapshot | null>(null);
+  const [refreshError, setRefreshError] = useState('');
+  const [refreshing, setRefreshing] = useState(true);
+
+  const refresh = useCallback(async (afterPending = false) => {
+    setRefreshing(true);
+    try {
+      setActivity(await api.refreshActivity(source, afterPending));
+      setRefreshError('');
+    } catch (err) {
+      setRefreshError(errorText(err));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [source]);
+
+  useEffect(() => {
+    const unsubscribe = source === 'personal' ? api.onPersonalActivity(result => {
+      setActivity(result);
+      setRefreshError('');
+    }) : undefined;
+    void api.activityCache(source).then(cached => setActivity(current => current ?? cached)).catch(() => {});
+    void refresh();
+    const timer = source === 'personal' ? undefined : setInterval(() => void refresh(), activityRefreshMs);
+    return () => { unsubscribe?.(); clearInterval(timer); };
+  }, [source, refresh]);
+
+  const items = (activity?.items ?? []).filter(item => {
+    if (view === 'tasks') return !!item.myAction;
+    if (view === 'submissions') return item.kind === 'submission';
+    if (source !== 'personal') return true;
+    return item.kind === 'bounty' && (filter === 'authored' ? item.authoredByMe : item.assignedToMe);
+  });
+  const error = refreshError || activity?.error;
+  const stale = activity?.stale || !!refreshError;
+  const meta = activity?.refreshedAt
+    ? (stale ? 'GitHub 暂时不可读 · 上次刷新 ' : '最近刷新 ') + when(activity.refreshedAt)
+    : '';
+  const unavailable = !!error && !activity?.refreshedAt;
   const selectedItem = items.find((i) => i.number === selected);
   const repo = 'https://github.com/' + home.team?.repo;
   const [desc, title, hint] = pages[view];
-  const refresh = <Refresh to={'/' + view + search} />;
+  const refreshButton = <Button icon="refresh" action={() => void refresh()}>刷新</Button>;
   return (
     <>
       <Heading title={labels[view]} desc={desc}>
         {view === 'bounties' ? (
-          <AskTeam kind="primary" />
+          <AskTeam kind="primary" onSubmitted={() => void refresh(true)} />
         ) : view === 'reviews' ? (
           <div className="actions">
             <External url={repo + '/pulls'}>查看仓库全部 PR</External>
-            {refresh}
+            {refreshButton}
           </div>
         ) : (
-          refresh
+          refreshButton
         )}
       </Heading>
       {view === 'bounties' && (
@@ -128,10 +175,13 @@ export function ActivityList() {
               </button>
             ))}
           </div>
-          {refresh}
+          {refreshButton}
         </div>
       )}
-      {meta && <p className={'meta ' + (stale ? 'warning' : '')}>{meta}</p>}
+      {(meta || refreshing) && <p className={'meta ' + (stale ? 'warning' : '')}>
+        {meta}{meta && refreshing && ' · '}
+        {refreshing && <span role="status">正在刷新列表…</span>}
+      </p>}
       {error && (
         <p className="error" role="status">
           {error}
@@ -160,14 +210,14 @@ export function ActivityList() {
             </button>
           ))}
         </div>
-      ) : (
+      ) : activity || !refreshing ? (
         <Empty
-          icon={error ? 'refresh' : view === 'bounties' ? 'bounty' : view}
-          title={error ? '暂时无法加载列表' : title}
-          hint={error ? '请检查 GitHub 连接后刷新。' : hint}
+          icon={unavailable ? 'refresh' : view === 'bounties' ? 'bounty' : view}
+          title={unavailable ? '暂时无法加载列表' : title}
+          hint={unavailable ? '请检查 GitHub 连接后刷新。' : hint}
         />
-      )}
-      {limited && (
+      ) : null}
+      {activity?.limited && (
         <div className="actions">
           <p className="meta">显示最多 100 条</p>
           <External
@@ -184,7 +234,7 @@ export function ActivityList() {
         </div>
       )}
       {selectedItem && (
-        <Detail item={selectedItem} review={view === 'reviews'} close={() => setSelected(null)} />
+        <ActivityDetail item={selectedItem} review={view === 'reviews'} close={() => setSelected(null)} />
       )}
     </>
   );

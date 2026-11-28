@@ -7,7 +7,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-`pnpm dev` 使用 electron-vite 打开桌面工作台。日常修改界面时可在窗口中查看热更新。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
+`pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新。修改 Electron 主进程或 preload 后，正常退出桌面工作台，再运行 `pnpm dev`，让窗口加载同一版本的 IPC 接口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
 | 命令 | 用途 |
 | --- | --- |

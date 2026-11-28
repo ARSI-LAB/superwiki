@@ -4,7 +4,11 @@ import { api } from './model';
 import { Button, External, Modal } from './ui';
 import { useWorkbench } from './workbench';
 
-export function AskTeam({ search = '', kind }: { search?: string; kind?: string }) {
+export function AskTeam({ search = '', kind, onSubmitted }: {
+  search?: string;
+  kind?: string;
+  onSubmitted?(): void;
+}) {
   const { home, run, busy } = useWorkbench();
   const { revalidate } = useRevalidator();
   const [open, setOpen] = useState(false);
@@ -19,7 +23,8 @@ export function AskTeam({ search = '', kind }: { search?: string; kind?: string 
       setIssueUrl(await api.createBounty({
         title: field('title'), question: field('question'), checked: field('checked'), evidence: field('evidence'),
       }));
-      void revalidate();
+      if (onSubmitted) onSubmitted();
+      else void revalidate();
     });
   }
 

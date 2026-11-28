@@ -1,5 +1,5 @@
 import { github, currentLogin } from '@superwiki/core';
-import type { Kind } from './state.js';
+import type { AssignmentEvent, Kind } from './state.js';
 
 export interface Comment {
   id: number;
@@ -43,6 +43,7 @@ export interface Host {
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
+  assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   openBounties(): Promise<Issue[]>;
   otherBounties(title: string): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
@@ -88,6 +89,17 @@ export function makeHost(repo: string): Host {
     pull: (n) => get<Pull>('/pulls/' + n),
     issue: (n) => get<Issue>('/issues/' + n),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
+    assignmentEvents: async (n) => {
+      const events = await list<{
+        id: number; event: string; assignee?: { login: string } | null; created_at: string;
+      }>('/issues/' + n + '/events?per_page=100');
+      const history = new Map<number, AssignmentEvent>();
+      for (const { id, event, assignee, created_at } of events) {
+        if ((event === 'assigned' || event === 'unassigned') && assignee?.login)
+          history.set(id, { id, action: event, login: assignee.login, at: created_at });
+      }
+      return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
+    },
     openBounties: () => bounties('open'),
     otherBounties: async (title) => {
       const recent = await get<Issue[]>(

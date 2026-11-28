@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { checkBountyDecision, discussion } from './bounty.js';
 import { git, InvalidWikiTree, readWikiTree, repoSlug } from '@superwiki/core';
 import {
@@ -134,16 +135,19 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       ...(entryUrl ? { entryUrl } : {}),
     };
     const item = existing ?? (await host.comment(number, withReceipt(summary, marker)));
+    // Manual assignments can change even when the same Curator reply is still current.
+    const assignments = kind === 'bounty' ? await host.assignmentEvents(number) : undefined;
     if (
       existing &&
       journal.receiptIds?.includes(item.id) &&
       journal.result?.status === status &&
-      journal.result.at === item.updated_at
+      journal.result.at === item.updated_at &&
+      isDeepStrictEqual(journal.result.assignments, assignments)
     )
       return journal.result;
     journal.receiptIds = [...new Set([...(journal.receiptIds ?? []), item.id])];
     const actualSummary = item.body.split('\n<!-- superwiki:curator ')[0].trim();
-    journal.result = { ...stamp(kind, number, status, actualSummary, url, entryUrl), at: item.updated_at };
+    journal.result = { ...stamp(kind, number, status, actualSummary, url, entryUrl), at: item.updated_at, assignments };
     await save();
     return journal.result;
   }

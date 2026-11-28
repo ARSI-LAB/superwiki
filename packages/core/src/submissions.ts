@@ -1,4 +1,4 @@
-import { commitIdentity, currentLogin, defaultHead, git, github, repoURL } from './adapters.js';
+import { commitIdentity, currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
 import { draftPath, readSelection, submissionKey, type Preview } from './drafts.js';
 import { binding, local, locked, readJson, scratch, sha, writeJson } from './local.js';
 import { memberInbox } from './wiki-format.js';
@@ -29,7 +29,8 @@ async function verifyOriginal(dir: string, path: string, blobs: Blob[]) {
   throw new Error('已有投稿与当前草稿不一致，请核对原稿或使用新标识。');
 }
 
-async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelection>>, branch: string, login: string): Promise<Pull> {
+type Progress = (message: string) => void;
+async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelection>>, branch: string, login: string, progress?: Progress): Promise<Pull> {
   const v = selection.preview;
   const path = memberInbox(login) + '/' + v.id + (v.files ? '' : '.md');
   const remoteRef = 'refs/heads/' + branch;
@@ -42,6 +43,7 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
       blobs.push({ suffix: file.path ? '/' + file.path : '', mode: file.mode, oid });
     }
     async function verifyRemote(pr?: Pull) {
+      progress?.('正在核对已有投稿');
       let ref = remoteRef;
       if (pr) {
         ref = await github(v.repo, ['api', 'repos/' + v.repo + '/pulls/' + pr.number + '/commits?per_page=1', '--jq', '.[0].sha']);
@@ -50,14 +52,20 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
       await git(dir, ['fetch', '--depth=2', '--no-tags', 'origin', ref]);
       await verifyOriginal(dir, path, blobs);
     }
-    let pr = await findPull(v.repo,branch);
-    const remote = await git(dir, ['ls-remote','--refs','origin',remoteRef]);
+    progress?.('正在查询投稿 PR 和分支');
+    const [existing, refs] = await Promise.all([
+      findPull(v.repo, branch),
+      git(dir, ['ls-remote', '--symref', 'origin', 'HEAD', remoteRef]),
+    ]);
+    let pr = existing;
+    const remote = refs.split('\n').some(line => line.endsWith('\t' + remoteRef));
     if (pr || remote) {
       await verifyRemote(pr);
       if (pr) return pr;
     } else {
-      const base = await defaultHead(dir);
-      await git(dir, ['fetch','--no-tags','origin','refs/heads/' + base]);
+      progress?.('正在读取知识库');
+      const base = parseDefaultHead(refs);
+      await git(dir, ['fetch','--depth=1','--no-tags','origin','refs/heads/' + base]);
       if (await git(dir, ['ls-tree','FETCH_HEAD','--',path])) throw new Error('默认分支已使用该草稿标识。');
       await commitIdentity(dir,login);
       await git(dir, ['read-tree', 'FETCH_HEAD']);
@@ -66,6 +74,7 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
       }
       const tree = await git(dir, ['write-tree']);
       const commit = await git(dir, ['commit-tree', tree, '-p', 'FETCH_HEAD'], { input: '提交知识草稿：' + v.title + '\n' });
+      progress?.('正在推送草稿');
       try { await git(dir, ['push','--force-with-lease=' + remoteRef + ':','origin',commit + ':' + remoteRef]); }
       catch (e) {
         if (!await git(dir,['ls-remote','--refs','origin',remoteRef])) throw e;
@@ -74,7 +83,8 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
         if (pr) return pr;
       }
     }
-    const base = await defaultHead(dir);
+    const base = parseDefaultHead(refs);
+    progress?.('正在创建投稿 PR');
     try {
       const url = (await github(v.repo, ['pr','create','--base',base,'--head',branch,'--title',v.title.slice(0,240),'--body','来自成员确认的草稿 `' + path + '`。请在本 PR 整理并保留来源。','--label','superwiki-submission'])).trim();
       const number = Number(/\/pull\/(\d+)\/?$/.exec(url)?.[1]);
@@ -90,7 +100,7 @@ async function recoverOrCreate(selection: Awaited<ReturnType<typeof readSelectio
   });
 }
 
-export async function publish(input: Preview | string, file?: string): Promise<Submission> {
+export async function publish(input: Preview | string, file?: string, progress?: Progress): Promise<Submission> {
   const expected = typeof input === 'string' ? null : input;
   const project = await binding(typeof input === 'string' ? input : input.projectDir);
   const selected = typeof input === 'string' ? file : input.file;
@@ -119,13 +129,14 @@ export async function publish(input: Preview | string, file?: string): Promise<S
       throw new Error('草稿、Skill 或目标仓库已发生变化，请重新预览并确认。');
     const intentFile = await local(project, 'state/submissions',key + '.pending');
     const intent = await readJson<{branch:string; login:string; repo:string}>(intentFile);
+    progress?.('正在确认 GitHub 账号');
     const login = await currentLogin();
     if (path.inboxLogin && login.toLowerCase() !== path.inboxLogin)
       throw new Error('请使用此个人目录对应的 GitHub 账号投稿。');
     if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase())) throw new Error('请使用最初发布草稿的 GitHub 账号续办。');
     const branch = intent?.branch ?? 'submissions/' + login + '/' + v.id;
     await writeJson(intentFile,{ repo: project.repo, login, branch });
-    const pr = await recoverOrCreate(selection,branch,login);
+    const pr = await recoverOrCreate(selection,branch,login,progress);
     const result = { repo:v.repo,id:v.id,hash:v.hash,title:v.title,branch,number:pr.number,url:pr.url };
     await writeJson(recordFile,result);
     return result;

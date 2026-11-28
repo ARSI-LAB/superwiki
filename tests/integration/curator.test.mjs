@@ -55,6 +55,7 @@ async function fixture(t, seedWiki, submit) {
   g(work, ['push', 'origin', 'HEAD:' + branch]);
   const labels = [],
     comments = [],
+    assignmentEvents = [],
     assignments = [];
   const issue = {
     number: 6,
@@ -103,6 +104,9 @@ async function fixture(t, seedWiki, submit) {
     async comments() {
       return structuredClone(comments);
     },
+    async assignmentEvents() {
+      return structuredClone(assignmentEvents);
+    },
     async label(_n, label) {
       if (!labels.includes(label)) labels.push(label);
     },
@@ -123,6 +127,7 @@ async function fixture(t, seedWiki, submit) {
     async assign(n, name) {
       assignments.push(name);
       issue.assignees.push({ login: name });
+      assignmentEvents.unshift({ id: assignmentEvents.length + 1, action: 'assigned', login: name, at: new Date().toISOString() });
     },
     async merge(n, sha) {
       assert.equal(sha, g(repo, ['rev-parse', 'refs/heads/' + branch]));
@@ -223,12 +228,18 @@ test('同账号派单、Curator 自己的回执和后续成员回复各自去重
   ]);
   assert.equal(a.status, 'assigned');
   assert.equal(b.status, 'assigned');
+  assert.equal(a.assignments[0].login, 'demo');
+  assert.deepEqual(b.assignments, a.assignments);
   assert.deepEqual(f.assignments, ['demo']);
   assert.equal(f.comments.length, 1);
   await f.host.comment(6, '日志显示本地运行正常，排除磁盘问题。');
   const r = await processItem(slug, 'bounty', 6, f.opts);
   assert.equal(r.status, 'reviewed');
-  await processItem(slug, 'bounty', 6, f.opts);
+  assert.deepEqual(r.assignments, a.assignments);
+  await f.host.assign(6, 'another-member');
+  const reassigned = await processItem(slug, 'bounty', 6, f.opts);
+  assert.deepEqual(reassigned.assignments.map(event => event.login), ['another-member', 'demo']);
+  assert.equal(reassigned.at, r.at);
   assert.equal(f.comments.length, 3);
   assert.equal(f.state.bountyCount, 2);
 });
@@ -315,6 +326,7 @@ test('两个入口并发启动时复用同一后台 PID，关闭发起者后轮�
         ...process.env,
         PATH: bin + (process.platform === 'win32' ? ';' : ':') + process.env.PATH,
         SUPERWIKI_CURATOR_ENTRY: entry,
+        SUPERWIKI_CURATOR_INTERVAL_MS: '1000',
       },
     },
   );
@@ -331,6 +343,7 @@ test('两个入口并发启动时复用同一后台 PID，关闭发起者后轮�
   }
   assert.ok(current.lastPollAt);
   assert.equal(current.running, true);
+  assert.equal(current.pollIntervalMs, 200);
   assert.equal(current.lastError, undefined);
   assert.match(await readFile(join(stateDir, slug, 'process.lock'), 'utf8'), new RegExp('"pid":' + pid));
 });

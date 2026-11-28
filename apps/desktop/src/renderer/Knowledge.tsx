@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
+import { useLoaderData, useNavigate } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
 import { Button, CopyPrompt, Empty, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
@@ -105,9 +105,10 @@ function ArticleBody({
 }
 export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
-  const { tools, run, report, reader } = useWorkbench();
+  const { tools, run, report, reader, home } = useWorkbench();
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const [justJoined, setJustJoined] = useState(() => !!home.project && sessionStorage.getItem('joinedProject') === home.project.dir);
+  useEffect(() => { sessionStorage.removeItem('joinedProject'); }, []);
   const [query, setQuery] = useState('');
   const [selected, select] = useState(reader.current.article);
   const [resultPath, setResultPath] = useState('');
@@ -266,14 +267,14 @@ export function Knowledge() {
           </div>
         </Heading>
       </div>
-      {state?.justJoined && (
+      {justJoined && (
         <section className="first-lookup" aria-label="首次查阅团队经验">
           <h2>已加入 {snapshot.repo}</h2>
           <p>在当前项目的 Agent 会话中交代任务后，试试这句提示词。</p>
           <blockquote>{lookupPrompt}</blockquote>
           <div className="actions">
             <CopyPrompt text={lookupPrompt} />
-            <Button kind="link" action={() => void navigate('/knowledge', { replace: true })}>收起</Button>
+            <Button kind="link" action={() => setJustJoined(false)}>收起</Button>
           </div>
         </section>
       )}

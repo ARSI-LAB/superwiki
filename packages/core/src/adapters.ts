@@ -72,7 +72,10 @@ export function memberPrompt(repo: string, guide = process.env.SUPERWIKI_INSTALL
 }
 
 export async function defaultHead(cwd: string, remote = 'origin') {
-  const lines = await git(cwd, ['ls-remote', '--symref', remote, 'HEAD']);
+  return parseDefaultHead(await git(cwd, ['ls-remote', '--symref', remote, 'HEAD']));
+}
+
+export function parseDefaultHead(lines: string) {
   const branch = /^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(lines)?.[1];
   if (!branch) throw new Error('无法识别 Wiki 默认分支，请先初始化空知识库。');
   return branch;

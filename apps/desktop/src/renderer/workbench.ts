@@ -1,7 +1,11 @@
 import { createContext, useContext, type RefObject } from 'react';
-import type { Workspace } from '../shared';
+import type { ShareStatus, Workspace } from '../shared';
+
+import type { useInbox } from './inbox';
 
 export interface Workbench {
+  shares: ShareStatus[];
+  inbox: ReturnType<typeof useInbox>;
   home: Workspace;
   busy: boolean;
   error: string;

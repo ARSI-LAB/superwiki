@@ -72,13 +72,19 @@ export async function projectRoot(cwd: string) {
 }
 
 export const skillRelative = '.agents/skills/superwiki/SKILL.md';
-export async function binding(cwd: string): Promise<Project> {
+export async function findBinding(cwd: string): Promise<Project | null> {
   const projectDir = await projectRoot(cwd);
   const config = await readJson<{ formatVersion?: number; repo?: string; memberLogin?: string }>(await checked(projectDir, '.superwiki/config.json'));
-  if (!config) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki join。');
+  if (!config) return null;
   if (config.formatVersion !== 1 || !config.repo) throw new Error('不支持本地项目配置，需要 formatVersion 1。');
   if (config.memberLogin && !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin)) throw new Error('无效的本地成员账号。');
   return { projectDir, memberLogin: config.memberLogin, repo: repoSlug(config.repo), formatVersion: 1, skillPath: join(projectDir, skillRelative) };
+}
+
+export async function binding(cwd: string): Promise<Project> {
+  const project = await findBinding(cwd);
+  if (!project) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki join。');
+  return project;
 }
 
 export function local(p: Pick<Project,'projectDir'>, ...paths: string[]) {

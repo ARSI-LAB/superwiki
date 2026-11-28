@@ -2,16 +2,16 @@ import type { draftsLoader } from './loaders';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { api, errorText } from './model';
-import { Button, CopyPrompt, Empty, External, Heading, Modal, Refresh } from './ui';
+import { Button, CopyPrompt, Empty, Heading, Modal, Refresh } from './ui';
 import { useWorkbench } from './workbench';
 
 type Draft = Awaited<ReturnType<typeof api.draft>>;
 type Preview = Awaited<ReturnType<typeof api.preview>>;
-type Receipt = Awaited<ReturnType<typeof api.publish>>;
 const experiencePrompt = '请用 SuperWiki 整理刚完成的这次任务。本次会话实际验证了什么？如果缺少验证结果，告诉我还需要哪项观察，先不用建草稿。\n\n有可复用的发现时，把适用条件、做法和实测结果保存为当前项目的本地草稿，省略凭据和私人信息。如果本次任务已有草稿，请沿用它并保留我的编辑。完成后告诉我标题和保存路径，并提醒我到「待分享」点刷新，预览后确认分享。';
 
 function Editor({ draft }: { draft: Draft }) {
-  const { busy, run, report, save } = useWorkbench();
+  const { busy, run, report, save, shares } = useWorkbench();
+  const publishing = shares.some(s => s.file === draft.file && !s.error && !s.result);
   const navigate = useNavigate();
   const location = useLocation();
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -78,16 +78,17 @@ function Editor({ draft }: { draft: Draft }) {
         <span className={conflict ? 'meta warning' : 'meta'} id="save-status" role="status">
           {status}
         </span>
-        <Button kind="primary" action={() => run(async () => setPreview(await api.preview(draft.file)))}>
-          预览分享
-        </Button>
+        <button type="button" className="primary" disabled={publishing || busy}
+          onClick={() => run(async () => setPreview(await api.preview(draft.file)))}>
+          {publishing ? '正在投稿…' : '预览分享'}
+        </button>
       </div>
       <textarea
         ref={editor}
         className="draft-editor"
         aria-label="草稿正文"
         spellCheck={false}
-        readOnly={busy}
+        readOnly={busy || publishing}
         defaultValue={draft.body}
         onChange={() => {
           setStatus('正在保存…');
@@ -114,20 +115,25 @@ function Editor({ draft }: { draft: Draft }) {
         <Modal
           title="确认分享草稿"
           close={() => setPreview(null)}
+          preventCancel={busy}
           actions={
             <>
-              <Button action={() => setPreview(null)}>继续编辑</Button>
-              <Button
-                kind="primary"
-                action={() =>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
+                继续编辑
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() =>
                   run(async () => {
-                    const receipt = await api.publish(preview.token);
-                    await navigate('/drafts', { state: { receipt } });
+                    await api.startShare(preview.token);
+                    setPreview(null);
                   })
                 }
               >
                 确认分享并提交 PR
-              </Button>
+              </button>
             </>
           }
         >
@@ -152,17 +158,22 @@ function Editor({ draft }: { draft: Draft }) {
   );
 }
 export function Drafts() {
-  const { drafts, draft } = useLoaderData<typeof draftsLoader>();
+  const loaded = useLoaderData<typeof draftsLoader>();
   const location = useLocation();
-  const { go, home } = useWorkbench();
-  const [dismissed, setDismissed] = useState('');
+  const { go, home, run, shares } = useWorkbench();
+  const drafts = loaded.drafts.filter(item => !shares.some(s => s.file === item.file && s.result));
+  const draft = drafts.find(item => item.file === loaded.draft?.file) ?? drafts[0];
+  const navigate = useNavigate();
   const [showPrompt, setShowPrompt] = useState(false);
-  const receipt: Receipt | undefined = location.state?.receipt;
   return (
     <>
       <Heading title="待分享" desc="内容保存在本地项目，确认分享后才会提交到团队知识库。">
         <div className="actions">
           <Button kind={draft ? 'secondary' : 'primary'} action={() => setShowPrompt(true)}>让 Agent 整理本次经验</Button>
+          <Button action={() => run(async () => {
+            const file = await api.createExampleDraft();
+            await navigate('/drafts?file=' + encodeURIComponent(file));
+          })}>生成示例经验</Button>
           <Refresh to={'/drafts' + location.search} />
         </div>
       </Heading>
@@ -184,7 +195,7 @@ export function Drafts() {
               </button>
             ))}
           </section>
-          <Editor key={location.key} draft={draft} />
+          <Editor key={location.key + draft.file} draft={draft} />
         </div>
       ) : (
         <Empty icon="drafts" title="还没有待分享的内容" hint="刚解决了一个问题？让 Agent 把验证过的做法写下来，你可以在这里修改、预览，再分享给同事。" />
@@ -203,24 +214,6 @@ export function Drafts() {
           <p>把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Agent 会话。</p>
           <textarea className="member-prompt" aria-label="整理经验提示词" readOnly value={experiencePrompt} />
           <p>Agent 保存后，回到「待分享」点「刷新」，选择对应标题，再点「预览分享」。</p>
-        </Modal>
-      )}
-      {receipt && dismissed !== location.key && (
-        <Modal
-          title="投稿已提交"
-          close={() => setDismissed(location.key)}
-          actions={
-            <>
-              <Button action={() => go('/submissions?item=' + receipt.number)}>查看我的投稿</Button>
-              <External kind="primary" url={receipt.url}>
-                打开投稿 PR
-              </External>
-            </>
-          }
-        >
-          <p>
-            已在 {home.team?.repo} 创建或找到投稿 PR #{receipt.number}。
-          </p>
         </Modal>
       )}
     </>

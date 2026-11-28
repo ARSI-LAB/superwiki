@@ -157,7 +157,9 @@ export async function exerciseDesktop(action, opts) {
         output.body = edited;
         await shoot('draft-preview');
         await dialog.getByRole('button', { name: '确认分享并提交 PR' }).click();
-        await page.getByRole('heading', { name: '投稿已提交' }).waitFor({ timeout: 120_000 });
+        const receipt = page.getByRole('button', { name: /^已提交 PR #/ });
+        await receipt.waitFor({ timeout: 120_000 });
+        await receipt.click();
         output.url = await button('打开投稿 PR').getAttribute('data-value');
         assert.match(output.url, /\/pull\/\d+$/);
         await shoot('draft-submitted');
@@ -166,6 +168,7 @@ export async function exerciseDesktop(action, opts) {
         await button(section).click();
         await waitHeading(section);
         await finish();
+        await page.getByText('正在刷新列表…', { exact: true }).waitFor({ state: 'hidden', timeout: 120_000 });
         if (opts.number) {
           const pattern = new RegExp(
             (action === 'bounty' ? '团队提问' : '投稿 PR') + ' #' + Number(opts.number) + '(?!\\d)'

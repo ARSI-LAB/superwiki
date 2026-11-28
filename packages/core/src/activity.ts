@@ -10,7 +10,7 @@ export interface ActivityItem {
   author?: string; body?: string; curatorReply?: string; files?: string[];
   authoredByMe?: boolean; assignedToMe?: boolean; myAction?: string;
 }
-export interface Activity { items: ActivityItem[]; refreshedAt: string | null; stale: boolean; error?: string }
+export interface Activity { login?: string; items: ActivityItem[]; refreshedAt: string | null; stale: boolean; error?: string }
 interface Comment { body: string; authorAssociation?: string; author?: { login: string } | null }
 interface Fields {
   number: number; url: string; title: string; state: string; updatedAt: string; labels: {name:string}[]; comments: Comment[];
@@ -147,6 +147,23 @@ export async function listReviews(repo: string) {
   return { items, limited: prs.length === listLimit };
 }
 
+type StoredActivity = Activity & { repo: string; login: string };
+
+async function readActivityFile(file: string) {
+  const data = await readJson<StoredActivity>(file).catch(error => {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  });
+  return data && typeof data.login === 'string' && Array.isArray(data.items) ? data : null;
+}
+
+export async function readCachedActivity(projectDir: string): Promise<Activity | null> {
+  const p = await binding(projectDir);
+  const saved = await readActivityFile(await local(p, 'state/activity.json'));
+  if (!saved || saved.repo !== p.repo || (p.memberLogin && !isUser(saved.login, p.memberLogin))) return null;
+  return { login: saved.login, items: saved.items, refreshedAt: saved.refreshedAt, stale: false };
+}
+
 export async function listActivity(projectDir: string): Promise<Activity> {
   const p = await binding(projectDir);
   const cache = await local(p,'state/activity.json');
@@ -177,17 +194,17 @@ export async function listActivity(projectDir: string): Promise<Activity> {
     const items = [...pulls.filter(isSubmission).map(pr =>
       submission(p.repo,pr,mine.find(r => r.number === pr.number),isUser(pr.author?.login, account))),
       ...Array.from(issues.values(), issue => bounty(issue, account))].sort(byUpdated);
-    const result: Activity = { items, stale:false, refreshedAt:new Date().toISOString() };
+    const result: Activity = { login: account, items, stale:false, refreshedAt:new Date().toISOString() };
     await writeJson(cache,{ ...result, repo:p.repo, login });
     return result;
   } catch (e) {
-    const prev = await readJson<Activity & {repo:string;login:string}>(cache);
+    const prev = await readActivityFile(cache);
     const account = login ?? p.memberLogin ?? prev?.login;
     const valid = prev?.repo === p.repo && account && isUser(prev.login, account) ? prev : null;
     const items: ActivityItem[] = [...(valid?.items || [])];
     for (const r of memberRecords(account)) {
       if (!items.some(i => i.kind === 'submission' && i.number === r.number)) items.push({kind:'submission',number:r.number,title:r.title,url:r.url,state:'unknown',next:'打开投稿 PR 核实当前状态。',draftId:r.id});
     }
-    return { items, refreshedAt:valid?.refreshedAt ?? null, stale:true, error:e instanceof Error ? e.message : String(e) };
+    return { login: account, items, refreshedAt:valid?.refreshedAt ?? null, stale:true, error:e instanceof Error ? e.message : String(e) };
   }
 }

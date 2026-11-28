@@ -6,6 +6,12 @@ import { randomUUID, createHash } from 'node:crypto';
 import type { Mode, PublicConfig } from './config.js';
 
 export type Kind = 'submission' | 'bounty';
+export interface AssignmentEvent {
+  id: number;
+  action: 'assigned' | 'unassigned';
+  login: string;
+  at: string;
+}
 export interface Result {
   kind: Kind;
   number: number;
@@ -13,6 +19,7 @@ export interface Result {
   summary: string;
   url: string;
   entryUrl?: string;
+  assignments?: AssignmentEvent[];
   at: string;
 }
 export interface Status {
@@ -22,6 +29,8 @@ export interface Status {
   startedAt?: string;
   config: PublicConfig;
   activeMode?: Mode;
+  /** Effective worker interval, or the interval a new polling worker would use. */
+  pollIntervalMs?: number;
   listenPort?: number;
   delivery?: Delivery;
   lastPollAt?: string;
