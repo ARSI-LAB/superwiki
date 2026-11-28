@@ -1,4 +1,4 @@
-import { chmod, cp, mkdir, copyFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, copyFile, rm } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -11,6 +11,7 @@ await build({
   outdir:out, platform:'node', target:'node24', format:'esm', bundle:true,
   banner:{js:'#!/usr/bin/env node'}
 })
+await rm(path.join(out,'assets'), {recursive:true, force:true})
 for (const name of ['curator','skills/superwiki','wiki-template']) {
   await cp(path.join(root,'assets',name), path.join(out,'assets',name), {recursive:true})
 }

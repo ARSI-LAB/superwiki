@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -7,10 +7,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import * as core from '@superwiki/core';
 import { startCurator, curatorStatus } from '@superwiki/curator';
-import type { PublishedPreview, WorkspaceHistory } from '../shared.js';
+import type { PublishedPreview } from '../shared.js';
+import { readSettings, type Settings } from './settings.js';
 
 const dist = path.dirname(fileURLToPath(import.meta.url));
-const page = path.join(dist, 'renderer', 'index.html');
+const page = path.join(dist, '../renderer', 'index.html');
+const devServer = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
+  ? new URL(process.env.ELECTRON_RENDERER_URL) : null;
+if (devServer && (devServer.protocol !== 'http:' || devServer.hostname !== '127.0.0.1'))
+  throw Error('开发窗口只允许连接本机 Vite 服务。');
+const pageUrl = devServer?.href ?? pathToFileURL(page).href;
 process.env.SUPERWIKI_ASSETS_DIR ??= path.join(dist, 'assets');
 process.env.SUPERWIKI_CURATOR_ENTRY ??= path.join(dist, 'curator.mjs');
 if (process.env.SUPERWIKI_DESKTOP_DATA)
@@ -44,69 +50,84 @@ if (process.platform === 'darwin') {
   }
 }
 
-interface Settings extends WorkspaceHistory {
-  notified: string[];
-}
 const storeFile = path.join(app.getPath('userData'), 'workspaces.json');
-let settings: Settings = {
-  projects: [],
-  teams: [],
-  activeProject: null,
-  activeTeam: null,
-  notified: []
-};
-let writer = Promise.resolve();
+let settings: Settings = { project: null, team: null, adminMode: false, notified: [] };
+let pendingSettings = Promise.resolve();
 let window: BrowserWindow | null = null;
 let guardClose = false;
 const previews = new Map<string, PublishedPreview>();
 
-async function persist() {
-  const content = JSON.stringify(settings, null, 2);
-  const save = writer.then(async () => {
-    await mkdir(path.dirname(storeFile), { recursive: true });
-    const temp = storeFile + '.' + randomUUID();
-    await writeFile(temp, content, { mode: 0o600 });
-    await rename(temp, storeFile);
-  });
-  writer = save.catch(() => {});
-  await save;
-}
-function current() {
-  if (!settings.activeProject) throw Error('请先选择本地代码项目。');
-  return settings.activeProject;
-}
-function allowedTeam(repo: string) {
-  if (!settings.teams.some((t) => t.repo === repo) && !settings.projects.some((p) => p.repo === repo))
-    throw Error('请先创建或加入这个团队知识库。');
-  return repo;
-}
-async function rememberTeam(result: { repo: string; prompt: string; url: string }) {
-  settings.teams = [result, ...settings.teams.filter((t) => t.repo !== result.repo)];
-  settings.activeTeam = result.repo;
-  settings.activeProject = null;
-  previews.clear();
-  await persist();
+function withSettings<T>(action: () => Promise<T>): Promise<T> {
+  const result = pendingSettings.then(action);
+  pendingSettings = result.then(() => {}, () => {});
   return result;
 }
-async function getActivity(notify: boolean) {
+async function persist(next: Settings) {
+  await mkdir(path.dirname(storeFile), { recursive: true });
+  const temp = storeFile + '.' + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600, flag: 'wx' });
+    await rename(temp, storeFile);
+    settings = next;
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+function current() {
+  if (!settings.project) throw Error('请先加入本地代码项目。');
+  return settings.project.dir;
+}
+function configuredRepo(input: string) {
+  const repo = core.repoSlug(input);
+  if (settings.team && settings.team.repo.toLowerCase() !== repo.toLowerCase())
+    throw Error('工作台已绑定团队知识库 ' + settings.team.repo + '，只能使用当前项目。');
+  return settings.team?.repo ?? repo;
+}
+function allowedTeam(input: string) {
+  if (!settings.team) throw Error('请先创建或加入团队知识库。');
+  return configuredRepo(input);
+}
+async function currentPrompt() {
+  if (!settings.team) throw Error('请先创建或加入团队知识库。');
+  return settings.team.prompt ??
+    (settings.project ? core.projectPrompt(settings.project.dir) : core.memberPrompt(settings.team.repo));
+}
+async function rememberTeam(result: { repo: string; prompt: string; url: string }) {
+  await persist({ ...settings, team: { repo: result.repo, prompt: result.prompt } });
+  return result;
+}
+let pendingActivity: ReturnType<typeof core.listActivity> | undefined;
+function getActivity() {
+  pendingActivity ??= refreshActivity().finally(() => { pendingActivity = undefined; });
+  return pendingActivity;
+}
+async function refreshActivity() {
   const dir = current();
   const result = await core.listActivity(dir);
-  if (result.stale || settings.activeProject !== dir) return result;
-  const repo = settings.projects.find((p) => p.dir === dir)?.repo;
-  for (const item of result.items) {
-    if (item.kind !== 'bounty' || item.state === 'closed') continue;
-    const key = repo + '#' + item.number;
-    if (settings.notified.includes(key)) continue;
-    settings.notified.push(key);
-    if (notify && Notification.isSupported()) {
+  if (window && !window.webContents.isDestroyed()) {
+    window.webContents.send('superwiki:tasks-updated', result.items.filter(item => item.myAction).length, result.stale);
+  }
+  if (result.stale) return result;
+  await withSettings(async () => {
+    if (settings.project?.dir !== dir) return;
+    const repo = settings.project.repo;
+    const assigned = result.items.filter((item) =>
+      item.kind === 'bounty' && item.assignedToMe && item.myAction &&
+      ['assigned', 'maintainer'].includes(item.state) &&
+      !settings.notified.includes(repo + '#' + item.number)
+    );
+    if (!assigned.length) return;
+    const notified = [...settings.notified, ...assigned.map((item) => repo + '#' + item.number)];
+    await persist({ ...settings, notified });
+    if (!Notification.isSupported()) return;
+    for (const item of assigned) {
       const message = new Notification({ title: '有新 Bounty 分派给你', body: item.title });
       message.on('click', () => {
         void shell.openExternal(githubUrl(item.url));
       });
       message.show();
     }
-  }
-  await persist();
+  });
   return result;
 }
 function githubUrl(value: string) {
@@ -127,19 +148,14 @@ function bind(name: string, fn: (...args: any[]) => unknown) {
       !window ||
       event.sender !== window.webContents ||
       event.senderFrame !== window.webContents.mainFrame ||
-      event.senderFrame.url !== pathToFileURL(page).href
+      event.senderFrame.url !== pageUrl
     )
       throw Error('未知页面。');
     return fn(...args);
   });
 }
 function register() {
-  bind('home', () => ({
-    projects: settings.projects,
-    teams: settings.teams,
-    activeProject: settings.activeProject,
-    activeTeam: settings.activeTeam
-  }));
+  bind('home', () => ({ project: settings.project, team: settings.team, adminMode: settings.adminMode }));
   bind('login', core.currentLogin);
   bind('choose-directory', async () => {
     if (!window) return null;
@@ -149,43 +165,36 @@ function register() {
     });
     return result.canceled ? null : result.filePaths[0];
   });
-  bind('create', async (owner, name, visibility) => {
+  bind('create', (owner, name, visibility) => withSettings(async () => {
+    if (settings.team) throw Error('工作台已绑定团队知识库 ' + settings.team.repo + '。');
     if (
       ![owner, name].every((v) => typeof v === 'string' && /^[a-z\d][a-z\d._-]*$/i.test(v)) ||
       !['private', 'public'].includes(visibility)
     )
       throw Error('请填写有效的 GitHub 账号或组织、仓库名及可见性。');
     return rememberTeam(await core.createWiki(owner + '/' + name, visibility));
-  });
-  bind('initialize', async (repo) => rememberTeam(await core.init(repo)));
-  bind('join', async (dir, repo) => {
+  }));
+  bind('initialize', (input) => withSettings(async () => {
+    const repo = configuredRepo(input);
+    if (settings.team) return { repo, url: core.repoURL(repo), prompt: await currentPrompt() };
+    return rememberTeam(await core.init(repo));
+  }));
+  bind('join', (dir, input) => withSettings(async () => {
+    const repo = configuredRepo(input);
     if (typeof dir !== 'string' || !path.isAbsolute(dir)) throw Error('请选择本地代码项目的绝对路径。');
+    if (settings.project) {
+      const root = await realpath(await core.git(dir, ['rev-parse', '--show-toplevel']));
+      if (root !== settings.project.dir)
+        throw Error('工作台已绑定本地项目 ' + settings.project.dir + '，只能使用当前项目。');
+    }
     const result = await core.join(dir, repo);
-    settings.projects = [
-      { dir: result.projectDir, repo: result.repo },
-      ...settings.projects.filter((p) => p.dir !== result.projectDir)
-    ];
-    settings.activeProject = result.projectDir;
-    settings.activeTeam = result.repo;
-    previews.clear();
-    await persist();
+    await persist({
+      ...settings,
+      project: { dir: result.projectDir, repo: result.repo },
+      team: { ...settings.team, repo: result.repo }
+    });
     return result;
-  });
-  bind('select', async (dir) => {
-    if (!settings.projects.some((p) => p.dir === dir)) throw Error('请先加入该项目。');
-    const result = await core.getProject(dir);
-    settings.activeProject = dir;
-    settings.activeTeam = result.repo;
-    previews.clear();
-    await persist();
-    return result;
-  });
-  bind('select-team', async (repo) => {
-    settings.activeTeam = allowedTeam(repo);
-    settings.activeProject = null;
-    previews.clear();
-    await persist();
-  });
+  }));
   bind('project', () => core.getProject(current()));
   bind('drafts', () => core.listDrafts(current()));
   bind('draft', (file) => core.readDraft(current(), file));
@@ -212,18 +221,22 @@ function register() {
   });
   bind('sync', () => core.sync(current()));
   bind('knowledge', (query) => core.listKnowledge(current(), query));
-  bind('activity', () => getActivity(true));
+  bind('wiki-editor', () => core.wikiEditor(current()));
+  bind('wiki-file', (revision, path) => core.wikiFile(current(), revision, path));
+  bind('wiki-change', (revision, change) => core.changeWikiFile(current(), revision, change));
+  bind('wiki-diff', (revision) => core.wikiDiff(current(), revision));
+  bind('wiki-publish', (revision, title, target) => core.publishWikiEdit(current(), revision, title, target));
+  bind('activity', getActivity);
+  bind('create-bounty', (draft) => core.createBounty(current(), draft));
+  bind('bounties', () => core.listBounties(current()));
+  bind('set-admin-mode', (enabled) => withSettings(async () => {
+    if (!settings.team || typeof enabled !== 'boolean') throw Error('请在已绑定的团队知识库中切换管理员模式。');
+    await persist({ ...settings, adminMode: enabled });
+  }));
+  bind('reviews', () => core.listReviews(allowedTeam(settings.team?.repo ?? '')));
   bind('start', (repo) => startCurator(allowedTeam(repo)));
   bind('status', (repo) => curatorStatus(allowedTeam(repo)));
-  bind('copy-prompt', async (repo) => {
-    allowedTeam(repo);
-    const initialized = settings.teams.find((item) => item.repo === repo);
-    const project = settings.projects.find((item) => item.repo === repo);
-    const prompt =
-      initialized?.prompt ||
-      (project ? await core.projectPrompt(project.dir) : core.memberPrompt(repo));
-    clipboard.writeText(prompt);
-  });
+  bind('member-prompt', currentPrompt);
   bind('copy-draft-text', (body: string) => clipboard.writeText(body));
   bind('open', (url) => shell.openExternal(githubUrl(url)));
   bind('enable-close-guard', () => {
@@ -244,7 +257,7 @@ async function createWindow() {
     backgroundColor: '#fbfcfc',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
-      preload: path.join(dist, 'preload.cjs'),
+      preload: path.join(dist, '../preload/preload.cjs'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
@@ -252,8 +265,10 @@ async function createWindow() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
-    if (url !== pathToFileURL(page).href) event.preventDefault();
+    if (url !== pageUrl) event.preventDefault();
   });
+  // A full reload discards the previous document's close listener.
+  window.webContents.on('did-navigate', () => { guardClose = false; });
   window.on('close', (event) => {
     if (guardClose && !window?.webContents.isCrashed()) {
       event.preventDefault();
@@ -264,7 +279,7 @@ async function createWindow() {
     guardClose = false;
     window = null;
   });
-  await window.loadFile(page);
+  await window.loadURL(pageUrl);
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -274,19 +289,22 @@ else {
   });
   app.whenReady().then(async () => {
     try {
-      const file = JSON.parse(await readFile(storeFile, 'utf8'));
-      settings = { ...settings, ...file };
+      settings = readSettings(JSON.parse(await readFile(storeFile, 'utf8')));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error('无法读取工作台历史', err);
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        dialog.showErrorBox('无法读取工作台配置', storeFile + '\n' + String(err));
+        app.quit();
+        return;
+      }
     }
     register();
     await createWindow();
     let polling = false;
     setInterval(async () => {
-      if (!settings.activeProject || polling) return;
+      if (!settings.project || polling) return;
       polling = true;
       try {
-        await getActivity(true);
+        await getActivity();
       } catch {
         /* Activity view shows refresh failures. */
       } finally {

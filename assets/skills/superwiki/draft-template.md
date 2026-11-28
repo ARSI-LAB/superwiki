@@ -1,17 +1,17 @@
-# 经验标题
+# Experience title
 
-## 适用条件
+## When to use it
 
-哪些现场事实说明该做法适用？
+Describe the conditions you verified.
 
-## 做法
+## What worked
 
-记录已验证的决定和操作。
+Record the decision or procedure.
 
-## 验证依据
+## Evidence
 
-列出可分享的观测、结果和适用范围。
+Describe how you checked the result.
 
-## 建议归类
+## Suggested location
 
-可选。更正已有知识时，链接到原条目或投稿 PR。
+Optionally link an existing wiki entry or the original submission.

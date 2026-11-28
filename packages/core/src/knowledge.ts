@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
 import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
-import { binding, checked, local, locked, readJson, sha, writeJson, type Project } from './local.js';
+import { binding, checked, local, locked, maybeRead, readJson, sha, writeJson, type Project } from './local.js';
+
+import { isMemberInbox, validWikiSegment } from './wiki-format.js';
 
 export interface Snapshot { repo: string; commit: string; root: string; syncedAt: string; stale: boolean }
 async function cachedUnderLock(p: Project): Promise<Snapshot | null> {
@@ -33,7 +35,12 @@ export async function mirror(p: Project) {
   if (await git(target, ['rev-parse', '--show-toplevel']) !== target) throw new Error('本地 Wiki 检出无效。');
   const remotes = (await git(target, ['remote'])).split('\n');
   if (remotes.includes('origin')) {
-    if (repoSlug(await git(target, ['config', '--get', 'remote.origin.url'])).toLowerCase() !== p.repo.toLowerCase()) throw new Error('本地 Wiki 检出的远端与项目绑定不符。');
+    const origin = repoSlug(await git(target, ['config', '--get', 'remote.origin.url']));
+    if (origin.toLowerCase() !== p.repo.toLowerCase()) {
+      if (await maybeRead(await local(p, 'config.json'))) throw new Error('本地 Wiki 检出的远端与项目绑定不符。');
+      // An interrupted first join can leave an origin before it creates a binding.
+      await git(target, ['remote', 'set-url', 'origin', repoURL(p.repo) + '.git']);
+    }
   } else await git(target, ['remote', 'add', 'origin', repoURL(p.repo) + '.git']);
   return target;
 }
@@ -48,30 +55,35 @@ export async function checkFormat(checkout: string, ref: string) {
   if (version !== 1) throw new Error('此 Wiki 的 formatVersion 为 ' + String(version) + '，当前客户端仅支持版本 1。');
 }
 
-async function readTree(checkout: string, commit: string) {
-  const files = new Map<string,string>();
+interface WikiBlob { oid: string; executable: boolean }
+
+export class InvalidWikiTree extends Error {}
+
+export async function readWikiTree(checkout: string, commit: string) {
+  const files = new Map<string,WikiBlob>();
   const entries = (await gitBytes(checkout, ['ls-tree', '-rz', commit, '--', 'wiki'])).toString().split('\0').filter(Boolean);
   const keys = new Map<string,string>();
   for (const entry of entries) {
+    if (isMemberInbox(entry.slice(entry.indexOf('\t') + 1))) continue;
     const match = /^100(?:644|755) blob ([a-f0-9]{40,64})\t(wiki\/.+)$/s.exec(entry);
-    if (!match) throw new Error('正式知识只支持普通文件。');
+    if (!match) throw new InvalidWikiTree('正式知识只支持普通文件。');
     const name = match[2]!;
     const parts = name.split('/');
     for (let i = 0; i < parts.length; i++) {
       const segment = parts[i]!;
-      if (!segment || /[\\:\x00-\x1f<>|?*"]|[. ]$/.test(segment) || /^(?:\.git|con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(segment)) throw new Error('知识库含无效路径。');
+      if (!validWikiSegment(segment)) throw new InvalidWikiTree('知识库含无效路径：' + name);
       const prefix = parts.slice(0, i + 1).join('/');
       const key = prefix.normalize('NFC').toLowerCase();
-      if (keys.has(key) && keys.get(key) !== prefix) throw new Error('知识库路径存在大小写冲突。');
+      if (keys.has(key) && keys.get(key) !== prefix) throw new InvalidWikiTree('知识库路径存在大小写或 Unicode 规范化冲突：' + keys.get(key) + ' / ' + prefix);
       keys.set(key, prefix);
     }
-    files.set(name, match[1]!);
+    files.set(name, { oid: match[1]!, executable: entry.startsWith('100755 ') });
   }
-  if (!files.has('wiki/index.md')) throw new Error('知识库缺少 wiki/index.md。');
+  if (!files.has('wiki/index.md')) throw new InvalidWikiTree('知识库缺少 wiki/index.md。');
   return files;
 }
 
-async function matchesTree(destination: string, files: Map<string,string>) {
+async function matchesTree(destination: string, files: Map<string,WikiBlob>) {
   let found = 0;
   async function walk(dir: string, prefix: string): Promise<boolean> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -82,10 +94,11 @@ async function matchesTree(destination: string, files: Map<string,string>) {
       } else {
         const expected = files.get(name);
         if (!entry.isFile() || !expected) return false;
+        if (process.platform !== 'win32' && Boolean((await lstat(path)).mode & 0o100) !== expected.executable) return false;
         const data = await readFile(path);
-        const actual = createHash(expected.length === 40 ? 'sha1' : 'sha256')
+        const actual = createHash(expected.oid.length === 40 ? 'sha1' : 'sha256')
           .update('blob ' + data.length + '\0').update(data).digest('hex');
-        if (actual !== expected) return false;
+        if (actual !== expected.oid) return false;
         found++;
       }
     }
@@ -102,17 +115,17 @@ async function matchesTree(destination: string, files: Map<string,string>) {
 }
 
 async function materialize(checkout: string, commit: string, cache: string) {
-  const files = await readTree(checkout, commit);
+  const files = await readWikiTree(checkout, commit);
   const destination = join(cache, commit);
   if (await matchesTree(destination, files)) return;
   const stage = await mkdtemp(join(cache, '.snapshot-'));
   const backup = join(cache, '.replaced-' + randomUUID());
   let moved = false;
   try {
-    for (const [name, oid] of files) {
+    for (const [name, blob] of files) {
       const file = join(stage, ...name.split('/'));
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, await gitBytes(checkout, ['cat-file','blob',oid]), { flag: 'wx' });
+      await writeFile(file, await gitBytes(checkout, ['cat-file','blob',blob.oid]), { flag: 'wx', mode: blob.executable ? 0o755 : 0o644 });
     }
     // The replacement is fully staged before moving the incomplete copy aside.
     try { await rename(destination, backup); moved = true; }
@@ -154,7 +167,7 @@ export async function syncBound(p: Project) {
 export async function sync(projectDir: string) { return syncBound(await binding(projectDir)); }
 export async function getProject(projectDir: string) {
   const p = await binding(projectDir);
-  return { ...p, snapshot: await cached(p) };
+  return { ...p, memberDir: p.memberLogin ? await local(p, 'members', p.memberLogin) : undefined, snapshot: await cached(p) };
 }
 
 export async function listKnowledge(projectDir: string, query = '') {

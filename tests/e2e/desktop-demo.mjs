@@ -1,11 +1,12 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { repoSlug } from '../../packages/core/dist/index.js';
 
 const workspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const desktop = path.join(workspace, 'apps/desktop');
@@ -47,26 +48,29 @@ export async function exerciseDesktop(action, opts) {
   const finish = async () => {
     await page.locator('#loading').waitFor({ state: 'hidden', timeout: 120_000 });
   };
+  const openCurator = async () => {
+    const mode = button('管理员模式');
+    if (await mode.getAttribute('aria-pressed') !== 'true') await mode.click();
+    await button('Curator').click();
+    await finish();
+  };
   const form = async (name) => {
-    if (await button('切换项目').isVisible()) await button('切换项目').click();
-    // Welcome button's accessible name includes its description.
-    const b = page.getByRole('button', { name: new RegExp('^' + name) });
-    await b.first().click();
+    const entry = page.getByRole('button', { name: new RegExp('^' + name) });
+    if (!await entry.isVisible()) throw Error('当前工作台已经配置。请为其他演示成员指定独立的 --data 目录。');
+    await entry.click();
     await waitHeading(name);
     await finish();
   };
-  const project = async () => {
-    if (!opts.project) return;
-    await button('切换项目').click();
-    const row = page.getByRole('dialog').getByRole('button').filter({ hasText: opts.project });
-    await row.first().click();
-    await page.getByRole('dialog').waitFor({ state: 'hidden' });
-    await finish();
+  const checkProject = async () => {
+    const binding = await page.evaluate(() => window.superwiki.project());
+    assert.equal(binding.projectDir, await realpath(opts.project), '请为每个成员的 --project 使用独立的 --data 配置');
+    return binding;
   };
   try {
     if (action === 'finder') {
       await form('创建团队知识库');
       const owner = page.getByLabel('GitHub 账号或组织');
+      await page.waitForFunction(() => !!document.querySelector('input[name=owner]')?.value);
       output.login = await owner.inputValue();
       assert.ok(output.login, await page.locator('body').innerText());
       const recoveredPath = await app.evaluate(() => process.env.PATH);
@@ -97,41 +101,45 @@ export async function exerciseDesktop(action, opts) {
         await page.getByLabel('团队知识库地址').fill(opts.repo);
         await button('初始化仓库').click();
       }
-      await waitHeading('管理员');
+      await waitHeading('项目设置');
       await finish();
-      await button('复制成员接入说明').click();
-      await finish();
-      output.prompt = await app.evaluate(({ clipboard }) => clipboard.readText());
+      output.prompt = await page.getByRole('textbox', { name: '成员接入说明' }).inputValue();
       assert.ok(output.prompt.includes(opts.repo));
       if (opts.start) {
+        await openCurator();
         await button('启动本机 Curator').click();
         await page.getByText('正在运行', { exact: true }).waitFor({ timeout: 120_000 });
       }
       await shoot('admin-ready');
     } else if (action === 'join') {
-      await form('加入已有知识库');
-      await page.getByLabel('团队知识库地址').fill(opts.repo);
-      await page.getByRole('textbox', { name: '本地代码项目' }).fill(opts.project);
-      await shoot('join-' + path.basename(opts.project));
-      await button('加入并同步').click();
-      await page.getByRole('button', { name: '切换项目' }).waitFor({ timeout: 120_000 });
-      await finish();
-      assert.ok((await button('切换项目').innerText()).includes(path.basename(opts.project)));
-      output.project = await page.evaluate(() => window.superwiki.project());
+      if (!opts.project || !opts.repo) throw Error('接入需要 --project 本地代码目录 和 --repo owner/name');
+      const home = await page.evaluate(() => window.superwiki.home());
+      if (!home.project) {
+        await form(home.team ? '加入本地代码项目' : '加入已有知识库');
+        const target = page.getByLabel('团队知识库地址');
+        if (home.team) assert.equal((await target.inputValue()).toLowerCase(), repoSlug(opts.repo).toLowerCase());
+        else await target.fill(opts.repo);
+        await page.getByRole('textbox', { name: '本地代码项目' }).fill(opts.project);
+        await shoot('join-' + path.basename(opts.project));
+        await button('加入并同步').click();
+        await page.getByRole('group', { name: '当前项目' }).waitFor({ timeout: 120_000 });
+        await finish();
+      }
+      output.project = await checkProject();
+      assert.equal(output.project.repo.toLowerCase(), repoSlug(opts.repo).toLowerCase());
       await shoot('joined-' + path.basename(opts.project));
     } else if (action === 'welcome') {
       await waitHeading('SuperWiki');
       await shoot('welcome');
     } else {
-      await project();
+      if (opts.project) await checkProject();
       if (action === 'start') {
-        await button('管理员').click();
-        await finish();
+        await openCurator();
         if (await button('启动本机 Curator').isVisible()) await button('启动本机 Curator').click();
         await page.getByText('正在运行', { exact: true }).waitFor();
         await shoot('curator-running');
       } else if (action === 'edit-publish') {
-        await button('草稿箱').click();
+        await button('待分享').click();
         await finish();
         if (opts.draft)
           await page.locator('[data-act="draft"]').filter({ hasText: opts.draft }).first().click();
@@ -154,12 +162,13 @@ export async function exerciseDesktop(action, opts) {
         assert.match(output.url, /\/pull\/\d+$/);
         await shoot('draft-submitted');
       } else if (action === 'activity' || action === 'bounty') {
-        await button('活动').click();
-        await waitHeading('活动');
+        const section = action === 'bounty' ? '团队问答' : '我的投稿';
+        await button(section).click();
+        await waitHeading(section);
         await finish();
         if (opts.number) {
           const pattern = new RegExp(
-            (action === 'bounty' ? '我的 Bounty' : '投稿 PR') + ' #' + Number(opts.number) + '(?!\\d)'
+            (action === 'bounty' ? '团队提问' : '投稿 PR') + ' #' + Number(opts.number) + '(?!\\d)'
           );
           const row = page.locator('[data-act="activity-item"]').filter({ hasText: pattern }).first();
           await row.click();
@@ -168,7 +177,7 @@ export async function exerciseDesktop(action, opts) {
           output.detail = await dialog.innerText();
           if (opts.open) {
             const link = dialog.getByRole('button', {
-              name: action === 'bounty' ? '打开 Bounty' : '打开正式条目'
+              name: action === 'bounty' ? '打开团队问题' : '打开正式条目'
             });
             output.opened = await link.getAttribute('data-value');
             await link.click();
@@ -177,7 +186,7 @@ export async function exerciseDesktop(action, opts) {
         }
         await shoot(action + (opts.number ? '-' + opts.number : ''));
       } else if (action === 'knowledge') {
-        await button('团队知识').click();
+        await button('知识库').click();
         await finish();
         if (opts.refresh) {
           await button('刷新知识').click();

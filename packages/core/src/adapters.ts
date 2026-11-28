@@ -12,6 +12,11 @@ export function command(file: string, args: string[], opts: CommandOptions = {})
     }, (error, stdout, stderr) => {
       if (error) {
         const reason = stderr.toString().trim() || error.message;
+        if ((file === 'gh' && error.code === 'ENOENT') ||
+            (file === 'git' && /gh auth git-credential[^\n]*\bgh: (?:command )?not found\b/i.test(reason))) {
+          fail(new Error('无法启动 GitHub CLI（gh）。请安装 GitHub CLI 或将 gh 加入 PATH，确认 gh --version 能正常运行后再试。', { cause: error }));
+          return;
+        }
         fail(new Error(`${file}: ${reason}`, { cause: error }));
       } else ok(stdout);
     });
@@ -22,7 +27,8 @@ export function command(file: string, args: string[], opts: CommandOptions = {})
 
 export function repoSlug(input: string): string {
   if (typeof input !== 'string') throw new Error('请提供 GitHub 知识库地址。');
-  const value = input.trim().replace(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i, '').replace(/\/$/, '').replace(/\.git$/i, '');
+  const githubPrefix = /^(?:https:\/\/github\.com(?::443)?\/|git@github\.com:|ssh:\/\/git@(?:github\.com(?::22)?|ssh\.github\.com:443)\/)/i;
+  const value = input.trim().replace(githubPrefix, '').replace(/\/$/, '').replace(/\.git$/i, '');
   if (!/^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(value) || /\/\.{1,2}$/.test(value)) {
     throw new Error('请输入 GitHub 仓库完整地址或 owner/repo。');
   }
@@ -43,7 +49,7 @@ export async function git(cwd: string, args: string[], opts: CommandOptions = {}
 
 export async function github(repo: string, args: string[], opts: CommandOptions = {}) {
   const slug = repoSlug(repo);
-  const argv = args.map(arg => arg.replaceAll('{owner}/{repo}', slug));
+  const argv = [...args];
   if (['pr','issue','label','release'].includes(argv[0] ?? '') && !argv.includes('--repo') && !argv.includes('-R')) argv.push('--repo', slug);
   return (await command('gh', argv, { ...opts, env: { ...opts.env, GH_REPO: slug } })).toString().replace(/[\r\n]+$/, '');
 }
@@ -60,7 +66,7 @@ export function assetsRoot() {
 
 export function memberPrompt(repo: string, guide = process.env.SUPERWIKI_INSTALL_URL || 'https://github.com/leeif/superwiki#安装') {
   const url = repoURL(repo);
-  return `请在当前代码项目里帮我安装并配置 SuperWiki。\n\n官方安装说明：${guide}\n团队知识库：${url}\n\n先确认当前代码项目目录，按官方说明安装或复用 SuperWiki CLI，检查 GitHub 登录。然后执行 superwiki join ${url}，绑定知识库、安装成员 Skill 并完成首次同步。\n\n验证 Skill 已安装且能读取同步后的 Wiki 索引。告诉我项目目录、绑定的知识库和同步到的 Git 版本。需要登录或授权时说明具体步骤。本次只配置成员接入。`;
+  return `请在当前代码项目里帮我安装并配置 SuperWiki。\n\n官方安装说明：${guide}\n团队知识库：${url}\n\n先确认当前代码项目目录，按官方说明安装或复用 SuperWiki CLI，检查 GitHub 登录。然后执行 superwiki join ${url}，绑定知识库、安装成员 Skill 并完成首次同步。\n\n验证 Skill 已安装且能读取同步后的 Wiki 索引。告诉我项目目录、本地个人目录、绑定的知识库和同步到的 Git 版本。需要登录或授权时说明具体步骤。本次只配置成员接入。`;
 }
 
 export async function defaultHead(cwd: string, remote = 'origin') {

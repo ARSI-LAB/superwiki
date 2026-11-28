@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { checkBountyDecision, discussion } from './bounty.js';
-import { git, repoSlug } from '@superwiki/core';
+import { git, InvalidWikiTree, readWikiTree, repoSlug } from '@superwiki/core';
 import {
   codexAgent,
   InvalidDecision,
@@ -228,8 +228,14 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     if (!isSubmission(pr, repo) || pr.base.ref !== meta.default_branch)
       return stamp(kind, number, 'skipped', '此 PR 不属于当前默认分支的同仓投稿', pr.html_url);
     const existing = journal.prepared;
+    async function recordTerminal(status: 'merged' | 'closed', summary: string) {
+      if (journal.result?.status === status) return journal.result;
+      journal.result = stamp(kind, number, status, summary, pr.html_url);
+      await save();
+      return journal.result;
+    }
     if (pr.merged) {
-      if (!existing || !pr.merge_commit_sha) return stamp(kind, number, 'merged', '投稿已合并', pr.html_url);
+      if (!existing || !pr.merge_commit_sha) return recordTerminal('merged', '投稿已合并');
       const base = await checkout(dirs.checkout, meta);
       const sha = checkSha(pr.merge_commit_sha);
       let url: string | undefined;
@@ -250,11 +256,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         url,
       );
     }
-    if (pr.state !== 'open') {
-      journal.result = stamp(kind, number, 'closed', '投稿已关闭', pr.html_url);
-      await save();
-      return journal.result;
-    }
+    if (pr.state !== 'open') return recordTerminal('closed', '投稿已关闭');
     const source = digest([repo.toLowerCase(), number, pr.head.sha]);
     const manual = async (reason: string, input = source, path?: string) => {
       if (!pr.labels.some((x) => x.name === 'superwiki-review')) await host.label(number, 'superwiki-review');
@@ -290,6 +292,9 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         repo,
         sourcePR: pr.html_url,
         original: original.body,
+        submittedPath: original.path,
+        skillFiles: original.skill ? original.files.map(f => f.path) : undefined,
+        skillReferences: original.skill ? original.references : undefined,
         wiki: wiki.pages,
         omittedWikiPages: wiki.omitted,
         defaultCommit: base,
@@ -301,7 +306,20 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         if (error instanceof InvalidDecision) return manual(error.message + '，请检查原稿和建议位置。');
         throw error;
       }
-      const reason = reviewReason(proposal, original.body, wiki.pages);
+      const parts = proposal.path.split('/');
+      const isSkill = parts.at(-1) === 'SKILL.md';
+      if (!wiki.paths.has(proposal.path)) {
+        const enoughLevels = parts[1] === 'project' ? 3 : 4;
+        if (parts.length < enoughLevels + Number(isSkill) ||
+            !parts.slice(1, -1).every(part => /^[a-zA-Z0-9_-]+$/.test(part)))
+          return manual('请按英文项目、领域或成员目录归类，Skill 需要独立子目录。');
+      }
+      if (original.skill && !proposal.path.endsWith('/SKILL.md'))
+        return manual('请为完整 Skill 选择正式目录并保留 SKILL.md 入口。');
+      if (original.skill && [...wiki.paths].some(path => path.startsWith(proposal.path.slice(0, -'SKILL.md'.length))))
+        return manual('目标 Skill 目录已有内容，请维护者核对整个目录后整理。');
+      const reason = reviewReason(proposal, original.body, wiki.pages) ||
+        (original.unreadAttachments ? '请核对未完整纳入审阅的 Skill 配套文件。' : '');
       const changedBase =
         (await wikiTree(dirs.checkout, original.parent)) !== (await wikiTree(dirs.checkout, base));
       // Preserve the original PR branch's unrelated Markdown when its base is older.
@@ -320,15 +338,13 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         )
       )
         return manual('建议条目与已有目录或文件路径冲突，请维护者核对。');
-      const curated = await prepareCommit(
-        dirs.checkout,
-        actor,
-        pr,
-        original.path,
-        proposal,
-        draftWiki.pages,
-        source,
-      );
+      let curated: string;
+      try {
+        curated = await prepareCommit(dirs.checkout, actor, pr, original, proposal, draftWiki, source);
+      } catch (error) {
+        if (error instanceof InvalidDecision) return manual(error.message);
+        throw error;
+      }
       prepared = {
         source,
         head: pr.head.sha,
@@ -351,7 +367,17 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       journal.prepared = prepared;
       await save();
     }
+    try {
+      await readWikiTree(dirs.checkout, prepared.curated);
+    } catch (error) {
+      if (error instanceof InvalidWikiTree) return manual('成员无法同步整理后的快照。' + error.message);
+      throw error;
+    }
     if (pr.head.sha === prepared.head) {
+      const current = await host.pull(number);
+      if (!isSubmission(current, repo) || current.base.ref !== meta.default_branch ||
+          current.state !== 'open' || current.head.sha !== prepared.head)
+        return stamp(kind, number, 'changed', '投稿标记或提交已变化，待重新核对', pr.html_url);
       // The commit has the exact reviewed input as parent. Non-fast-forward pushes fail.
       await git(dirs.checkout, [
         'push',
@@ -365,6 +391,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     if (latest.merged) return submission(latest);
     if (
       latest.state !== 'open' ||
+      !isSubmission(latest, repo) ||
       latest.head.sha !== prepared.curated ||
       latest.base.ref !== meta.default_branch
     )

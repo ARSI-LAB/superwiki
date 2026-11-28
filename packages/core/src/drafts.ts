@@ -1,0 +1,122 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { atomicWrite, binding, checked, local, readJson, type Project } from './local.js';
+import type { Submission } from './submissions.js';
+import { validWikiSegment } from './wiki-format.js';
+
+export interface Draft { id: string; file: string; body: string; title: string }
+interface SkillFile { path: string; mode: string; bytes: Buffer }
+export interface Preview extends Draft {
+  projectDir: string; repo: string; hash: string;
+  files?: { path: string; size: number; mode: string; hash: string; text?: string }[];
+}
+
+const idPattern = /^[a-z\d][a-z\d_-]{0,119}$/i;
+const decode = (bytes: Buffer) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
+
+async function existingStat(path: string) {
+  try { return await lstat(path); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+}
+
+export async function draftPath(p: Project, input: string) {
+  if (typeof input !== 'string' || !input.trim()) throw new Error('请选择草稿文件或 Skill 目录。');
+  const drafts = await local(p, 'drafts');
+  const target = input.includes('/') || input.includes('\\') || isAbsolute(input)
+    ? resolve(p.projectDir, input) : join(drafts, input);
+  const dir = dirname(target);
+  const inbox = p.memberLogin ? await local(p, 'members', p.memberLogin, 'inbox') : undefined;
+  const inboxLogin = dir === inbox ? p.memberLogin : undefined;
+  const name = basename(target);
+  const id = name.replace(/\.md$/i, '');
+  if ((dir !== drafts && dir !== inbox) || !idPattern.test(id)) throw new Error('请选择 .superwiki/drafts/ 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
+  const file = await checked(dir, name);
+  if (id === name && (await existingStat(file))?.isDirectory()) {
+    return { id, inboxLogin, file, entry: await checked(dir, name, 'SKILL.md'), skill: true };
+  }
+  const entry = await checked(dir, id === name ? name + '.md' : name);
+  return { id, inboxLogin, file: entry, entry, skill: false };
+}
+function describe(id: string, file: string, body: string): Draft {
+  return { id, file, body, title: /^#\s+(.+)$/m.exec(body)?.[1]?.trim() || id };
+}
+async function boundDraft(p: Project, input: string) {
+  const { id, file, entry } = await draftPath(p, input);
+  return describe(id, file, decode(await readFile(entry)));
+}
+export async function readDraft(projectDir: string, file: string) {
+  return boundDraft(await binding(projectDir), file);
+}
+export async function saveDraft(projectDir: string, file: string, body: string) {
+  if (typeof body !== 'string') throw new Error('草稿正文必须是文本。');
+  const target = await draftPath(await binding(projectDir), file || randomUUID());
+  await atomicWrite(target.entry, body);
+  return describe(target.id, target.file, body);
+}
+export function submissionKey(id: string, inboxLogin?: string) {
+  return inboxLogin ? 'inbox.' + inboxLogin + '.' + id : id;
+}
+export async function listDrafts(projectDir: string) {
+  const p = await binding(projectDir);
+  const drafts: Draft[] = [];
+  const directories = [await local(p, 'drafts')];
+  if (p.memberLogin) directories.push(await local(p, 'members', p.memberLogin, 'inbox'));
+  for (const dir of directories) {
+    for (const f of await readdir(dir, { withFileTypes: true })) {
+      const id = f.name.replace(/\.md$/i, '');
+      if (!idPattern.test(id)) continue;
+      if (f.isDirectory() && id === f.name) {
+        const entry = await checked(dir, id, 'SKILL.md');
+        if (!(await existingStat(entry))?.isFile()) continue;
+      } else if (!f.isFile() || id === f.name) continue;
+      const key = submissionKey(id, dir === directories[1] ? p.memberLogin : undefined);
+      const record = await readJson<Submission>(await local(p, 'state/submissions', key + '.json'));
+      if (record?.repo === p.repo && record.number > 0) continue;
+      drafts.push(await boundDraft(p, join(dir, f.name)));
+    }
+  }
+  return drafts.sort((a, b) => a.title.localeCompare(b.title));
+}
+
+async function skillFiles(root: string) {
+  const files: SkillFile[] = [];
+  async function visit(prefix: string) {
+    const dir = await checked(root, prefix);
+    for (const name of (await readdir(dir)).sort()) {
+      if (!validWikiSegment(name)) throw new Error('Skill 文件名无法在 Wiki 中保存：' + name);
+      const path = prefix ? prefix + '/' + name : name;
+      const file = await checked(root, path);
+      const stat = await lstat(file);
+      if (stat.isDirectory()) await visit(path);
+      else if (stat.isFile()) files.push({ path, mode: stat.mode & 0o100 ? '100755' : '100644', bytes: await readFile(file) });
+      else throw new Error('Skill 只支持普通文件：' + path);
+    }
+  }
+  await visit('');
+  return files;
+}
+export async function readSelection(p: Project, input: string) {
+  const target = await draftPath(p, input);
+  const files = target.skill ? await skillFiles(target.file) :
+    [{ path: '', mode: '100644', bytes: await readFile(target.entry) }];
+  const entry = target.skill ? files.find(f => f.path === 'SKILL.md') : files[0];
+  if (!entry) throw new Error('Skill 目录缺少 SKILL.md。');
+  const body = decode(entry.bytes);
+  if (!body.trim()) throw new Error('草稿为空，请先补充可分享的经验。');
+  const manifest = files.map(f => {
+    let text: string | undefined;
+    try { if (!f.bytes.includes(0)) text = decode(f.bytes); } catch { /* Binary attachment. */ }
+    return { path: f.path, mode: f.mode, size: f.bytes.length, hash: digest(f.bytes), text };
+  });
+  const preview: Preview = {
+    ...describe(target.id, target.file, body), projectDir: p.projectDir, repo: p.repo,
+    hash: target.skill ? digest(JSON.stringify(manifest.map(f => [f.path, f.mode, f.hash]))) : digest(entry.bytes),
+    ...(target.skill ? { files: manifest } : {}),
+  };
+  return { preview, files };
+}
+export async function preview(projectDir: string, file: string) {
+  return (await readSelection(await binding(projectDir), file)).preview;
+}

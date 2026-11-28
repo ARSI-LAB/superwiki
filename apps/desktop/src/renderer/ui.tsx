@@ -1,0 +1,91 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useWorkbench } from './workbench';
+import { Icon } from './Icon';
+import { api } from './model';
+
+export function Heading({ title, desc, children }: { title: string; desc?: string; children?: ReactNode }) {
+  return (
+    <header className="heading flex items-start justify-between">
+      <div>
+        <h1 tabIndex={-1}>{title}</h1>
+        {desc && <p>{desc}</p>}
+      </div>
+      {children}
+    </header>
+  );
+}
+export function Empty({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      <h2>{title}</h2>
+      <p>{hint}</p>
+      {children && <div className="empty-actions actions">{children}</div>}
+    </div>
+  );
+}
+export function CopyPrompt({ text, kind = 'primary' }: { text: string; kind?: 'primary' | 'secondary' }) {
+  const { run } = useWorkbench();
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button kind={kind} action={() => run(async () => {
+      await api.copyDraftText(text);
+      setCopied(true);
+    }, false)}>
+      <span aria-live="polite">{copied ? '已复制提示词' : '复制提示词'}</span>
+    </Button>
+  );
+}
+export function Button({
+  children,
+  action,
+  icon,
+  kind = 'secondary',
+  value,
+}: {
+  children: ReactNode;
+  action: () => void;
+  icon?: string;
+  kind?: string;
+  value?: string;
+}) {
+  return (
+    <button type="button" className={kind} onClick={action} data-value={value}>
+      {icon && <Icon name={icon} />}
+      {children}
+    </button>
+  );
+}
+export function External({ url, children, kind }: { url: string; children: ReactNode; kind?: string }) {
+  const { run } = useWorkbench();
+  return (
+    <Button value={url} action={() => run(() => api.open(url))} icon="external" kind={kind}>
+      {children}
+    </Button>
+  );
+}
+export function Refresh({ to }: { to: string }) {
+  const { go } = useWorkbench();
+  return (
+    <Button action={() => go(to)} icon="refresh">
+      刷新
+    </Button>
+  );
+}
+export function Modal({ title, children, close, preventCancel }: { title: string; children: ReactNode; close(): void; preventCancel?: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { error } = useWorkbench();
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog ref={dialog} aria-labelledby="modal-heading" onClose={close} onCancel={event => { if (preventCancel) event.preventDefault(); }}>
+      <div className="modal">
+        <h2 id="modal-heading">{title}</h2>
+        {children}
+        <div className="message error" role="alert">
+          {error}
+        </div>
+      </div>
+    </dialog>
+  );
+}

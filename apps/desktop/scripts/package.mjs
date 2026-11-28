@@ -3,7 +3,6 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/pro
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
-import './build.mjs';
 
 if (process.platform !== 'darwin') throw Error('当前本地安装包适用于 macOS。');
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,7 +18,9 @@ try {
   await rm(path.join(resources, 'default_app.asar'), { force: true });
   const packaged = path.join(resources, 'app');
   await mkdir(packaged, { recursive: true });
-  await cp(path.join(app, 'dist'), path.join(packaged, 'dist'), { recursive: true });
+  for (const group of ['main', 'preload', 'renderer']) {
+    await cp(path.join(app, 'dist', group), path.join(packaged, 'dist', group), { recursive: true });
+  }
   const { version } = JSON.parse(await readFile(path.join(app, 'package.json'), 'utf8'));
   await writeFile(
     path.join(packaged, 'package.json'),
@@ -28,7 +29,7 @@ try {
       productName: 'SuperWiki',
       version,
       type: 'module',
-      main: 'dist/main.mjs'
+      main: 'dist/main/main.mjs'
     })
   );
   await rename(path.join(contents, 'MacOS/Electron'), path.join(contents, 'MacOS/SuperWiki'));

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isMemberInbox } from '@superwiki/core';
 import type { Kind } from './state.js';
 
 export interface Proposal {
@@ -62,6 +63,7 @@ export function validateProposal(value: Proposal) {
     throw new InvalidDecision('Curator 返回的投稿结构无效');
   if (
     !/^wiki\/(?:project|members|domains)\/(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_-]+\.md$/u.test(value.path) ||
+    isMemberInbox(value.path) ||
     /\/index\.md$/i.test(value.path) ||
     value.path.length > 260
   )

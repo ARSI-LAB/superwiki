@@ -57,6 +57,7 @@ export function isBounty(issue: Issue) {
 }
 export function isSubmission(p: Pull, repo: string) {
   return (
+    p.labels.some(label => label.name.toLowerCase() === 'superwiki-submission') &&
     p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
     /^submissions\/[A-Za-z\d-]+\/[A-Za-z\d][\w.-]{0,127}$/.test(p.head.ref) &&
     p.base.repo.full_name.toLowerCase() === repo.toLowerCase()

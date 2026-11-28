@@ -1,0 +1,181 @@
+import type { activityLoader } from './loaders';
+import { useState } from 'react';
+import { useLoaderData, useLocation } from 'react-router-dom';
+import { api, labels, states } from './model';
+import { Button, Empty, External, Heading, Modal, Refresh } from './ui';
+import { useWorkbench } from './workbench';
+import { markdown } from './markdown';
+import { AskTeam } from './AskTeam';
+import { Icon } from './Icon';
+
+const filters = { all: '全部', authored: '我发起的', assigned: '分派给我' };
+const pages = {
+  tasks: ['当前需要你回复、修改或验证的事项', '目前没有待办', '需要你处理的问题或投稿会出现在这里。'],
+  submissions: ['你在当前知识库提交的 PR', '暂无投稿', '在「待分享」确认分享后，可以在这里跟踪投稿。'],
+  bounties: [
+    '团队在 GitHub 征集答案和验证证据的问题',
+    '此列表暂无问题',
+    '遇到知识库没有覆盖的问题时，可以向团队提问。',
+  ],
+  reviews: [
+    'Curator 交给维护者审阅的投稿 PR',
+    '暂无待审阅投稿',
+    'Curator 标记需要维护者审阅的投稿会出现在这里。',
+  ],
+};
+import type { Activity } from './loaders';
+
+function Detail({ item, review, close }: { item: Activity; review: boolean; close(): void }) {
+  const { run } = useWorkbench();
+  const submission = item.kind === 'submission';
+  function section(title: string, body?: string) {
+    return (
+      body && (
+        <>
+          <h3>{title}</h3>
+          <div
+            className="markdown"
+            onClick={(event) => {
+              const link = (event.target as Element).closest('a');
+              if (link) {
+                event.preventDefault();
+                if (link.href.startsWith('https://github.com/')) run(() => api.open(link.href));
+              }
+            }}
+            dangerouslySetInnerHTML={{ __html: markdown(body) }}
+          />
+        </>
+      )
+    );
+  }
+  return (
+    <Modal title={item.title} close={close}>
+      <p className="meta">
+        {submission ? '投稿 PR' : '团队提问'} #{item.number}
+        {item.author && '　@' + item.author}
+      </p>
+      <p className="state">{states[item.state] || item.state}</p>
+      <p>{item.next}</p>
+      {!!item.assignees?.length && <p>负责人　{item.assignees.join(', ')}</p>}
+      {section('问题详情', item.body)}
+      {section('Curator 处理结果', item.curatorReply)}
+      {item.recentReply !== item.curatorReply && section('最近回复', item.recentReply)}
+      {!!item.files?.length && (
+        <>
+          <h3>涉及的知识文件</h3>
+          <ul className="changed-files">
+            {item.files.map((file) => (
+              <li key={file}>{file}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="actions">
+        <External url={item.url}>{review ? '在 GitHub 审阅并合并' : submission ? '打开投稿 PR' : '打开团队问题'}</External>
+        {item.entryUrl && (
+          <External kind="primary" url={item.entryUrl}>
+            打开正式条目
+          </External>
+        )}
+        {submission && review && (
+          <External kind="primary" url={item.url + '/files'}>
+            在 GitHub 查看改动
+          </External>
+        )}
+      </div>
+      <div className="actions end">
+        <Button action={close}>关闭</Button>
+      </div>
+    </Modal>
+  );
+}
+export function ActivityList() {
+  const { view, filter, items, limited, stale, error, meta } = useLoaderData<typeof activityLoader>();
+  const { go, home } = useWorkbench();
+  const { search } = useLocation();
+  const [selected, setSelected] = useState(() => Number(new URLSearchParams(search).get('item')) || null);
+  const selectedItem = items.find((i) => i.number === selected);
+  const repo = 'https://github.com/' + home.team?.repo;
+  const [desc, title, hint] = pages[view];
+  const refresh = <Refresh to={'/' + view + search} />;
+  return (
+    <>
+      <Heading title={labels[view]} desc={desc}>
+        {view === 'bounties' ? (
+          <AskTeam kind="primary" />
+        ) : view === 'reviews' ? (
+          <div className="actions">
+            <External url={repo + '/pulls'}>查看仓库全部 PR</External>
+            {refresh}
+          </div>
+        ) : (
+          refresh
+        )}
+      </Heading>
+      {view === 'bounties' && (
+        <div className="activity-toolbar flex flex-wrap items-center justify-between">
+          <div className="filters" role="group" aria-label="团队问题筛选">
+            {Object.entries(filters).map(([key, label]) => (
+              <button key={key} aria-pressed={filter === key} onClick={() => go('/bounties?filter=' + key)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {refresh}
+        </div>
+      )}
+      {meta && <p className={'meta ' + (stale ? 'warning' : '')}>{meta}</p>}
+      {error && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+      {items.length ? (
+        items.map((a) => (
+          <button
+            type="button"
+            key={a.url}
+            className="row-action"
+            data-act="activity-item"
+            onClick={() => setSelected(a.number)}
+          >
+            <span>
+              <strong>{a.title}</strong>
+              <small>
+                {a.kind === 'submission' ? '投稿 PR' : '团队提问'} #{a.number}
+                {a.author && '　@' + a.author}　{a.next}
+              </small>
+            </span>
+            <span className="state">
+              {states[a.state] || a.state} <Icon name="right" />
+            </span>
+          </button>
+        ))
+      ) : (
+        <Empty
+          title={error ? '暂时无法加载列表' : title}
+          hint={error ? '请检查 GitHub 连接后刷新。' : hint}
+        />
+      )}
+      {limited && (
+        <div className="actions">
+          <p className="meta">显示最多 100 条</p>
+          <External
+            kind="link"
+            url={
+              repo +
+              (view === 'reviews'
+                ? '/pulls?q=is%3Apr+is%3Aopen+label%3Asuperwiki-review'
+                : '/issues?q=is%3Aissue+label%3Abounty')
+            }
+          >
+            在 GitHub 查看列表
+          </External>
+        </div>
+      )}
+      {selectedItem && (
+        <Detail item={selectedItem} review={view === 'reviews'} close={() => setSelected(null)} />
+      )}
+    </>
+  );
+}

@@ -66,7 +66,7 @@ export async function locked<T>(file: string, fn: () => Promise<T>) {
   } finally { db.close(); }
 }
 
-export interface Project { projectDir: string; repo: string; formatVersion: 1; skillPath: string }
+export interface Project { projectDir: string; repo: string; formatVersion: 1; skillPath: string; memberLogin?: string }
 export async function projectRoot(cwd: string) {
   return realpath(await git(resolve(cwd), ['rev-parse', '--show-toplevel']));
 }
@@ -74,10 +74,11 @@ export async function projectRoot(cwd: string) {
 export const skillRelative = '.agents/skills/superwiki/SKILL.md';
 export async function binding(cwd: string): Promise<Project> {
   const projectDir = await projectRoot(cwd);
-  const config = await readJson<{ formatVersion?: number; repo?: string }>(await checked(projectDir, '.superwiki/config.json'));
+  const config = await readJson<{ formatVersion?: number; repo?: string; memberLogin?: string }>(await checked(projectDir, '.superwiki/config.json'));
   if (!config) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki join。');
   if (config.formatVersion !== 1 || !config.repo) throw new Error('不支持本地项目配置，需要 formatVersion 1。');
-  return { projectDir, repo: repoSlug(config.repo), formatVersion: 1, skillPath: join(projectDir, skillRelative) };
+  if (config.memberLogin && !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin)) throw new Error('无效的本地成员账号。');
+  return { projectDir, memberLogin: config.memberLogin, repo: repoSlug(config.repo), formatVersion: 1, skillPath: join(projectDir, skillRelative) };
 }
 
 export function local(p: Pick<Project,'projectDir'>, ...paths: string[]) {

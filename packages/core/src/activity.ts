@@ -1,72 +1,150 @@
 import { readdir } from 'node:fs/promises';
-import { currentLogin, github, repoURL } from './adapters.js';
+import { command, currentLogin, github, repoURL } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
+import { isMemberInbox } from './wiki-format.js';
 import type { Submission } from './submissions.js';
 
 export interface ActivityItem {
   kind: 'bounty'|'submission'; number: number; url: string; title: string; state: string; next: string;
   updatedAt?: string; entryUrl?: string; assignees?: string[]; recentReply?: string; draftId?: string;
+  author?: string; body?: string; curatorReply?: string; files?: string[];
+  authoredByMe?: boolean; assignedToMe?: boolean; myAction?: string;
 }
 export interface Activity { items: ActivityItem[]; refreshedAt: string | null; stale: boolean; error?: string }
-interface Comment { body: string; authorAssociation?: string }
+interface Comment { body: string; authorAssociation?: string; author?: { login: string } | null }
 interface Fields {
   number: number; url: string; title: string; state: string; updatedAt: string; labels: {name:string}[]; comments: Comment[];
+  author?: { login: string } | null;
 }
 interface PR extends Fields {
   headRefName: string; isCrossRepository: boolean; mergeCommit: {oid:string} | null; files: {path:string}[];
+  reviewDecision?: string;
 }
-interface Issue extends Fields { assignees: { login: string }[] }
+interface Issue extends Fields { assignees: { login: string }[]; body?: string }
 interface Receipt { v: number; kind: string; status: string; input: string; entryPath?: string }
 
-const prFields = 'number,url,title,state,updatedAt,labels,comments,headRefName,isCrossRepository,mergeCommit,files';
-const issueFields = 'number,url,title,state,updatedAt,labels,comments,assignees';
+const prFields = 'number,url,title,state,updatedAt,labels,comments,author,headRefName,isCrossRepository,mergeCommit,files,reviewDecision';
+const issueFields = 'number,url,title,state,updatedAt,labels,comments,author,assignees,body';
 const marker = /(?:^|\n)<!-- superwiki:curator (\{[^\n]+\}) -->\s*$/;
+const listLimit = 100;
+const byUpdated = (a: ActivityItem, b: ActivityItem) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
+const isSubmission = (pr: PR) => !pr.isCrossRepository && pr.headRefName.startsWith('submissions/');
+const isUser = (author: string | undefined, login: string) => author?.toLowerCase() === login.toLowerCase();
 
 function latestReceipt(comments: Comment[], kind: string) {
-  for (const c of [...comments].reverse()) {
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const c = comments[index]!;
     if (!['OWNER','MEMBER','COLLABORATOR'].includes(c.authorAssociation || '')) continue;
     const match = marker.exec(c.body);
     if (!match) continue;
     try {
       const value = JSON.parse(match[1]!) as Receipt;
-      if (value.v === 1 && value.kind === kind && /^[a-f0-9]{64}$/.test(value.input)) return value;
+      if (value.v === 1 && value.kind === kind && /^[a-f0-9]{64}$/.test(value.input)) {
+        return { value, index, body: cleanReply(c) };
+      }
     } catch { /* Ordinary comments can also discuss the marker format. */ }
   }
 }
 
-function recent(comments: Comment[]) {
-  return comments.at(-1)?.body.replace(marker,'').trim().slice(0,2000);
+function cleanReply(comment?: Comment) {
+  return comment?.body.replace(marker,'').trim().slice(0,2000);
 }
 
-function submission(repo: string, pr: PR, localRecord?: Submission): ActivityItem {
+function submission(repo: string, pr: PR, localRecord?: Submission, personal = false): ActivityItem {
   const receipt = latestReceipt(pr.comments,'submission');
+  const files = pr.files.map(f => f.path).filter(p => p.startsWith('wiki/') && !isMemberInbox(p) && p.endsWith('.md'));
   let state = 'submitted', next = '等待 Curator 在原 PR 整理。';
   let entryUrl: string | undefined;
   if (pr.state === 'MERGED') {
     state = 'merged'; next = '同步团队知识后可查阅已合并内容。';
-    const files = pr.files.map(f => f.path).filter(p => p.startsWith('wiki/') && p.endsWith('.md'));
     const entries = files.filter(p => !p.endsWith('/index.md'));
-    const path = receipt?.entryPath && files.includes(receipt.entryPath) ? receipt.entryPath : entries.length === 1 ? entries[0] : undefined;
+    const entryPath = receipt?.value.entryPath;
+    const path = entryPath && files.includes(entryPath) ? entryPath : entries.length === 1 ? entries[0] : undefined;
     if (path && pr.mergeCommit && /^[a-f0-9]{40,64}$/.test(pr.mergeCommit.oid)) {
       entryUrl = repoURL(repo) + '/blob/' + pr.mergeCommit.oid + '/' + path.split('/').map(encodeURIComponent).join('/');
     }
   } else if (pr.state === 'CLOSED') { state = 'closed'; next = '投稿已关闭，可打开 PR 查看原因。'; }
-  else if (pr.labels.some(x => x.name === 'superwiki-review') || receipt?.status === 'review') { state = 'review'; next = '等待维护者在 GitHub 审阅。'; }
-  else if (pr.files.some(f => f.path.startsWith('wiki/'))) { state = 'processing'; next = 'Curator 已整理正文，请查看原 PR。'; }
-  return { kind:'submission', number:pr.number, url:pr.url, title:pr.title, state, next, entryUrl, updatedAt:pr.updatedAt, recentReply:recent(pr.comments), draftId:localRecord?.id };
+  else if (pr.labels.some(x => x.name === 'superwiki-review') || receipt?.value.status === 'review') { state = 'review'; next = '等待维护者在 GitHub 审阅。'; }
+  else if (files.length) { state = 'processing'; next = 'Curator 已整理正文，请查看原 PR。'; }
+  const myAction = personal && pr.state === 'OPEN' && pr.reviewDecision === 'CHANGES_REQUESTED'
+    ? '查看审阅意见并补充证据或修改稿件。'
+    : undefined;
+  if (myAction) state = 'changes-requested';
+  return { kind:'submission', number:pr.number, url:pr.url, title:pr.title, state, next:myAction ?? next,
+    entryUrl, updatedAt:pr.updatedAt, recentReply:cleanReply(pr.comments.at(-1)),
+    draftId:localRecord?.id, author:pr.author?.login, curatorReply:receipt?.body, files, myAction };
 }
 
-function bounty(issue: Issue): ActivityItem {
+function bounty(issue: Issue, login: string): ActivityItem {
   const receipt = latestReceipt(issue.comments,'bounty');
+  const author = issue.author?.login;
+  const assignees = issue.assignees.map(a => a.login);
+  const authoredByMe = isUser(author, login);
+  const assignedToMe = assignees.some(a => isUser(a, login));
   const actions: Record<string,string> = {
     assigned:'查看问题和证据要求，在原 Issue 回复验证结果。', answered:'提问方核对回答后可关闭 Bounty。',
     clarification:'提问方补充 Curator 请求的信息。', related:'查看关联 Issue 并跟进已有讨论。',
     reviewed:'提问方验证复核结果后可关闭 Bounty。', maintainer:'等待维护者确认负责人。',
   };
-  let state = 'assigned', next = actions.assigned!;
-  if (issue.state === 'CLOSED') { state = 'closed'; next = '已关闭，可查看原讨论。'; }
-  else if (receipt && Object.hasOwn(actions,receipt.status)) { state = receipt.status; next = actions[state]!; }
-  return {kind:'bounty',number:issue.number,url:issue.url,title:issue.title,updatedAt:issue.updatedAt,state,next,assignees:issue.assignees.map(a => a.login),recentReply:recent(issue.comments)};
+  const status = receipt?.value.status ?? '';
+  const state = issue.state === 'CLOSED' ? 'closed'
+    : Object.hasOwn(actions,status) ? status : assignees.length ? 'assigned' : 'open';
+  let next = state === 'closed' ? '已关闭，可查看原讨论。' : actions[state] ?? '等待 Curator 分流。';
+  let myAction: string | undefined;
+  const needsRequester = authoredByMe && ['clarification','answered','reviewed','related'].includes(state);
+  const needsAssignee = assignedToMe && ['assigned','maintainer'].includes(state);
+  if (needsRequester || needsAssignee) {
+    const replied = issue.comments.slice((receipt?.index ?? -1) + 1).some(c =>
+      isUser(c.author?.login, login) && !marker.test(c.body));
+    if (replied) next = '你的回复已提交，等待 Curator 复核。';
+    else if (needsRequester) {
+      if (state === 'clarification') myAction = '补充 Curator 请求的信息。';
+      else if (state === 'related') myAction = '核对关联 Issue 是否覆盖你的问题。';
+      else myAction = '验证复核结果，确认解决后在原 Issue 关闭 Bounty。';
+    }
+    else myAction = state === 'maintainer' ? '确认负责人或补充分派信息。' : next;
+  }
+  return {kind:'bounty',number:issue.number,url:issue.url,title:issue.title,updatedAt:issue.updatedAt,
+    state,next:myAction ?? next,author,body:issue.body,assignees,authoredByMe,assignedToMe,
+    recentReply:cleanReply(issue.comments.at(-1)),curatorReply:receipt?.body,myAction};
+}
+
+async function bountyIssues(repo: string, filters: string[] = []): Promise<Issue[]> {
+  return JSON.parse(await github(repo,['issue','list','--state','all','--label','bounty',...filters,
+    '--limit',String(listLimit),'--json',issueFields]));
+}
+
+export interface TeamQuestion { title: string; question: string; checked: string; evidence: string }
+
+export async function createBounty(projectDir: string, draft: TeamQuestion) {
+  const { repo } = await binding(projectDir);
+  const fields = [draft?.title, draft?.question, draft?.checked, draft?.evidence];
+  if (fields.some(value => typeof value !== 'string' || !value.trim()))
+    throw Error('请填写标题、需要解决的问题、已查阅的知识和验证依据。');
+  const body = [
+    '### 需要解决的问题', draft.question.trim(),
+    '### 已查阅的知识', draft.checked.trim(),
+    '### 需要的验证依据', draft.evidence.trim(),
+  ].join('\n\n');
+  const result = await command('gh', [
+    'issue', 'create', '--repo', repo, '--label', 'bounty',
+    '--title', '[Bounty] ' + draft.title.trim(), '--body-file', '-',
+  ], { input: body });
+  return result.toString().trim();
+}
+
+export async function listBounties(projectDir: string) {
+  const p = await binding(projectDir);
+  const [issues, login] = await Promise.all([bountyIssues(p.repo), currentLogin()]);
+  return { items: issues.map(issue => bounty(issue, login)).sort(byUpdated), limited: issues.length === listLimit };
+}
+
+export async function listReviews(repo: string) {
+  const prs: PR[] = JSON.parse(await github(repo,['pr','list','--state','open','--label','superwiki-review',
+    '--limit',String(listLimit),'--json',prFields]));
+  const items = prs.filter(pr => isSubmission(pr) && pr.labels.some(label => label.name === 'superwiki-submission'))
+    .map(pr => submission(repo, pr)).sort(byUpdated);
+  return { items, limited: prs.length === listLimit };
 }
 
 export async function listActivity(projectDir: string): Promise<Activity> {
@@ -76,31 +154,38 @@ export async function listActivity(projectDir: string): Promise<Activity> {
   let names: string[] = [];
   try { names = await readdir(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   const records: Submission[] = [];
-  for (const name of names.filter(n => /^[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
+  for (const name of names.filter(n => /^(?:inbox\.[a-z\d-]+\.)?[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
     const record = await readJson<Submission>(await local(p,'state/submissions',name));
     if (record?.repo === p.repo) records.push(record);
   }
+  const memberRecords = (login: string | undefined) =>
+    records.filter(r => isUser(r.branch?.split('/')[1], login ?? ''));
   let login: string | undefined;
   try {
-    login = await currentLogin();
-    const [prs, issues] = await Promise.all([
+    const account = login = await currentLogin();
+    const [prs, assigned, authored] = await Promise.all([
       github(p.repo,['pr','list','--state','all','--label','superwiki-submission','--author',login,'--limit','100','--json',prFields]),
-      github(p.repo,['issue','list','--state','all','--label','bounty','--assignee',login,'--limit','100','--json',issueFields]),
+      bountyIssues(p.repo, ['--assignee',login]),
+      bountyIssues(p.repo, ['--author',login]),
     ]);
     const pulls: PR[] = JSON.parse(prs);
-    for (const r of records.filter(r => !pulls.some(pr => pr.number === r.number))) {
+    const mine = memberRecords(account);
+    for (const r of mine.filter(r => !pulls.some(pr => pr.number === r.number))) {
       pulls.push(JSON.parse(await github(p.repo,['pr','view',String(r.number),'--json',prFields])));
     }
-    const items = [...pulls.filter(pr => !pr.isCrossRepository && pr.headRefName.startsWith('submissions/')).map(pr => submission(p.repo,pr,records.find(r => r.number === pr.number))), ...(JSON.parse(issues) as Issue[]).map(bounty)];
-    items.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+    const issues = new Map([...assigned, ...authored].map(issue => [issue.number, issue]));
+    const items = [...pulls.filter(isSubmission).map(pr =>
+      submission(p.repo,pr,mine.find(r => r.number === pr.number),isUser(pr.author?.login, account))),
+      ...Array.from(issues.values(), issue => bounty(issue, account))].sort(byUpdated);
     const result: Activity = { items, stale:false, refreshedAt:new Date().toISOString() };
     await writeJson(cache,{ ...result, repo:p.repo, login });
     return result;
   } catch (e) {
     const prev = await readJson<Activity & {repo:string;login:string}>(cache);
-    const valid = prev?.repo === p.repo && (!login || prev.login === login) ? prev : null;
+    const account = login ?? p.memberLogin ?? prev?.login;
+    const valid = prev?.repo === p.repo && account && isUser(prev.login, account) ? prev : null;
     const items: ActivityItem[] = [...(valid?.items || [])];
-    for (const r of records) {
+    for (const r of memberRecords(account)) {
       if (!items.some(i => i.kind === 'submission' && i.number === r.number)) items.push({kind:'submission',number:r.number,title:r.title,url:r.url,state:'unknown',next:'打开投稿 PR 核实当前状态。',draftId:r.id});
     }
     return { items, refreshedAt:valid?.refreshedAt ?? null, stale:true, error:e instanceof Error ? e.message : String(e) };

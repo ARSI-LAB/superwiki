@@ -1,3 +1,3 @@
-# 成员目录
+# Members
 
-由成员确认的 GitHub 登录名、负责范围和可协助的领域记录在这里。
+Link member profiles here, with their confirmed responsibilities and areas of expertise.

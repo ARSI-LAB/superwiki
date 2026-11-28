@@ -129,27 +129,31 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
             readdir(dir.items),
           ]);
           const open = new Set(prs.map((p) => p.number));
-          for (const p of prs)
+          for (const p of prs) {
+            terminal.delete(p.number);
             enqueue(
               'submission',
               p.number,
               digest([p.head.sha, p.base.ref, p.updated_at, p.draft, p.labels]),
             );
+          }
           for (const b of bounties)
             enqueue(
               'bounty',
               b.number,
               digest([b.updated_at, b.comments, b.labels, b.title, b.body, b.assignees]),
             );
-          // A crash after merging but before the receipt leaves a closed PR absent from the open feed.
+          // Reconcile tracked submissions that left the open feed, including direct referrals for review.
           for (const file of pending) {
             const match = /^submission-(\d+)\.json$/.exec(file);
             if (!match || terminal.has(Number(match[1])) || open.has(Number(match[1]))) continue;
             const journal = await readJson<{ result?: Result; prepared?: unknown }>(join(dir.items, file));
-            if (journal?.prepared && !['closed', 'merged'].includes(journal.result?.status ?? ''))
-              enqueue('submission', Number(match[1]));
-            else if (journal?.result && ['merged', 'closed'].includes(journal.result.status))
+            if (journal?.result && ['merged', 'closed'].includes(journal.result.status))
               terminal.add(Number(match[1]));
+            else if (journal?.prepared || journal?.result) {
+              observed.delete('submission:' + match[1]);
+              enqueue('submission', Number(match[1]));
+            }
           }
           status.lastPollAt = new Date().toISOString();
         } catch (error) {
@@ -180,7 +184,7 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
       }
       if (errors.length) {
         status.lastError = errors.join('\n').slice(0, 4000);
-        console.error(new Date().toISOString(), status.lastError);
+        if (!opts.once) console.error(new Date().toISOString(), status.lastError);
       } else delete status.lastError;
       await storeJson(dir.status, status);
       if (opts.once || stopped) break;

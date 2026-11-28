@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { init, join, sync, preview, publish, listActivity, getProject } from '@superwiki/core'
+import { init, join, sync, preview, publish, listActivity, getProject, shareProfile } from '@superwiki/core'
 import { curatorStatus, startCurator, runCurator } from '@superwiki/curator'
 
 const usage = `SuperWiki · 项目团队知识库
@@ -8,8 +8,9 @@ const usage = `SuperWiki · 项目团队知识库
   superwiki init <owner/repo>                 初始化一个空的团队 Wiki 仓库
   superwiki join <owner/repo>                 绑定当前代码项目，安装 Skill 并同步
   superwiki sync                              刷新可检索的正式知识快照
-  superwiki preview <草稿文件>                查看目标仓库和将分享的原文
-  superwiki publish <草稿文件>                确认将指定版本发布为投稿 PR
+  superwiki preview <文件或 Skill 目录>                查看目标仓库和将分享的原文
+  superwiki publish <文件或 Skill 目录>                确认将指定版本发布为投稿 PR
+  superwiki share-profile                     确认分享本地个人首页并创建 PR
   superwiki activity                          查看投稿和分派给我的 Bounty
   superwiki curator run [--repo owner/repo]   启动本机独立 Curator
   superwiki curator status [--repo owner/repo]
@@ -29,10 +30,11 @@ function human(command: string, value: unknown): string {
     case 'init': return `团队知识库已初始化 · ${result.repo}\n\n成员接入说明\n${result.prompt}`
     case 'join': {
       const snapshot = result.snapshot as Result
-      return `已加入 ${result.repo}\n项目  ${result.projectDir}\nSkill  ${result.skillPath}\n知识版本  ${snapshot.commit}\n索引  ${snapshot.root}/index.md`
+      return `已加入 ${result.repo}\n项目  ${result.projectDir}\n个人目录  ${result.memberDir}\nSkill  ${result.skillPath}\n知识版本  ${snapshot.commit}\n索引  ${snapshot.root}/index.md`
     }
+    case 'share-profile': return '个人首页 PR · ' + result.url
     case 'sync': return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}`
-    case 'preview': return `目标仓库  ${result.repo}\n草稿  ${result.id}\nSHA-256  ${result.hash}\n\n${result.body}`
+    case 'preview': return `目标仓库  ${result.repo}\n草稿  ${result.id}\nSHA-256  ${result.hash}\n\n${result.files ? printable(result.files) : result.body}`
     case 'publish': return `投稿 PR #${result.number} · ${result.repo}\n${result.url}`
     case 'activity': {
       const items = result.items as Result[]
@@ -65,6 +67,10 @@ export async function main(args: string[]): Promise<void> {
       if (command === 'join') result = await join(project, target)
       if (command === 'preview') result = await preview(project, target)
       if (command === 'publish') result = await publish(project, target)
+      break
+    case 'share-profile':
+      if (target) throw new Error('share-profile 不接受位置参数。')
+      result = await shareProfile(project)
       break
     case 'sync': case 'activity':
       if (target) throw new Error(`${command} 不接受位置参数。`)

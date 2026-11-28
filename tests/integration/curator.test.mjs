@@ -15,7 +15,7 @@ const g = (cwd, args, input) =>
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'],
   }).trim();
-async function fixture(t, seedWiki) {
+async function fixture(t, seedWiki, submit) {
   const temp = await mkdtemp(join(tmpdir(), 'superwiki-curator-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const repo = join(temp, 'remote.git'),
@@ -45,8 +45,11 @@ async function fixture(t, seedWiki) {
   const url = 'https://github.com/' + slug + '/pull/5',
     branch = 'submissions/demo/abc';
   g(work, ['switch', '-c', branch]);
-  await mkdir(join(work, 'submissions'));
-  await writeFile(join(work, 'submissions', 'abc.md'), '# 恢复实验\n原检查点验证通过。');
+  if (submit) await submit(work);
+  else {
+    await mkdir(join(work, 'wiki/members/demo/inbox'), { recursive: true });
+    await writeFile(join(work, 'wiki/members/demo/inbox/abc.md'), '# 恢复实验\n原检查点验证通过。');
+  }
   g(work, ['add', '.']);
   g(work, ['commit', '-m', '投稿']);
   g(work, ['push', 'origin', 'HEAD:' + branch]);
@@ -79,7 +82,7 @@ async function fixture(t, seedWiki) {
         body: '',
         html_url: url,
         state: state.merged ? 'closed' : 'open',
-        labels: labels.map((name) => ({ name })),
+        labels: ['superwiki-submission', ...labels].map((name) => ({ name })),
         assignees: [],
         head: { sha: g(repo, ['rev-parse', 'refs/heads/' + branch]), ref: branch, repo: { full_name: slug } },
         base: { sha: g(repo, ['rev-parse', 'main']), ref: 'main', repo: { full_name: slug } },
@@ -182,10 +185,11 @@ test('从同一个投稿 PR 合并，在合并后、回执前中断也只留一�
   assert.equal(f.comments.length, 1);
   assert.equal(r1.entryUrl, r2.entryUrl);
   assert.ok(r1.entryUrl.includes(f.state.mergeSha));
-  assert.match(g(f.repo, ['show', head + ':submissions/abc.md']), /原检查点/);
-  assert.doesNotMatch(g(f.repo, ['ls-tree', '-r', '--name-only', 'main']), /submissions/);
+  assert.match(g(f.repo, ['show', head + ':wiki/members/demo/inbox/abc.md']), /原检查点/);
+  assert.equal(g(f.repo, ['ls-tree', 'main', '--', 'wiki/members/demo/inbox/abc.md']), '');
   assert.match(g(f.repo, ['show', 'main:wiki/domains/experiments/resume-run.md']), /\/pull\/5/);
-  assert.match(g(f.repo, ['show', 'main:wiki/domains/index.md']), /\(experiments\/resume-run.md\)/);
+  assert.match(g(f.repo, ['show', 'main:wiki/domains/index.md']), /\(experiments\/index.md\)/);
+  assert.match(g(f.repo, ['show', 'main:wiki/domains/experiments/index.md']), /\(resume-run.md\)/);
 });
 test('项目规则必须留在原 PR 等待维护者；重复投递不重复写评论', async (t) => {
   const f = await fixture(t);
@@ -469,4 +473,92 @@ test('签名 Webhook 把同仓 Issue 和 PR 交给公共处理入口', async () 
     ['bounty', 6],
     ['submission', 5],
   ]);
+});
+
+test('成员 inbox 的经验收录至个人目录，同时保留其他待整理投稿且不索引', async t => {
+  const inbox = 'wiki/members/demo/inbox';
+  const f = await fixture(t, async work => {
+    await mkdir(join(work,inbox),{recursive:true});
+    await writeFile(join(work,inbox,'other.md'),'# Pending personal observation');
+  }, work => writeFile(join(work,inbox,'abc.md'),'# 恢复实验\n原检查点验证通过。'));
+  const decide = f.agent.submission;
+  f.agent.submission = async context => {
+    assert.equal(context.wiki[inbox + '/other.md'],undefined);
+    assert.equal(context.submittedPath,inbox + '/abc.md');
+    return {...await decide(),path:'wiki/members/demo/environment.md'};
+  };
+  assert.equal((await processItem(slug,'submission',5,f.opts)).status,'review');
+  const show = file => g(f.repo,['show',f.branch+':'+file]);
+  assert.match(show('wiki/members/index.md'),/demo\/index.md/);
+  assert.match(show('wiki/members/demo/index.md'),/environment.md/);
+  assert.doesNotMatch(show('wiki/members/demo/index.md'),/inbox/);
+  assert.equal(show(inbox+'/other.md'),'# Pending personal observation');
+  assert.equal(g(f.repo,['ls-tree',f.branch,'--',inbox+'/abc.md']),'');
+});
+
+test('完整 Skill 保存 frontmatter、二进制附件、脚本模式并链接领域入口', async t => {
+  const inbox = 'wiki/members/demo/inbox/abc';
+  const skill = 'wiki/domains/experiments/resume-run';
+  const body = '---\nname: resume-run\ndescription: Resume an interrupted run.\n---\n# Resume\n';
+  const f = await fixture(t,undefined,async work => {
+    await mkdir(join(work,inbox,'assets'),{recursive:true});
+    await writeFile(join(work,inbox,'SKILL.md'),body);
+    await writeFile(join(work,inbox,'assets/data.bin'),Buffer.from([0,1,255]));
+    await writeFile(join(work,inbox,'check.sh'),'exit 0\n',{mode:0o755});
+  });
+  const original = (await f.host.pull()).head.sha;
+  const decide = f.agent.submission;
+  f.agent.submission = async ctx => {
+    assert.equal(ctx.skillFiles.length,3);
+    return {...await decide(),path:skill+'/SKILL.md'};
+  };
+  assert.equal((await processItem(slug,'submission',5,f.opts)).status,'review');
+  assert.ok(g(f.repo,['show',f.branch+':'+skill+'/SKILL.md']).startsWith(body));
+  for (const file of ['check.sh','assets/data.bin']) {
+    assert.equal(g(f.repo,['ls-tree',original,'--',inbox+'/'+file]).split('\t')[0],
+      g(f.repo,['ls-tree',f.branch,'--',skill+'/'+file]).split('\t')[0]);
+  }
+  assert.match(g(f.repo,['show',f.branch+':wiki/domains/experiments/index.md']),/resume-run\/SKILL.md/);
+  assert.equal(g(f.repo,['ls-tree',f.branch,'--',inbox]),'');
+});
+
+test('经验可以整理成可从领域索引发现的 Skill', async t => {
+  const f = await fixture(t);
+  const decide = f.agent.submission;
+  const skill = 'wiki/domains/experiments/resume-run/SKILL.md';
+  f.agent.submission = async () => ({
+    ...await decide(), path: skill,
+    body: '---\nname: resume-run\ndescription: Resume an interrupted run.\n---\n\n# Resume\n\nVerify the checkpoint.'
+  });
+  assert.equal((await processItem(slug,'submission',5,f.opts)).status,'merged');
+  assert.match(g(f.repo,['show','main:'+skill]),/^---\nname: resume-run/);
+  assert.match(g(f.repo,['show','main:wiki/domains/experiments/index.md']),/resume-run\/SKILL.md/);
+});
+
+test('Curator 将成员无法同步的正式路径留给维护者，保留投稿原文', async t => {
+  for (const path of ['wiki/domains/CON/note.md', 'wiki/domains/Storage/note.md']) {
+    await t.test(path, async t => {
+      const f = await fixture(t, async work => {
+        await mkdir(join(work, 'wiki/domains/storage'));
+        await writeFile(join(work, 'wiki/domains/storage/other.md'), '# Existing entry');
+      });
+      const original = (await f.host.pull()).head.sha;
+      const decide = f.agent.submission;
+      f.agent.submission = async () => ({ ...await decide(), path });
+      assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
+      assert.equal(f.state.merged, false);
+      assert.equal((await f.host.pull()).head.sha, original);
+    });
+  }
+});
+
+test('普通 PR 即使采用投稿分支名，也须有投稿标签才进入 Curator', async t => {
+  const f = await fixture(t);
+  const pull = await f.opts.host.pull(5);
+  f.opts.host.pull = async () => ({ ...pull, labels: [] });
+  const result = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(result.status, 'skipped');
+  assert.equal(f.state.proposalCount, 0);
+  assert.equal(f.comments.length, 0);
+  assert.equal(f.state.merged, false);
 });

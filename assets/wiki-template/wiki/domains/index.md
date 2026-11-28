@@ -1,3 +1,3 @@
-# 领域经验
+# Domains
 
-团队已验证的做法按任务领域收录。使用前请核对条目的适用条件。
+Link each domain index here. Group verified knowledge and skills by task.
