@@ -635,13 +635,38 @@ test(
       const controlPosition = (locator) =>
         locator.evaluate((el) => [el.offsetLeft, el.offsetTop, el.offsetWidth]);
       const startPosition = await controlPosition(start);
-      const startingSpinner = runtime
-        .getByRole('button', { name: '正在启动…', disabled: true })
-        .locator('.share-spinner');
+      async function clickWithPending(button, label) {
+        // Hidden Windows windows can complete the transition between two Playwright polls.
+        const observed = await runtime.evaluateHandle((region, label) => {
+          const state = { seen: false };
+          const observer = new MutationObserver(() => {
+            state.seen ||= [...region.querySelectorAll('button:disabled')].some(
+              (item) => item.textContent.trim() === label && item.querySelector('.share-spinner'),
+            );
+          });
+          observer.observe(region, { attributes: true, childList: true, subtree: true, characterData: true });
+          return { state, observer };
+        }, label);
+        try {
+          await button.click();
+          await page.waitForFunction(({ state }) => state.seen, observed);
+        } finally {
+          await observed.evaluate(({ observer }) => observer.disconnect());
+          await observed.dispose();
+        }
+      }
       const scanGate = env.GH_STATE + '.hold-curator-scan';
       await writeFile(scanGate, '');
-      subtest.after(() => rm(scanGate, { force: true }));
-      await Promise.all([startingSpinner.waitFor(), start.click()]);
+      subtest.after(async () => {
+        await rm(scanGate, { force: true });
+        const opts = { stateDir: env.SUPERWIKI_CURATOR_HOME };
+        const { curatorStatus, controlCurator } = await import('../../packages/curator/dist/index.js');
+        if ((await curatorStatus(repo, opts)).running) {
+          await controlCurator(repo, 'stop', opts);
+          for (let i = 0; i < 100 && (await curatorStatus(repo, opts)).running; i++) await delay(50);
+        }
+      });
+      await clickWithPending(start, '正在启动…');
       await page.getByText('等待首次签名投递（含 ping）').waitFor();
       await navStatus(curatorNav, true, '本机运行中');
       curatorPid = (await page.evaluate((repo) => window.superwiki.status(repo), repo)).pid;
@@ -670,7 +695,7 @@ test(
       assert.ok(await stop.evaluate((el) => el.classList.contains('destructive')));
       assert.deepEqual(await controlPosition(stop), startPosition);
       const stopping = runtime.getByRole('button', { name: '正在停止…', disabled: true });
-      await Promise.all([stopping.locator('.share-spinner').waitFor(), stop.click()]);
+      await clickWithPending(stop, '正在停止…');
       await ready();
       await button('项目设置').click();
       await ready();
