@@ -13,6 +13,16 @@ async function call<K extends keyof DesktopRequests>(
 function request<K extends keyof DesktopRequests>(name: K) {
   return (...args: Parameters<DesktopRequests[K]>) => call(name, ...args);
 }
+// The document owns the close listener even while React remounts the workbench.
+let flushEditor: (() => Promise<void>) | undefined;
+ipcRenderer.on('superwiki:flush-before-close', async () => {
+  try {
+    await flushEditor?.();
+    await call('closeAfterSave');
+  } catch {
+    /* Renderer presents a save failure and keeps the editor open. */
+  }
+});
 const api: DesktopApi = {
   home: request('home'),
   diagnostics: request('diagnostics'),
@@ -93,18 +103,10 @@ const api: DesktopApi = {
   copyDraftText: request('copyDraftText'),
   open: request('open'),
   onClosing(flush) {
-    const close = async () => {
-      try {
-        await flush();
-        await call('closeAfterSave');
-      } catch {
-        /* Renderer presents a save failure and keeps the editor open. */
-      }
-    };
-    ipcRenderer.on('superwiki:flush-before-close', close);
+    flushEditor = flush;
     void call('enableCloseGuard');
     return () => {
-      ipcRenderer.off('superwiki:flush-before-close', close);
+      if (flushEditor === flush) flushEditor = undefined;
     };
   },
 };

@@ -860,6 +860,10 @@ test(
         page.evaluate((repo) => window.superwiki.start(repo), otherRepo),
         /已绑定/,
       );
+      await page.getByRole('button', { name: '停止本机自动处理' }).click();
+      await page.getByRole('button', { name: '在本机启动团队助手' }).waitFor();
+      assert.equal((await page.evaluate((repo) => window.superwiki.status(repo), repo)).running, false);
+      curatorPid = undefined;
       await session.app.close();
     });
   },

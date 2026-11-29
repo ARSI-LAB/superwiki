@@ -76,6 +76,15 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
     const context = browser.contexts()[0];
     const page = context.pages()[0] ?? (await context.waitForEvent('page'));
     await page.getByRole('button', { name: /打开本地项目/ }).waitFor();
+    if (round === 0) {
+      await writeFile(
+        path.join(desktop, 'src/renderer/workbench.ts'),
+        "\ndocument.documentElement.dataset.workbenchHot = 'ready';\n",
+        { flag: 'a' },
+      );
+      await page.locator('html[data-workbench-hot="ready"]').waitFor();
+      await page.getByRole('button', { name: /打开本地项目/ }).waitFor();
+    }
     assert.equal(await page.evaluate(async () => (await globalThis.superwiki.home()).project), null);
   }
 });

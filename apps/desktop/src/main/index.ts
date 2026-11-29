@@ -28,6 +28,10 @@ import { findTeam, remember, removeProject, select, workspace } from './settings
 const storeFile = path.join(app.getPath('userData'), 'workspaces.json');
 let window: BrowserWindow | null = null;
 let guardClose = false;
+let quitAfterSave = false;
+app.on('before-quit', () => {
+  quitAfterSave = true;
+});
 const session = createWorkspaceSession(storeFile, () => {
   feed.reset();
   shares.invalidatePreview();
@@ -230,7 +234,7 @@ function register() {
       },
       closeAfterSave: () => {
         guardClose = false;
-        setImmediate(() => window?.close());
+        setImmediate(() => (quitAfterSave ? app.quit() : window?.close()));
       },
     },
   );

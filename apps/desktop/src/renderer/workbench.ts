@@ -1,4 +1,4 @@
-import { createContext, useContext, type RefObject } from 'react';
+import { createContext, useContext, type Context, type RefObject } from 'react';
 import type { ShareStatus, Workspace } from '../shared';
 
 export interface Workbench {
@@ -14,7 +14,10 @@ export interface Workbench {
   save: RefObject<(() => Promise<void>) | null>;
   tools: HTMLDivElement | null;
 }
-export const WorkbenchContext = createContext<Workbench | null>(null);
+// React Refresh can replace consumers before the existing provider remounts.
+export const WorkbenchContext: Context<Workbench | null> =
+  import.meta.hot?.data.workbenchContext ?? createContext<Workbench | null>(null);
+if (import.meta.hot) import.meta.hot.data.workbenchContext = WorkbenchContext;
 export function useWorkbench() {
   const value = useContext(WorkbenchContext);
   if (!value) throw Error('工作台尚未加载');
