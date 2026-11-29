@@ -277,14 +277,16 @@ function ActivityPage({ view }: { view: keyof typeof pages }) {
           />
           {refreshButton}
           {filter === 'assigned' && (
-            <label className="activity-open-only">
-              <input
-                type="checkbox"
-                checked={openAssigned}
-                onChange={(e) => setOpenAssigned(e.target.checked)}
-              />{' '}
-              仅看开放问题
-            </label>
+            <div className="activity-open-only">
+              <label className="checkbox-choice">
+                <input
+                  type="checkbox"
+                  checked={openAssigned}
+                  onChange={(e) => setOpenAssigned(e.target.checked)}
+                />
+                <span>仅看开放问题</span>
+              </label>
+            </div>
           )}
         </div>
       )}

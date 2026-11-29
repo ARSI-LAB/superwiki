@@ -188,8 +188,9 @@ export function Onboarding() {
           {join && (
             <section className="join-details" aria-labelledby="join-details-heading">
               <h2 id="join-details-heading">加入时会执行的操作</h2>
-              <label>
-                <input type="checkbox" name="readOnly" /> 只读接入，跳过个人账号和目录设置
+              <label className="checkbox-choice">
+                <input type="checkbox" name="readOnly" />
+                <span>只读接入，跳过个人账号和目录设置</span>
               </label>
               <ul>
                 <li>绑定所选项目与团队 Wiki，并从 GitHub 同步知识快照到本地。</li>

@@ -13,6 +13,7 @@ export interface ShareStatus {
   file: string;
   title: string;
   progress: string;
+  notificationExpired?: boolean;
   result?: { url: string; number: number };
   error?: string;
 }

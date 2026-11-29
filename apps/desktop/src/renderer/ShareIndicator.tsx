@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation, useRevalidator } from 'react-router-dom';
 import type { ShareStatus } from '../shared';
 import { api } from './model';
@@ -12,46 +12,50 @@ function label(share: ShareStatus) {
   return share.progress + '…';
 }
 
-export function ShareIndicator({ floating = false }: { floating?: boolean }) {
+export function ShareIndicator() {
   const { shares, go, run } = useWorkbench();
   const { revalidate } = useRevalidator();
   const { pathname } = useLocation();
   const panel = useRef<HTMLDivElement>(null);
-  const pending = shares.filter((s) => !s.result && !s.error);
-  const current = pending.at(-1) ?? shares.at(-1);
+  const [reading, setReading] = useState<string[]>([]);
+  const visible = shares.filter((share) => !share.notificationExpired || reading.includes(share.token));
+  const pending = visible.filter((s) => !s.result && !s.error);
+  const current = pending.at(-1) ?? visible.at(-1);
   if (!current) return null;
   const summary = pending.length > 1 ? pending.length + ' 篇草稿正在分享…' : label(current);
   const state = current.error ? 'failed' : current.result ? 'sent' : 'pending';
   return (
-    <div className={floating ? 'share-toast' : 'share-indicator'} data-state={state}>
+    <div className="share-toast" data-state={state}>
       <button
         type="button"
-        className={floating ? 'share-toast-trigger' : 'secondary'}
+        className="share-toast-trigger"
         popoverTarget="share-panel"
         title="查看分享状态"
         aria-label={summary}
       >
-        {floating && (
-          <span className="share-toast-symbol" aria-hidden="true">
-            {state === 'pending' ? (
-              <span className="share-spinner" />
-            ) : (
-              <Icon name={state === 'sent' ? 'check' : 'alert'} />
-            )}
-          </span>
-        )}
+        <span className="share-toast-symbol" aria-hidden="true">
+          {state === 'pending' ? (
+            <span className="share-spinner" />
+          ) : (
+            <Icon name={state === 'sent' ? 'check' : 'alert'} />
+          )}
+        </span>
         <span className="share-toast-text">
           <span role="status">{summary}</span>
-          {floating && <small>{current.title}</small>}
+          <small>{current.title}</small>
         </span>
-        {floating && (
-          <span className="share-toast-chevron">
-            <Icon name="right" />
-          </span>
-        )}
+        <span className="share-toast-chevron">
+          <Icon name="right" />
+        </span>
       </button>
-      <div id="share-panel" ref={panel} popover="auto" aria-label="分享状态">
-        {shares.map((share) => (
+      <div
+        id="share-panel"
+        ref={panel}
+        popover="auto"
+        aria-label="分享状态"
+        onToggle={(event) => setReading(event.newState === 'open' ? visible.map((share) => share.token) : [])}
+      >
+        {visible.map((share) => (
           <section key={share.token}>
             <strong>{share.title}</strong>
             <p className="meta">{label(share)}</p>

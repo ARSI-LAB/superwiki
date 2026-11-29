@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { publish } from '@superwiki/core';
 import type { ProjectSelection, PublishedPreview, ShareStatus } from '../shared.js';
 
+const successNoticeMs = 5000;
+
 export class DraftShares {
   private preview?: PublishedPreview & { token: string };
   private jobs = new Map<string, ShareStatus & ProjectSelection>();
@@ -58,6 +60,9 @@ export class DraftShares {
       (result) => {
         if (this.preview === preview) this.invalidatePreview();
         update({ result: { url: result.url, number: result.number } });
+        setTimeout(() => {
+          if (this.jobs.has(token)) update({ notificationExpired: true });
+        }, successNoticeMs).unref();
       },
       (err) => update({ error: err instanceof Error ? err.message : String(err) }),
     );

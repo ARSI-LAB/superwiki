@@ -89,12 +89,6 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
   await button('知识库').click();
   await ready();
-  const position = (locator) =>
-    locator.evaluate((element) => {
-      const { x, y, width } = element.getBoundingClientRect();
-      return { x, y, width };
-    });
-
   const originalHost = await readFile(env.GH_STATE, 'utf8');
   const base = (await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim();
   const name = await page.locator('.detail .source').innerText();
@@ -115,13 +109,15 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   await replaceText('# 交接说明\n\n请附上恢复轮次。\n');
   await button('保存').click();
   await ready();
-  const editorSearch = page.getByLabel('筛选工作区文件');
-  const editorSearchPosition = await position(editorSearch);
+  const explorer = page.getByRole('region', { name: '资源管理器' });
+  const editorSearch = explorer.getByLabel('筛选工作区文件');
+  await editorSearch.waitFor();
+  assert.equal(await page.locator('.workbench-bar input').count(), 0);
   await button('隐藏资源管理器').click();
-  await page.getByRole('region', { name: '资源管理器' }).waitFor({ state: 'hidden' });
-  assert.deepEqual(await position(editorSearch), editorSearchPosition);
-  await button('显示资源管理器').click();
-  await page.getByRole('region', { name: '资源管理器' }).waitFor();
+  await explorer.waitFor({ state: 'hidden' });
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+p' : 'Control+p');
+  await editorSearch.waitFor();
+  assert.ok(await editorSearch.evaluate((input) => input === document.activeElement));
   if ((await button('预览 Markdown').getAttribute('aria-pressed')) !== 'true')
     await button('预览 Markdown').click();
   await page.getByRole('heading', { name: '交接说明' }).waitFor();

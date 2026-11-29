@@ -5,7 +5,7 @@ import { markdown } from './markdown';
 import { Button, Modal } from './ui';
 import { useWorkbench } from './workbench';
 
-import { createPortal } from 'react-dom';
+import { flushSync } from 'react-dom';
 import { Icon } from './Icon';
 import { EditorExplorer, FileGlyph } from './EditorExplorer';
 import type { BufferState } from './CodePane';
@@ -46,7 +46,7 @@ export async function editorLoader({ request }: LoaderFunctionArgs) {
 
 export function WikiEditor() {
   const initial = useLoaderData<typeof editorLoader>();
-  const { run, save, busy, report, go, tools, error } = useWorkbench();
+  const { run, save, busy, report, go, error } = useWorkbench();
   const session = useRef(initial.workspace);
   const [workspace, setWorkspace] = useState(initial.workspace);
   const [path, setPath] = useState(initial.path);
@@ -97,7 +97,7 @@ export function WikiEditor() {
         !document.querySelector('dialog[open]')
       ) {
         e.preventDefault();
-        setExploring(true);
+        flushSync(() => setExploring(true));
         search.current?.focus();
         search.current?.select();
       }
@@ -219,16 +219,19 @@ export function WikiEditor() {
       <h1 className="sr-only" tabIndex={-1}>
         编辑知识库
       </h1>
-      {tools &&
-        createPortal(
+      {exploring && (
+        <section className="ide-explorer" aria-label="资源管理器">
+          <div className="ide-section-title">
+            <strong>资源管理器</strong>
+            <Tool label="新建文件" icon="addFile" action={() => fileAction('new')} />
+          </div>
           <label className="workbench-search">
             <Icon name="search" />
             <input
               ref={search}
               aria-label="筛选工作区文件"
-              placeholder={'查找文件 · ' + base(workspace.repo)}
+              placeholder="查找文件"
               value={filter}
-              onFocus={() => setExploring(true)}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
@@ -248,15 +251,7 @@ export function WikiEditor() {
               }}
             />
             <kbd>{shortcut}</kbd>
-          </label>,
-          tools,
-        )}
-      {exploring && (
-        <section className="ide-explorer" aria-label="资源管理器">
-          <div className="ide-section-title">
-            <strong>资源管理器</strong>
-            <Tool label="新建文件" icon="addFile" action={() => fileAction('new')} />
-          </div>
+          </label>
           <div className="ide-root">
             <Icon name="folder" />
             <strong>{base(workspace.repo)}</strong>

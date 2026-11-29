@@ -80,7 +80,6 @@ export function Shell() {
   const save = useRef<(() => Promise<void>) | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [shares, setShares] = useState<ShareStatus[]>([]);
   useEffect(() => api.onShares(setShares), []);
   const [tasks, setTasks] = useState({ count: 0, stale: false });
@@ -184,7 +183,7 @@ export function Shell() {
   );
   return (
     <WorkbenchContext.Provider
-      value={{ initialQuestion, home, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
+      value={{ initialQuestion, home, shares, busy, error, report: setNotice, run, go, reader, save }}
     >
       {projectPage ? (
         <div className="shell">
@@ -192,8 +191,6 @@ export function Shell() {
             className={'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')}
           >
             {windows && brand}
-            {!windows && <ShareIndicator />}
-            <div className="workbench-tools flex items-center gap-2 shrink-0" ref={setTools} />
           </header>
           <aside>
             {!windows && brand}
@@ -250,10 +247,10 @@ export function Shell() {
         <div id="notice" role="status" aria-live="polite" hidden={!error && !notice} data-error={!!error}>
           {error || notice}
         </div>
-        {windows && projectPage && <ShareIndicator floating />}
-      </div>
-      <div id="loading" role="status" aria-live="polite" hidden={!busy}>
-        正在处理…
+        <div id="loading" role="status" aria-live="polite" hidden={!busy}>
+          正在处理…
+        </div>
+        {projectPage && <ShareIndicator />}
       </div>
     </WorkbenchContext.Provider>
   );

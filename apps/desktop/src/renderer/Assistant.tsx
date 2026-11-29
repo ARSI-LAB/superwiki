@@ -330,22 +330,22 @@ export function Assistant() {
               </label>
             )}
           </div>
-          <label>
-            <input
-              type="checkbox"
-              checked={options.autoShare}
-              disabled={busy}
-              onChange={(e) => setReview({ ...review, autoShare: e.target.checked })}
-            />{' '}
-            自动分享待分享草稿
-          </label>
-          {options.autoShare && (
-            <>
-              <p>
-                每次定时或立即整理后，将当前项目「待分享」中的草稿和 Skill 提交到 {home.project?.repo}
-                ，包括已有草稿。
-              </p>
-              <label>
+          <div className="assistant-auto-share">
+            <label className="checkbox-choice">
+              <input
+                type="checkbox"
+                checked={options.autoShare}
+                disabled={busy}
+                aria-describedby="auto-share-description"
+                onChange={(e) => setReview({ ...review, autoShare: e.target.checked })}
+              />
+              <span>整理后自动分享草稿</span>
+            </label>
+            <p id="auto-share-description">
+              手动或定时整理后，将全部待分享草稿和 Skill 提交到 {home.project?.repo}，包括已有草稿。
+            </p>
+            {options.autoShare && (
+              <label className="assistant-share-check">
                 分享前检查
                 <select
                   disabled={busy}
@@ -356,8 +356,8 @@ export function Assistant() {
                   <option value="skip">跳过检查，直接提交 PR</option>
                 </select>
               </label>
-            </>
-          )}
+            )}
+          </div>
           <div className="assistant-form-actions">
             <Button
               kind={reviewEdited ? 'primary' : 'secondary'}

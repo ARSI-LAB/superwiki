@@ -114,6 +114,33 @@ label {
   gap: 6px;
   font-weight: 560;
 }
+.checkbox-choice {
+  display: inline-grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: baseline;
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  align-content: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.checkbox-choice input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  align-self: start;
+  margin-block-start: calc((1lh - 16px) / 2);
+  accent-color: var(--primary);
+}
+.checkbox-choice:has(:disabled) {
+  cursor: default;
+  color: var(--muted);
+}
 textarea {
   resize: vertical;
 }
@@ -201,23 +228,11 @@ textarea {
 .windows .sidebar-navigation {
   padding-top: 12px;
 }
-.workbench-tools {
-  -webkit-app-region: no-drag;
-}
-.workbench-tools:empty {
-  display: none;
-}
-.share-indicator {
-  -webkit-app-region: no-drag;
-  flex-shrink: 0;
-}
-.share-indicator > button {
-  anchor-name: --share-trigger;
-  min-height: 30px;
-  font-size: 12px;
-}
 #share-panel {
-  inset: 45px 12px auto auto;
+  inset: auto;
+  position-anchor: --share-toast;
+  right: anchor(right);
+  bottom: calc(anchor(top) + 8px);
   margin: 0;
   width: min(360px, 90vw);
   max-height: 65vh;
@@ -234,11 +249,6 @@ textarea {
 }
 #share-panel section + section {
   border-top: 1px solid var(--line);
-}
-.share-indicator #share-panel {
-  position-anchor: --share-trigger;
-  top: calc(anchor(bottom) + 8px);
-  right: anchor(right);
 }
 .workbench-feedback {
   position: fixed;
@@ -336,12 +346,6 @@ button > .share-spinner {
 }
 .share-toast:has(:popover-open) .share-toast-chevron svg {
   transform: rotate(90deg);
-}
-.share-toast #share-panel {
-  position-anchor: --share-toast;
-  inset: auto;
-  right: anchor(right);
-  bottom: calc(anchor(top) + 8px);
 }
 .workbench-search {
   display: flex;
@@ -598,10 +602,7 @@ main h1[tabindex='-1']:focus-visible {
   margin-bottom: 14px;
 }
 .activity-open-only {
-  display: flex;
-  align-items: center;
   flex-basis: 100%;
-  font-size: 14px;
 }
 .activity-refresh {
   min-height: 1.6em;
@@ -1796,9 +1797,6 @@ dialog::backdrop {
 }
 #loading,
 #notice {
-  position: fixed;
-  z-index: 5;
-  right: 22px;
   max-width: calc(100vw - 40px);
   padding: 9px 15px;
   border-radius: 8px;
@@ -1809,26 +1807,13 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 #loading {
-  top: 12px;
   pointer-events: none;
   animation: loading-appear 0s 180ms backwards;
-}
-.shell ~ #loading {
-  top: 56px;
-}
-.shell:has(> .mac-titlebar) ~ #loading {
-  top: 42px;
-}
-.windows #loading {
-  top: calc(env(titlebar-area-height, 40px) + 8px);
 }
 @keyframes loading-appear {
   from {
     opacity: 0;
   }
-}
-#notice {
-  position: static;
 }
 #notice[data-error='true'] {
   background: var(--danger);

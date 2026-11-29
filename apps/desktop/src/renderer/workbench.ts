@@ -12,7 +12,6 @@ export interface Workbench {
   run(task: () => Promise<unknown>, saveFirst?: boolean): void;
   reader: RefObject<{ article: string; expanded: Map<string, boolean> }>;
   save: RefObject<(() => Promise<void>) | null>;
-  tools: HTMLDivElement | null;
 }
 // React Refresh can replace consumers before the existing provider remounts.
 export const WorkbenchContext: Context<Workbench | null> =

@@ -771,7 +771,7 @@ test(
     await ready();
     assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), localVersion);
     assert.equal(await editor.inputValue(), diskVersion);
-    await t.test('分享在后台继续，跨页面显示实际阶段和分享回执', async () => {
+    await t.test('分享在后台继续，成功提示自动消失后可在我的分享查看 PR', async () => {
       await button('生成经验模版').click();
       await ready();
       await button('预览分享').click();
@@ -783,18 +783,17 @@ test(
         await button('正在查询分享 PR 和分支…').waitFor();
         assert.equal(await page.getByRole('dialog', { name: '确认分享草稿' }).count(), 0);
         assert.equal(await button('预览分享').isDisabled(), true);
-        if (process.platform === 'win32') {
-          const toast = page.locator('.share-toast-trigger');
-          assert.equal(
-            await toast.locator('small').innerText(),
-            await page.locator('.list-button[aria-current="true"] strong').innerText(),
-          );
-          await toast.click();
-          const panel = await page.locator('#share-panel').boundingBox();
-          const bounds = await toast.boundingBox();
-          assert.ok(panel && bounds && panel.y + panel.height <= bounds.y);
-          await page.keyboard.press('Escape');
-        }
+        assert.equal(await page.locator('.workbench-bar button, .workbench-bar input').count(), 0);
+        const toast = page.locator('.share-toast-trigger');
+        assert.equal(
+          await toast.locator('small').innerText(),
+          await page.locator('.list-button[aria-current="true"] strong').innerText(),
+        );
+        await toast.click();
+        const panel = await page.locator('#share-panel').boundingBox();
+        const bounds = await toast.boundingBox();
+        assert.ok(panel && bounds && panel.y + panel.height <= bounds.y);
+        await page.keyboard.press('Escape');
         await button('知识库').click();
         await page.getByRole('heading', { name: '知识库', exact: true }).waitFor();
         assert.equal(await button('正在查询分享 PR 和分支…').isVisible(), true);
@@ -811,10 +810,13 @@ test(
       assert.equal(await button('打开分享 PR').getAttribute('data-value'), pulls[0].url);
       assert.equal(await page.getByRole('heading', { name: '知识库', exact: true }).isVisible(), true);
       await page.keyboard.press('Escape');
-      await button('待分享').click();
-      await ready();
-      assert.equal(await editor.inputValue(), diskVersion);
-      await button('查看分享进度').click();
+      await submissionReceipt.waitFor({ state: 'hidden', timeout: 8000 });
+      await button('分享失败').click();
+      assert.equal(await page.locator('#share-panel').getByText('已提交 PR #1', { exact: true }).count(), 0);
+      await button('关闭提示').click();
+      await page.locator('.share-toast').waitFor({ state: 'hidden' });
+      await button('我的分享').click();
+      await page.locator('[data-act="activity-item"]').filter({ hasText: pulls[0].title }).click();
       await page.getByRole('dialog', { name: pulls[0].title }).waitFor();
       assert.equal(await button('打开分享 PR').getAttribute('data-value'), pulls[0].url);
       await button('关闭详情').click();
