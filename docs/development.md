@@ -25,7 +25,7 @@ pnpm dev
 
 日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
 
-调试单个桌面场景可在 `pnpm build` 后运行 `node --test tests/e2e/wiki-editor.test.mjs`。问答、知识编辑、项目切换和活动列表各自建立独立的临时 Git 仓库、GitHub 替身和 Electron 配置。设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 为已打包应用的可执行文件绝对路径，可以用同一套测试验收桌面包。
+调试单个桌面场景可在 `pnpm build` 后运行 `node --test tests/e2e/wiki-editor.test.mjs`。问答、知识编辑、项目切换和活动列表各自建立独立的临时 Git 仓库、GitHub 替身和 Electron 配置。设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 为已打包应用的可执行文件绝对路径，可以用同一套测试验收桌面包。Windows 上先运行 NSIS 安装程序，再把这个变量指向安装目录的 `SuperWiki.exe`。安装版与 `win-unpacked` 共用应用标识，同时测试这两个副本时，开始菜单快捷方式可能指向临时目录。
 
 ## 双成员复用实验
 
