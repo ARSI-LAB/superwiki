@@ -8,21 +8,20 @@
     "build": "electron-vite build",
     "dev": "electron-vite dev --watch",
     "start": "pnpm dev",
-    "package": "pnpm build && node scripts/package.mjs",
+    "package": "pnpm build && electron-builder --publish never",
     "check": "tsc --noEmit -p tsconfig.json"
   },
-  "dependencies": {
-    "@superwiki/core": "workspace:*",
-    "@superwiki/curator": "workspace:*"
-  },
   "devDependencies": {
+    "@superwiki/core": "workspace:*",
+    "@superwiki/curator": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@types/markdown-it": "14.1.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "45.5.0",
-    "electron-vite": "^5.0.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "5.0.0",
     "markdown-it": "14.1.0",
     "monaco-editor": "^0.58.0",
     "playwright-core": "1.65.1",
@@ -31,5 +30,37 @@
     "react-router-dom": "^7.18.7",
     "tailwindcss": "^4.3.5",
     "vite": "^7.3.8"
+  },
+  "description": "SuperWiki 团队知识工作台",
+  "build": {
+    "appId": "org.superwiki.desktop",
+    "productName": "SuperWiki",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/main/cli/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/main/cli",
+        "to": "cli"
+      }
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "target": "zip",
+      "identity": "-",
+      "category": "public.app-category.developer-tools"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "perMachine": false,
+      "oneClick": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

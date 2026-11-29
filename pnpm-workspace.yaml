@@ -2,8 +2,14 @@ packages:
   - apps/*
   - packages/*
 allowBuilds:
+  # Squirrel.Windows is unused by the NSIS target.
+  electron-winstaller: false
   electron: true
   esbuild: true
 
 # Preserve the framework symlinks in Electron's macOS distribution.
 sideEffectsCache: false
+
+# Wait for Electron to release its single-instance lock before a dev restart.
+patchedDependencies:
+  electron-vite@5.0.0: patches/electron-vite@5.0.0.patch

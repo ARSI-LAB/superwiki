@@ -20,7 +20,7 @@ pnpm dev
 | `pnpm test` | 构建 CLI 及其依赖，运行单元和集成测试。在临时 Git 仓库中验证成员接入、离线快照、分享和 Curator 处理流程，GitHub 交互使用测试替身。 |
 | `pnpm test:desktop` | 在图形会话中后台启动 Electron，隐藏窗口并运行全部桌面交互回归。调试时可设置 `SUPERWIKI_TEST_BACKGROUND=0` 显示窗口。 |
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
-| `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。Windows 使用系统自带的 `tar.exe` 生成 `SuperWiki-Windows-<架构>.zip`，完整解压后双击 `SuperWiki.exe`。macOS 生成 `SuperWiki.app` 和 zip。 |
+| `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。electron-builder 在 Windows 生成当前用户的 NSIS 安装程序，在 macOS 生成包含 SuperWiki.app 的 zip。 |
 
 日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
 

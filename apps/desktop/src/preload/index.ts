@@ -15,6 +15,7 @@ function request<K extends keyof DesktopRequests>(name: K) {
 }
 const api: DesktopApi = {
   home: request('home'),
+  diagnostics: request('diagnostics'),
   login: request('login'),
   chooseDirectory: request('chooseDirectory'),
   create: request('create'),

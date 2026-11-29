@@ -1,4 +1,5 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { ensureToolPath } from './environment.js';
 import type { DesktopHandlers, DesktopRequests } from '../shared.js';
 
 type Channel = keyof DesktopRequests;
@@ -37,8 +38,10 @@ export function registerDesktopRequests(project: ProjectSession, handlers: Deskt
   function register<K extends Channel>(channel: K) {
     ipcMain.handle(
       'superwiki:' + channel,
-      (event, expected: unknown, ...args: Parameters<DesktopRequests[K]>) => {
+      async (event, expected: unknown, ...args: Parameters<DesktopRequests[K]>) => {
         checkSender(event);
+        if (channel !== 'home' && channel !== 'enableCloseGuard' && channel !== 'closeAfterSave')
+          await ensureToolPath();
         const invoke = () => {
           project.checkSession(expected);
           return handlers[channel](...args);

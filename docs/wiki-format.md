@@ -36,6 +36,8 @@
 
 Curator 可以一起审阅 Skill 的 Markdown 参考资料。含脚本、二进制或无法完整读取的附件时，在原 PR 核对。项目规则、成员职责和对已有知识的更正也需要经过审阅。
 
+分享 Skill 时，SuperWiki 会把 Git 索引已记录的脚本可执行位带入 Wiki。为未跟踪的脚本跨平台声明权限，可在 Skill 根目录的 `.gitattributes` 写入 `scripts/*.sh superwiki-executable`。使用 `-superwiki-executable` 可显式设为普通文件。预览和发布使用同一份权限清单。
+
 ## 怎样让 Curator 记住一次纠正
 
 在「团队知识 → 审阅分享」打开分享，也可以直接在 GitHub 的开放分享 PR 中留言、提交审阅意见或行内评论。Curator 会读取仓库协作者的反馈，包括只有读取权限的账号。

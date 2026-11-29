@@ -1,3 +1,4 @@
+export { codexCommand } from './agent.js';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdir, open, readdir, rm, writeFile } from 'node:fs/promises';

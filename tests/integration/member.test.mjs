@@ -377,13 +377,17 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await mkdir(path.join(skill, 'assets'), { recursive: true });
     await writeFile(path.join(skill, 'SKILL.md'), entry);
     await writeFile(path.join(skill, 'assets/sample.bin'), attachment);
+    await writeFile(path.join(skill, '.gitattributes'), 'run.sh superwiki-executable\n');
+    for (const name of ['run.sh', 'tracked.sh']) await writeFile(path.join(skill, name), '#!/bin/sh\n');
+    await git(skill, 'add', '--force', 'tracked.sh');
+    await git(skill, 'update-index', '--chmod=+x', 'tracked.sh');
     const preview = await call(a, 'draft', 'preview', skill);
     assert.deepEqual(
       preview.files.map((f) => f.path),
-      ['SKILL.md', 'assets/sample.bin'],
+      ['.gitattributes', 'SKILL.md', 'assets/sample.bin', 'run.sh', 'tracked.sh'],
     );
-    assert.equal(preview.files[0].text, entry);
-    assert.equal(preview.files[1].text, undefined);
+    assert.equal(preview.files.find((f) => f.path === 'SKILL.md').text, entry);
+    assert.equal(preview.files.find((f) => f.path === 'assets/sample.bin').text, undefined);
     const { listDrafts, saveDraft } = await import('../../packages/core/dist/index.js');
     assert.ok((await listDrafts(a)).some((d) => d.file === skill));
     await saveDraft(a, skill, entry);
@@ -393,6 +397,10 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await writeFile(path.join(skill, 'assets/sample.bin'), attachment);
     const record = await call(a, 'draft', 'publish', skill);
     const committed = 'wiki/members/demo/inbox/resume-run';
+    const tree = await git(bare, 'ls-tree', '-r', record.branch + ':' + committed);
+    assert.match(tree, /^100755 blob .*\trun\.sh$/m);
+    assert.match(tree, /^100755 blob .*\ttracked\.sh$/m);
+    assert.match(tree, /^100644 blob .*\tassets\/sample\.bin$/m);
     assert.equal(await git(bare, 'show', record.branch + ':' + committed + '/SKILL.md'), entry.trim());
     assert.equal(
       await git(bare, 'rev-parse', record.branch + ':' + committed + '/assets/sample.bin'),

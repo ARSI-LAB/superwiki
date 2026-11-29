@@ -1,3 +1,4 @@
+import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { ProjectChoices } from './ProjectSwitcher';
 import type { settingsLoader, curatorLoader } from './loaders';
 import { useEffect, useRef, useState } from 'react';
@@ -65,6 +66,7 @@ export function Welcome() {
           {choice('/create', 'create', '创建团队知识库', '为团队准备 GitHub 仓库和接入说明')}
           {choice('/join', 'join', '加入已有知识库', '将本地项目连接到团队仓库')}
         </div>
+        <EnvironmentDiagnostics />
         {home.teams.length > 0 && (
           <Button kind="link" action={() => go('/projects')}>
             返回项目列表
@@ -250,6 +252,7 @@ export function Settings() {
   return (
     <div className="project-settings">
       <Heading title="项目设置" />
+      <EnvironmentDiagnostics />
       <section className="settings-connection" aria-label="项目连接">
         <header className="settings-repository">
           <span className="settings-book">

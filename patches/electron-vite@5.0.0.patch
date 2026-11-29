@@ -1,0 +1,21 @@
+diff --git a/dist/chunks/lib-7y7CgM8M.js b/dist/chunks/lib-7y7CgM8M.js
+--- a/dist/chunks/lib-7y7CgM8M.js
++++ b/dist/chunks/lib-7y7CgM8M.js
+@@ -26,11 +26,13 @@
+         if (mainViteConfig && !options.rendererOnly) {
+             const watchHook = () => {
+                 logger.info(colors.green(`\nelectron main process rebuilt successfully`));
+-                if (ps) {
+-                    ps.removeAllListeners();
++                if (ps && !ps.killed) {
++                    ps.removeListener('close', process.exit);
++                    ps.once('close', () => {
++                        ps = startElectron(inlineConfig.root);
++                        logger.info(colors.green(`\nrestarting electron app...\n`));
++                    });
+                     ps.kill();
+-                    ps = startElectron(inlineConfig.root);
+-                    logger.info(colors.green(`\nrestarting electron app...\n`));
+                 }
+             };
+             await doBuild(mainViteConfig, watchHook, errorHook);

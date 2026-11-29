@@ -18,7 +18,7 @@ npm install --global ./artifacts/superwiki-0.3.0.tgz
 
 安装命令中的文件名以本次打包输出为准。运行 `superwiki --help` 查看命令。需要登录 GitHub 时可运行 `gh auth login`。
 
-需要图形界面时，在已安装依赖的源码目录运行 `pnpm dev` 打开桌面工作台。Windows 用户也可以完整解压团队分发的桌面 zip，双击其中的 `SuperWiki.exe`。Windows 和 macOS 的打包步骤见[开发与验证](docs/development.md)。
+需要图形界面时，在已安装依赖的源码目录运行 `pnpm dev` 打开桌面工作台。Windows 用户也可以运行团队分发的 NSIS 安装程序，从开始菜单打开 SuperWiki。Windows 和 macOS 的打包步骤见[开发与验证](docs/development.md)。
 
 ## CLI 命令体系
 

@@ -1,3 +1,4 @@
+import { environmentDiagnostics, ensureToolPath } from './environment.js';
 import { createWorkspaceSession } from './workspace-session.js';
 import { createActivityFeed } from './activity-feed.js';
 import { githubUrl } from './github-url.js';
@@ -65,6 +66,7 @@ function absoluteDirectory(dir: unknown): string {
 }
 async function verifySelection({ repo, dir }: ProjectSelection) {
   if (!dir) return;
+  await ensureToolPath();
   const project = await core.findBinding(dir);
   if (project?.projectDir !== dir || project.repo.toLowerCase() !== repo.toLowerCase())
     throw Error('本地目录的绑定已更改，请重新添加项目。');
@@ -79,6 +81,7 @@ function register() {
       withSettings,
     },
     {
+      diagnostics: environmentDiagnostics,
       home: async () => {
         const home = workspace(session.settings);
         if (home.project) {
@@ -259,6 +262,11 @@ async function createWindow() {
       nodeIntegration: false,
     },
   });
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+    window.webContents.on('console-message', (details) => {
+      if (details.level === 'error') console.error('[renderer]', details.message);
+    });
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
     if (url !== pageUrl) event.preventDefault();
@@ -278,6 +286,9 @@ async function createWindow() {
     window = null;
   });
   await window.loadURL(pageUrl);
+}
+if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+  process.once('SIGTERM', () => app.quit());
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

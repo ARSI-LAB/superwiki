@@ -11,7 +11,7 @@ const runShell = promisify(exec);
 
 test(
   '实际 Electron 接入、Markdown 浏览、草稿外部变更保护，以及退出时自动保存',
-  { timeout: 180_000 },
+  { timeout: 600_000 },
   async (t) => {
     let curatorPid;
     t.after(async () => {
@@ -44,6 +44,11 @@ test(
         const { x, y, width } = element.getBoundingClientRect();
         return { x, y, width };
       });
+    await button('检查本机环境').click();
+    await page.getByText(/gh version .*demo/).waitFor();
+    const diagnostics = await page.evaluate(() => window.superwiki.diagnostics());
+    assert.ok(path.isAbsolute(diagnostics.find((tool) => tool.tool === 'git').path));
+    assert.equal(diagnostics.find((tool) => tool.tool === 'gh').login, 'demo');
     // GitHub login is a suggestion; the empty-repo action is available while it loads.
     await writeFile(env.GH_STATE + '.delay-login', '1');
     await page.getByRole('button', { name: /^创建团队知识库/ }).click();

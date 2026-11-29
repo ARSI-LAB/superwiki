@@ -13,7 +13,7 @@ import {
   type Project,
 } from './local.js';
 import type { Submission } from './submissions.js';
-import { currentLogin } from './adapters.js';
+import { currentLogin, gitBytes } from './adapters.js';
 import { memberInbox, validWikiSegment } from './wiki-format.js';
 
 export interface Draft {
@@ -140,6 +140,24 @@ async function skillFiles(root: string) {
     }
   }
   await visit('');
+  if (!files.length) return files;
+  const [index, attributes] = await Promise.all([
+    gitBytes(root, ['ls-files', '--stage', '-z', '--', '.']),
+    gitBytes(root, ['check-attr', '-z', '--stdin', 'superwiki-executable'], {
+      input: files.map((file) => file.path).join('\0') + '\0',
+    }),
+  ]);
+  const modes = new Map<string, string>();
+  for (const record of index.toString().split('\0')) {
+    const match = /^(100644|100755) [a-f0-9]+ 0\t(.+)$/s.exec(record);
+    if (match) modes.set(match[2], match[1]);
+  }
+  const values = attributes.toString().split('\0');
+  for (let i = 0; i + 2 < values.length; i += 3) {
+    if (values[i + 2] === 'set') modes.set(values[i], '100755');
+    if (values[i + 2] === 'unset') modes.set(values[i], '100644');
+  }
+  for (const file of files) file.mode = modes.get(file.path) ?? file.mode;
   return files;
 }
 export async function readSelection(p: Project, input: string) {

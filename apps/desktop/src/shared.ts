@@ -40,7 +40,15 @@ export interface KnowledgeAnswer {
   sources: KnowledgeSource[];
   checked: KnowledgeSource[];
 }
+export interface ToolDiagnostic {
+  tool: 'git' | 'gh' | 'codex';
+  path?: string;
+  version?: string;
+  login?: string;
+  detail?: string;
+}
 export interface DesktopApi {
+  diagnostics(): Promise<ToolDiagnostic[]>;
   askKnowledge(question: string, context?: { question: string; answer: string }[]): Promise<KnowledgeAnswer>;
   home(): Promise<Workspace>;
   login(): Promise<string>;
