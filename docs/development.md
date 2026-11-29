@@ -9,7 +9,7 @@ pnpm dev
 
 `pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新，主进程代码变更后会重新构建并重启 Electron，preload 变更后会重新构建并刷新窗口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
-在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
+在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。起始页和项目设置中的「检查本机环境」会显示桌面实际找到的 Git、gh、Codex 的版本、路径，以及 gh 的登录状态。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -18,6 +18,7 @@ pnpm dev
 | `pnpm test:unit` | 直接测试知识片段排序、引用核对等纯逻辑，可独立运行。 |
 | `pnpm verify` | 本地完整验证。按工作区依赖顺序构建一次，然后运行静态检查、单元、集成和 Electron 测试；需要图形会话。 |
 | `pnpm test` | 构建 CLI 及其依赖，运行单元和集成测试。在临时 Git 仓库中验证成员接入、离线快照、分享和 Curator 处理流程，GitHub 交互使用测试替身。 |
+| `pnpm test:dev` | 在临时源码副本中触发两次主进程热重启，每次检查真实窗口的首页和 IPC。 |
 | `pnpm test:desktop` | 在图形会话中后台启动 Electron，隐藏窗口并运行全部桌面交互回归。调试时可设置 `SUPERWIKI_TEST_BACKGROUND=0` 显示窗口。 |
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
 | `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。electron-builder 在 Windows 生成当前用户的 NSIS 安装程序，在 macOS 生成包含 SuperWiki.app 的 zip。 |

@@ -357,7 +357,7 @@ test('两个入口并发启动时复用同一后台 PID，关闭发起者后轮�
   const { spawnSync } = await import('node:child_process');
   const { readFile } = await import('node:fs/promises');
   const { fileURLToPath } = await import('node:url');
-  const { curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const { curatorStatus, controlCurator } = await import('../../packages/curator/dist/index.js');
   const temp = await mkdtemp(join(tmpdir(), 'superwiki-curator-detach-'));
   const bin = join(temp, 'bin'),
     stateDir = join(temp, 'state');
@@ -365,14 +365,12 @@ test('两个入口并发启动时复用同一后台 PID，关闭发起者后轮�
   await installGh(bin, "console.log('[]');");
   let pid;
   t.after(async () => {
-    if (pid) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {}
-      for (let i = 0; i < 50 && (await curatorStatus(slug, { stateDir })).running; i++)
+    if ((await curatorStatus(slug, { stateDir })).running) {
+      await controlCurator(slug, 'stop', { stateDir });
+      for (let i = 0; i < 100 && (await curatorStatus(slug, { stateDir })).running; i++)
         await new Promise((r) => setTimeout(r, 50));
     }
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   });
   const moduleURL = new URL('../../packages/curator/dist/index.js', import.meta.url).href;
   const entry = fileURLToPath(new URL('../../packages/curator/dist/run.js', import.meta.url));

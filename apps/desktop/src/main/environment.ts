@@ -21,6 +21,10 @@ async function executable(name: string) {
   }
 }
 
+export async function ensureGitPath() {
+  if (process.platform === 'darwin' && !(await executable('git'))) await ensureToolPath();
+}
+
 let pendingPath: Promise<void> | undefined;
 export function ensureToolPath() {
   if (process.platform !== 'darwin') return;

@@ -1,4 +1,4 @@
-import { environmentDiagnostics, ensureToolPath } from './environment.js';
+import { environmentDiagnostics, ensureGitPath, ensureToolPath } from './environment.js';
 import { createWorkspaceSession } from './workspace-session.js';
 import { createActivityFeed } from './activity-feed.js';
 import { githubUrl } from './github-url.js';
@@ -66,7 +66,7 @@ function absoluteDirectory(dir: unknown): string {
 }
 async function verifySelection({ repo, dir }: ProjectSelection) {
   if (!dir) return;
-  await ensureToolPath();
+  await ensureGitPath();
   const project = await core.findBinding(dir);
   if (project?.projectDir !== dir || project.repo.toLowerCase() !== repo.toLowerCase())
     throw Error('本地目录的绑定已更改，请重新添加项目。');
@@ -323,6 +323,7 @@ else {
           void verifySelection({ repo: team.repo, dir })
             .then(async () => {
               if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
+                await ensureToolPath();
                 const enabled = await resumeMember(dir);
                 await updateAssistantTray(dir, team.repo, enabled, openWindow);
               }

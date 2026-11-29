@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const source = path.join(root, 'apps/desktop');
+const { chromium } = createRequire(path.join(source, 'package.json'))('playwright-core');
+
+test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { timeout: 90000 }, async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-dev-'));
+  const desktop = path.join(temp, 'apps/desktop');
+  await mkdir(desktop, { recursive: true });
+  for (const name of ['package.json', 'electron.vite.config.mts', 'src']) {
+    await cp(path.join(source, name), path.join(desktop, name), { recursive: true });
+  }
+  for (const dir of ['apps/cli', 'packages', 'apps/desktop/node_modules']) {
+    await symlink(path.join(root, dir), path.join(temp, dir), 'junction');
+  }
+  const launcher = spawn(
+    process.execPath,
+    [path.join(source, 'node_modules/electron-vite/bin/electron-vite.js'), 'dev', '--watch'],
+    {
+      cwd: desktop,
+      env: {
+        ...process.env,
+        SUPERWIKI_DESKTOP_DATA: path.join(temp, 'profile'),
+        SUPERWIKI_TEST_BACKGROUND: '1',
+        REMOTE_DEBUGGING_PORT: '0',
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    },
+  );
+  const closed = once(launcher, 'close');
+  const endpoints = createInterface({ input: launcher.stderr })[Symbol.asyncIterator]();
+  let browser;
+  t.after(async () => {
+    if (browser?.isConnected()) {
+      await browser
+        .contexts()[0]
+        ?.pages()[0]
+        ?.close()
+        .catch(() => {});
+      await browser.close();
+    }
+    if (launcher.exitCode === null && launcher.signalCode === null) {
+      const exited = await Promise.race([closed.then(() => true), delay(3000, false, { ref: false })]);
+      if (!exited) launcher.kill();
+    }
+    await closed;
+    await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const marker = path.join(desktop, 'src/main/restart-marker.ts');
+  const entry = path.join(desktop, 'src/main/index.ts');
+  for (let round = 0; round < 3; round++) {
+    if (round) {
+      await browser.close();
+      await writeFile(marker, 'export default ' + round + ';\n');
+      if (round === 1) await writeFile(entry, "\nimport './restart-marker.js';\n", { flag: 'a' });
+    }
+    let endpoint;
+    while (!endpoint) {
+      const { value: line, done } = await endpoints.next();
+      if (done) break;
+      endpoint = /DevTools listening on (ws:\/\/\S+)/.exec(line)?.[1];
+    }
+    assert.ok(endpoint, '开发服务在窗口就绪前退出');
+    browser = await chromium.connectOverCDP(endpoint);
+    const context = browser.contexts()[0];
+    const page = context.pages()[0] ?? (await context.waitForEvent('page'));
+    await page.getByRole('button', { name: /打开本地项目/ }).waitFor();
+    assert.equal(await page.evaluate(async () => (await globalThis.superwiki.home()).project), null);
+  }
+});
