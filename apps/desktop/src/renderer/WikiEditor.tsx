@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLoaderData, type LoaderFunctionArgs } from 'react-router-dom';
 import { api, base, errorText } from './model';
 import { markdown } from './markdown';
@@ -124,10 +124,10 @@ export function WikiEditor() {
     [preview, body, path],
   );
   const pendingSave = useRef(Promise.resolve());
-  const update = (w: typeof workspace) => {
+  const update = useCallback((w: typeof workspace) => {
     session.current = w;
     setWorkspace(w);
-  };
+  }, []);
   const display = (p: string, text: string | null) => {
     setPath(p);
     saved.current = text;
@@ -156,7 +156,7 @@ export function WikiEditor() {
       clearTimeout(timer);
       if (save.current === flush) save.current = null;
     };
-  }, [body, path, save, report]);
+  }, [body, path, save, report, update]);
   async function select(p: string) {
     const result = await api.wikiFile(session.current.revision, p);
     display(p, result.text);
@@ -216,7 +216,9 @@ export function WikiEditor() {
       style={exploring ? { gridTemplateColumns: explorerWidth + 'px minmax(0,1fr)' } : undefined}
       className={'ide' + (!exploring ? ' explorer-hidden' : '')}
     >
-      <h1 className="sr-only" tabIndex={-1}>编辑知识库</h1>
+      <h1 className="sr-only" tabIndex={-1}>
+        编辑知识库
+      </h1>
       {tools &&
         createPortal(
           <label className="workbench-search">

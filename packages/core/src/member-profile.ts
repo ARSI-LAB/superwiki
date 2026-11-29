@@ -21,7 +21,7 @@ export async function prepareMember(p: Project, login: string, commit: string) {
   let profile: Buffer | undefined;
   async function seed(path: string, bytes: Buffer, mode = 0o644) {
     const target = await local(p, 'members', login, path);
-    if (!await writeNewFile(target, bytes, mode) && !(await lstat(target)).isFile())
+    if (!(await writeNewFile(target, bytes, mode)) && !(await lstat(target)).isFile())
       throw Error('成员目录中的目标不是普通文件：' + target);
   }
   // Curator can collect member notes before the member publishes a profile.
@@ -33,8 +33,13 @@ export async function prepareMember(p: Project, login: string, commit: string) {
       if (isMemberInbox(path)) continue;
       const name = path.slice(source.length + 1);
       const [mode, type, oid] = entry.slice(0, tab).split(' ');
-      if (!path.startsWith(source + '/') || !name.split('/').every(validWikiSegment) ||
-          !['100644', '100755'].includes(mode) || type !== 'blob') throw Error('不支持的成员文件：' + path);
+      if (
+        !path.startsWith(source + '/') ||
+        !name.split('/').every(validWikiSegment) ||
+        !['100644', '100755'].includes(mode) ||
+        type !== 'blob'
+      )
+        throw Error('不支持的成员文件：' + path);
       let bytes = await gitBytes(dir, ['cat-file', 'blob', oid]);
       if (name === 'index.md') {
         if (source === template) bytes = Buffer.from(bytes.toString('utf8').replaceAll('{{login}}', login));
@@ -46,7 +51,10 @@ export async function prepareMember(p: Project, login: string, commit: string) {
   if (!profile) throw Error('成员模板缺少 templates/member/index.md。');
   await seed('inbox/.gitkeep', Buffer.alloc(0));
   // Keep the original PR base while there are unpublished local edits.
-  if (!previous || (existing && (await readFile(await local(p, 'members', login, 'index.md'))).equals(profile)))
+  if (
+    !previous ||
+    (existing && (await readFile(await local(p, 'members', login, 'index.md'))).equals(profile))
+  )
     await writeJson(stateFile, { ...previous, base: commit });
   return memberDir;
 }
@@ -70,7 +78,13 @@ export async function shareProfile(projectDir: string) {
       // A later revision can build on the merged profile without requiring another join.
       const branch = await defaultHead(dir);
       const ref = 'refs/remotes/origin/' + branch;
-      await git(dir, ['fetch', '--no-write-fetch-head', '--no-tags', 'origin', '+refs/heads/' + branch + ':' + ref]);
+      await git(dir, [
+        'fetch',
+        '--no-write-fetch-head',
+        '--no-tags',
+        'origin',
+        '+refs/heads/' + branch + ':' + ref,
+      ]);
       const latest = await git(dir, ['rev-parse', ref]);
       const authorPage = await git(dir, ['ls-tree', latest, '--', path + '/index.md']);
       if (authorPage.split(/[ \t]/)[2] === state.published.oid) base = latest;
@@ -78,18 +92,30 @@ export async function shareProfile(projectDir: string) {
     const indexPath = 'wiki/members/index.md';
     const indexItem = await git(dir, ['ls-tree', base, '--', indexPath]);
     if (indexItem && !/^100(?:644|755) blob /.test(indexItem)) throw Error('成员索引必须是 Markdown 文件。');
-    const index = indexItem ? (await gitBytes(dir, ['show', base + ':' + indexPath])).toString('utf8') : '# Members\n';
+    const index = indexItem
+      ? (await gitBytes(dir, ['show', base + ':' + indexPath])).toString('utf8')
+      : '# Members\n';
     const link = login + '/index.md';
     const files = new Map([[path + '/index.md', text]]);
     if (!index.includes('](' + link + ')'))
       files.set(indexPath, Buffer.from(index.trimEnd() + '\n\n- [@' + login + '](' + link + ')\n'));
-    if (!await git(dir, ['ls-tree', base, '--', path + '/inbox/.gitkeep']))
+    if (!(await git(dir, ['ls-tree', base, '--', path + '/inbox/.gitkeep'])))
       files.set(path + '/inbox/.gitkeep', Buffer.alloc(0));
 
-    const tree = await writeGitTree(dir, base, [...files].map(([path, body]) => ({ path, mode: '100644', body })));
-    if (tree === await git(dir, ['rev-parse', base + '^{tree}'])) throw Error('个人首页与已收录版本一致。');
-    const receipt = await publishTree(dir, { repo: p.repo, id: 'profile-' + login + '-' + base.slice(0, 12), base, tree },
-      '更新 @' + login + ' 的个人首页', p.repo, login, '由成员确认分享个人首页和成员索引。');
+    const tree = await writeGitTree(
+      dir,
+      base,
+      [...files].map(([path, body]) => ({ path, mode: '100644', body })),
+    );
+    if (tree === (await git(dir, ['rev-parse', base + '^{tree}']))) throw Error('个人首页与已收录版本一致。');
+    const receipt = await publishTree(
+      dir,
+      { repo: p.repo, id: 'profile-' + login + '-' + base.slice(0, 12), base, tree },
+      '更新 @' + login + ' 的个人首页',
+      p.repo,
+      login,
+      '由成员确认分享个人首页和成员索引。',
+    );
     await writeJson(stateFile, { base, published: { oid, receipt } });
     return receipt;
   });

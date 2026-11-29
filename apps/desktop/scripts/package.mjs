@@ -24,8 +24,8 @@ async function installApp(resources) {
       productName: 'SuperWiki',
       version,
       type: 'module',
-      main: 'dist/main/main.mjs'
-    })
+      main: 'dist/main/main.mjs',
+    }),
   );
 }
 
@@ -41,12 +41,12 @@ async function packageMac(stage, archive) {
     CFBundleDisplayName: 'SuperWiki',
     CFBundleIdentifier: 'org.superwiki.desktop',
     CFBundleShortVersionString: version,
-    CFBundleVersion: version
+    CFBundleVersion: version,
   })) {
     execFileSync('/usr/libexec/PlistBuddy', [
       '-c',
       'Set :' + key + ' ' + value,
-      path.join(contents, 'Info.plist')
+      path.join(contents, 'Info.plist'),
     ]);
   }
   execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', bundle], { stdio: 'pipe' });
@@ -62,7 +62,10 @@ async function packageWindows(stage, archive) {
   await installApp(path.join(bundle, 'resources'));
   await rename(path.join(bundle, path.basename(electron)), path.join(bundle, 'SuperWiki.exe'));
   const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
-  execFileSync(tar, ['-a', '-c', '-f', path.basename(archive), 'SuperWiki'], { cwd: stage, windowsHide: true });
+  execFileSync(tar, ['-a', '-c', '-f', path.basename(archive), 'SuperWiki'], {
+    cwd: stage,
+    windowsHide: true,
+  });
 }
 
 await mkdir(release, { recursive: true });

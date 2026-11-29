@@ -3,6 +3,7 @@ import { activityLoader, curatorLoader, settingsLoader, draftsLoader } from './l
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, redirect, RouterProvider, useNavigate, useRouteError } from 'react-router-dom';
 import { api, errorText } from './model';
+import { KnowledgeChat } from './KnowledgeChat';
 import { ProjectHome } from './ProjectHome';
 import { Shell } from './Shell';
 import { Curator, Onboarding, Projects, Settings, Welcome } from './Project';
@@ -23,9 +24,15 @@ function LoadError() {
       <div className="form-page">
         <h1>无法打开工作台</h1>
         <div className="panel">
-          <p role="alert" className="error">{errorText(error)}</p>
-          <button className="primary" onClick={() => void navigate('/')}>重新加载</button>
-          <button className="secondary" onClick={() => void navigate('/projects')}>切换项目</button>
+          <p role="alert" className="error">
+            {errorText(error)}
+          </p>
+          <button className="primary" onClick={() => void navigate('/')}>
+            重新加载
+          </button>
+          <button className="secondary" onClick={() => void navigate('/projects')}>
+            切换项目
+          </button>
         </div>
       </div>
     </main>
@@ -36,7 +43,8 @@ const router = createMemoryRouter([
     path: '/',
     Component: Shell,
     loader: () => api.home(),
-    shouldRevalidate: () => true,
+    shouldRevalidate: ({ currentUrl, nextUrl }) =>
+      !(currentUrl.pathname === '/home' && nextUrl.pathname === '/ask'),
     ErrorBoundary: LoadError,
     HydrateFallback: () => (
       <div id="loading" role="status">
@@ -49,10 +57,18 @@ const router = createMemoryRouter([
         Component: () => null,
         loader: async () => {
           const home = await api.home();
-          return redirect(home.project ? '/home' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome');
+          return redirect(
+            home.project ? '/home' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome',
+          );
         },
       },
-      { path: 'assistant', Component: Assistant, loader: () => api.assistant(), ErrorBoundary: AssistantLoadError },
+      {
+        path: 'assistant',
+        Component: Assistant,
+        loader: () => api.assistant(),
+        ErrorBoundary: AssistantLoadError,
+      },
+      { path: 'ask', Component: KnowledgeChat },
       { path: 'home', Component: ProjectHome },
       { path: 'projects', Component: Projects },
       { path: 'welcome', Component: Welcome },

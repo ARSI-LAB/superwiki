@@ -7,8 +7,19 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { findBinding, git, locked, writeJson } from '@superwiki/core';
 import { acquire, digest, owner, readJson } from './state.js';
 import { webhook } from './webhook.js';
-import { collectExperience, scanBounties, reviewReply } from './member-tasks.js';
-import { memberPaths, configAt, optionsFor, reviewSlot, repliesAt, type MemberProgress, type MemberPaths, type MemberOptions, type MemberConfig } from './member-state.js';
+import { collectExperience, sharePending, scanBounties, reviewReply } from './member-tasks.js';
+import {
+  memberPaths,
+  configAt,
+  optionsFor,
+  dailySlot,
+  reviewSlot,
+  repliesAt,
+  type MemberProgress,
+  type MemberPaths,
+  type MemberOptions,
+  type MemberConfig,
+} from './member-state.js';
 
 export type { MemberOptions } from './member-state.js';
 type Task = 'review' | 'scan';
@@ -20,43 +31,71 @@ function workerPaths(p: MemberPaths, task: Task) {
 }
 type WorkerPaths = ReturnType<typeof workerPaths>;
 function active(config: MemberConfig, task: Task) {
-  return config.enabled && (task === 'review'
-    ? config.reviewEnabled && config.frequency !== 'manual'
-    : config.bountyEnabled && config.bountyMode !== 'off');
+  return config.enabled && (task === 'review' ? config.reviewEnabled : config.bountyEnabled);
 }
 type Progress = MemberProgress & { input?: string };
 async function taskProgress(p: MemberPaths, task: Task): Promise<Progress> {
-  const current = await readJson<Progress>(workerPaths(p, task).progress);
-  if (current) return current;
-  const old = await readJson<Progress>(p.progress) ?? {};
-  if (task === 'review') return { lastReview: old.lastReview, nextReview: old.nextReview, input: old.input, result: old.result };
-  return { lastScan: old.lastScan, lastDelivery: old.lastDelivery };
+  return (await readJson<Progress>(workerPaths(p, task).progress)) ?? {};
 }
 async function taskStatus(p: MemberPaths, task: Task) {
   const [progress, lock, requested, manualAt] = await Promise.all([
-    taskProgress(p, task), owner(workerPaths(p, task).lock), exists(join(p.root, task)),
+    taskProgress(p, task),
+    owner(workerPaths(p, task).lock),
+    exists(join(p.root, task)),
     readJson<string>(join(p.root, task + '-manual.json')),
   ]);
   return { ...progress, lock, requested, manualAt };
 }
 async function snapshot(p: MemberPaths) {
-  const [{secret, ...config}, review, scan, legacy, replies] = await Promise.all([
-    configAt(p), taskStatus(p, 'review'), taskStatus(p, 'scan'), owner(p.lock), repliesAt(p),
+  const [{ secret, ...config }, review, scan, replies] = await Promise.all([
+    configAt(p),
+    taskStatus(p, 'review'),
+    taskStatus(p, 'scan'),
+    repliesAt(p),
   ]);
-  const workers = { review: active(config, 'review') && Boolean(review.lock || legacy),
-    scan: active(config, 'scan') && Boolean(scan.lock || legacy) };
-  const taskBusy = { review: Boolean(review.lock && (!workers.review || review.activity || review.requested)),
-    scan: Boolean(scan.lock && (!workers.scan || scan.activity || scan.requested)) };
-  return { config: { ...config, hasSecret: Boolean(secret) }, workers, taskBusy, running: workers.review || workers.scan,
-    progress: { reviewManualAt: review.manualAt, scanManualAt: scan.manualAt,
-      lastReview: review.lastReview, nextReview: workers.review ? review.nextReview : undefined, result: review.result,
-      lastScan: scan.lastScan, lastDelivery: scan.lastDelivery,
+  const workers = {
+    review: active(config, 'review') && Boolean(review.lock),
+    scan: active(config, 'scan') && Boolean(scan.lock),
+  };
+  const taskBusy = {
+    review: Boolean(review.lock && (!workers.review || review.activity || review.requested)),
+    scan: Boolean(scan.lock && (!workers.scan || scan.activity || scan.requested)),
+  };
+  return {
+    config: { ...config, hasSecret: Boolean(secret) },
+    workers,
+    taskBusy,
+    running: workers.review || workers.scan,
+    progress: {
+      reviewManualAt: review.manualAt,
+      scanManualAt: scan.manualAt,
+      lastReview: review.lastReview,
+      nextReview: workers.review ? review.nextReview : undefined,
+      result: review.result,
+      lastScan: scan.lastScan,
+      nextScan:
+        workers.scan && config.bountyMode === 'daily'
+          ? dailySlot(config.bountyTime, new Date(), true)
+          : undefined,
+      lastDelivery: scan.lastDelivery,
       activity: [review.lock && review.activity, scan.lock && scan.activity].filter(Boolean).join(' · '),
-      error: [review.error, scan.error].filter(Boolean).join(' · ') },
-    replies: Object.values(replies).filter(r => r.status === 'ready').sort((a,b) => a.number - b.number) };
+      error: [review.error, scan.error].filter(Boolean).join(' · '),
+    },
+    replies: Object.values(replies)
+      .filter((r) => r.status === 'ready')
+      .sort((a, b) => a.number - b.number),
+  };
 }
-export async function memberStatus(project: string) { return snapshot(await memberPaths(project)); }
-export async function memberReply(project: string, number: number, version: string, body: string, action: 'save'|'send'|'dismiss') {
+export async function memberStatus(project: string) {
+  return snapshot(await memberPaths(project));
+}
+export async function memberReply(
+  project: string,
+  number: number,
+  version: string,
+  body: string,
+  action: 'save' | 'send' | 'dismiss',
+) {
   return reviewReply(await memberPaths(project), number, version, body, action);
 }
 async function launch(member: MemberPaths, task: Task, once = false) {
@@ -68,10 +107,27 @@ async function launch(member: MemberPaths, task: Task, once = false) {
   const log = await open(join(member.root, 'assistant.log'), 'a', 0o600);
   const entry = process.env.SUPERWIKI_CURATOR_ENTRY ?? fileURLToPath(new URL('./run.js', import.meta.url));
   try {
-    const child = spawn(process.execPath, [entry, '--member-project', member.project.projectDir, '--member-task', task, ...(once ? ['--once'] : [])], { detached: true, windowsHide: true,
-      stdio: ['ignore', log.fd, log.fd], env: { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } });
+    const child = spawn(
+      process.execPath,
+      [
+        entry,
+        '--member-project',
+        member.project.projectDir,
+        '--member-task',
+        task,
+        ...(once ? ['--once'] : []),
+      ],
+      {
+        detached: true,
+        windowsHide: true,
+        stdio: ['ignore', log.fd, log.fd],
+        env: { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+      },
+    );
     let error: Error | undefined;
-    child.once('error', e => { error = e; });
+    child.once('error', (e) => {
+      error = e;
+    });
     child.unref();
     for (let i = 0; i < 100; i++) {
       if (error) throw error;
@@ -80,41 +136,57 @@ async function launch(member: MemberPaths, task: Task, once = false) {
       if (child.exitCode !== null) break;
       await wait(80);
     }
-    throw Error((await readJson<MemberProgress>(p.progress))?.error || '助手无法启动，请查看 ' + join(member.root, 'assistant.log'));
-  } finally { await log.close(); }
+    throw Error(
+      (await readJson<MemberProgress>(p.progress))?.error ||
+        '助手无法启动，请查看 ' + join(member.root, 'assistant.log'),
+    );
+  } finally {
+    await log.close();
+  }
 }
 
 async function stop(p: WorkerPaths) {
   if (!(await owner(p.lock))) return;
   // Workers check this flag even while a Codex task is in progress.
   await writeFile(join(p.root, 'stop'), '', { mode: 0o600 });
-  for (let i = 0; i < 120 && await owner(p.lock); i++) await wait(100);
+  for (let i = 0; i < 120 && (await owner(p.lock)); i++) await wait(100);
   if (await owner(p.lock)) throw Error('助手正在停止，请稍后重试。');
 }
 function settings(config: MemberConfig, task: Task) {
-  return task === 'review' ? [config.frequency, config.time] :
-    [config.bountyMode, config.pollMinutes, config.port, config.secret];
+  return task === 'review'
+    ? [config.frequency, config.frequency === 'interval' ? config.reviewMinutes : config.time]
+    : [config.bountyMode, config.bountyTime, config.pollMinutes, config.port, config.secret];
 }
 async function applyConfig(p: MemberPaths, old: MemberConfig, config: MemberConfig) {
-  // Older releases ran both tasks under the root lock. Hand off before starting either new worker.
-  await stop(p);
   for (const task of tasks) {
-    const changed = digest(settings(old, task)) !== digest(settings(config, task));
-    // Older versions kept a resident worker even when its trigger was manual.
-    const wasResident = old.enabled && (task === 'review' ? old.reviewEnabled : old.bountyEnabled);
-    if (wasResident && (!active(config, task) || !active(old, task) || changed)) await stop(workerPaths(p, task));
+    if (
+      active(old, task) &&
+      (!active(config, task) || digest(settings(old, task)) !== digest(settings(config, task)))
+    )
+      await stop(workerPaths(p, task));
     if (!active(config, task)) await rm(join(p.root, task), { force: true });
   }
   await writeJson(p.config, config);
+  await startWorkers(p, config);
+}
+async function startWorkers(p: MemberPaths, config: MemberConfig) {
   for (const task of tasks) {
     if (!active(config, task)) continue;
     await rm(join(workerPaths(p, task).root, 'stop'), { force: true });
     await launch(p, task);
   }
 }
-export async function configureMember(project: string, control: boolean | { task: Task; enabled: boolean } | undefined, patch: Partial<MemberOptions> = {}) {
+export async function configureMember(
+  project: string,
+  control: boolean | { task: Task; enabled: boolean } | undefined,
+  patch: Partial<MemberOptions> = {},
+) {
   const single = typeof control === 'object' && control !== null ? control : undefined;
-  if (control !== undefined && typeof control !== 'boolean' && !(single && tasks.includes(single.task) && typeof single.enabled === 'boolean'))
+  if (
+    control !== undefined &&
+    typeof control !== 'boolean' &&
+    !(single && tasks.includes(single.task) && typeof single.enabled === 'boolean')
+  )
     throw Error('请选择开启或关闭的助手任务。');
   const p = await memberPaths(project);
   return locked(join(p.root, 'settings.lock'), async () => {
@@ -124,10 +196,8 @@ export async function configureMember(project: string, control: boolean | { task
       // Starting one task from a paused assistant must leave its sibling off.
       if (single.task === 'review') {
         patch = { ...patch, reviewEnabled: single.enabled, bountyEnabled: active(old, 'scan') };
-        if (old.frequency === 'manual' && !patch.frequency) patch.frequency = 'weekdays';
       } else {
         patch = { ...patch, bountyEnabled: single.enabled, reviewEnabled: active(old, 'review') };
-        if (old.bountyMode === 'off' && !patch.bountyMode) patch.bountyMode = 'poll';
       }
       enabled = single.enabled || undefined;
     }
@@ -137,10 +207,21 @@ export async function configureMember(project: string, control: boolean | { task
       if (enabled) throw Error('请先开启至少一项任务的自动化开关。');
       config.enabled = false;
     }
-    if (config.enabled && (!old.enabled || (active(config, 'review') && !active(old, 'review')))) config.enabledAt = new Date().toISOString();
+    const intervalChanged =
+      config.frequency === 'interval' &&
+      (old.frequency !== 'interval' || old.reviewMinutes !== config.reviewMinutes);
+    const reviewStarted = active(config, 'review') && (!active(old, 'review') || intervalChanged);
+    if (config.enabled && (!old.enabled || reviewStarted)) config.enabledAt = new Date().toISOString();
+    if (
+      active(config, 'scan') &&
+      config.bountyMode === 'daily' &&
+      (!active(old, 'scan') || old.bountyMode !== 'daily' || old.bountyTime !== config.bountyTime)
+    )
+      config.bountyEnabledAt = new Date().toISOString();
     if (config.enabled && !old.enabled) config.lastEnabledAt = config.enabledAt;
-    try { await applyConfig(p, old, config); }
-    catch (error) {
+    try {
+      await applyConfig(p, old, config);
+    } catch (error) {
       await applyConfig(p, config, old);
       throw error;
     }
@@ -152,10 +233,8 @@ export async function resumeMember(project: string) {
   return locked(join(p.root, 'settings.lock'), async () => {
     const config = await configAt(p);
     if (!config.enabled) return false;
-    const next = optionsFor(config, {});
-    next.enabled = next.reviewEnabled || next.bountyEnabled;
-    await applyConfig(p, config, next);
-    return next.enabled;
+    await startWorkers(p, config);
+    return true;
   });
 }
 export async function requestMemberTask(project: string, task: Task) {
@@ -163,16 +242,19 @@ export async function requestMemberTask(project: string, task: Task) {
   const p = await memberPaths(project);
   await locked(join(p.root, 'settings.lock'), async () => {
     const config = await configAt(p);
-    if (await owner(p.lock)) await applyConfig(p, config, config);
     const worker = workerPaths(p, task);
     const resident = active(config, task);
     const request = join(p.root, task);
-    if (await owner(worker.lock) && (!resident || (await taskProgress(p, task)).activity || await exists(request)))
+    if (
+      (await owner(worker.lock)) &&
+      (!resident || (await taskProgress(p, task)).activity || (await exists(request)))
+    )
       throw Error('该任务正在运行或已排队。');
     await rm(join(worker.root, 'stop'), { force: true });
     if (resident) await writeFile(request, '', { mode: 0o600 });
-    try { await launch(p, task, !resident); }
-    catch (error) {
+    try {
+      await launch(p, task, !resident);
+    } catch (error) {
       if (resident) await rm(request, { force: true });
       throw error;
     }
@@ -180,22 +262,32 @@ export async function requestMemberTask(project: string, task: Task) {
   });
 }
 async function exists(file: string) {
-  return stat(file).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
+  return stat(file).then(
+    () => true,
+    (e) => {
+      if (e.code === 'ENOENT') return false;
+      throw e;
+    },
+  );
 }
 async function experienceInput(p: MemberPaths) {
   const dir = p.project.projectDir;
   const home = process.env.CODEX_HOME || join(homedir(), '.codex');
   const dirty = await git(dir, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']);
-  const files = dirty.split('\0').filter(Boolean).map(line => join(dir, line.slice(3)));
-  for (const root of ['memories','memories_v2'])
-    for (const name of ['MEMORY.md','memory_summary.md','rollout_summaries']) files.push(join(home,root,name));
+  const files = dirty
+    .split('\0')
+    .filter(Boolean)
+    .map((line) => join(dir, line.slice(3)));
+  for (const root of ['memories', 'memories_v2'])
+    for (const name of ['MEMORY.md', 'memory_summary.md', 'rollout_summaries'])
+      files.push(join(home, root, name));
   // A changed tracked file can remain " M" through many edits.
   const stamps = [];
   for (const file of files) {
     const info = await stat(file).catch(() => undefined);
     stamps.push([file, info?.mtimeMs, info?.size]);
   }
-  return digest([await git(dir,['rev-parse','--verify','HEAD']).catch(() => ''), dirty, stamps]);
+  return digest([await git(dir, ['rev-parse', '--verify', 'HEAD']).catch(() => ''), dirty, stamps]);
 }
 export async function runMember(project: string, task: Task, once = false) {
   const p = await memberPaths(project);
@@ -212,25 +304,39 @@ export async function runMember(project: string, task: Task, once = false) {
   if (!release) return;
   const controller = new AbortController();
   const stopWorker = () => controller.abort();
-  const monitor = setInterval(() => { void exists(join(worker.root, 'stop')).then(found => { if (found) stopWorker(); }).catch(stopWorker); }, 250);
+  const monitor = setInterval(() => {
+    void exists(join(worker.root, 'stop'))
+      .then((found) => {
+        if (found) stopWorker();
+      })
+      .catch(stopWorker);
+  }, 250);
   process.once('SIGTERM', stopWorker);
   process.once('SIGINT', stopWorker);
   let releaseBounties: (() => Promise<void>) | undefined;
   let server: ReturnType<typeof webhook> | undefined;
   const persist = () => writeJson(worker.progress, progress);
   let saved = '';
-  let fullScan = config.bountyMode !== 'off';
+  let fullScan = config.bountyMode === 'poll' || config.bountyMode === 'webhook';
   let retryAt = 0;
   const pending = new Set<number>();
   try {
-    if (!once && task === 'scan' && config.bountyMode !== 'off') {
+    if (!once && task === 'scan') {
       releaseBounties = await acquire(p.bountyLock);
-      if (!releaseBounties) throw Error('本机已有另一个检出在自动跟进分派给你的团队提问。请先关闭另一检出的「自动跟进提问」。');
+      if (!releaseBounties)
+        throw Error('本机已有另一个检出在自动跟进分派给你的团队提问。请先关闭另一检出的「自动跟进提问」。');
     }
     if (!once && task === 'scan' && config.bountyMode === 'webhook') {
-      server = webhook(p.project.repo, config.secret!, (kind, number) => {
-        if (kind === 'bounty') pending.add(number);
-      }, async delivery => { progress.lastDelivery = delivery.at; });
+      server = webhook(
+        p.project.repo,
+        config.secret!,
+        (kind, number) => {
+          if (kind === 'bounty') pending.add(number);
+        },
+        async (delivery) => {
+          progress.lastDelivery = delivery.at;
+        },
+      );
       await new Promise<void>((ok, fail) => {
         server!.once('error', fail);
         server!.listen(config.port, '127.0.0.1', ok);
@@ -241,7 +347,7 @@ export async function runMember(project: string, task: Task, once = false) {
     while (!controller.signal.aborted) {
       const now = new Date();
       const requestFile = join(p.root, task);
-      const manual = once || await exists(requestFile);
+      const manual = once || (await exists(requestFile));
       try {
         if (task === 'review') {
           const slot = reviewSlot(config, now);
@@ -253,16 +359,26 @@ export async function runMember(project: string, task: Task, once = false) {
             await rm(requestFile, { force: true });
             await verifyBinding();
             const input = await experienceInput(p);
-            const count = !manual && input === progress.input ? 0 : await collectExperience(p, progress.lastReview ?? config.since, controller.signal);
+            const count =
+              !manual && input === progress.input
+                ? 0
+                : await collectExperience(p, progress.lastReview ?? config.since, controller.signal);
+            const sharing = await sharePending(p, controller.signal);
             progress.input = input;
             progress.lastReview = now.toISOString();
             progress.result = count ? '已准备 ' + count + ' 份经验草稿' : '没有新的可分享经验';
+            if (sharing) progress.result += ' · ' + sharing;
             progress.error = undefined;
           }
         } else {
-          const polling = config.bountyMode === 'poll' && now.getTime() - Date.parse(progress.lastScan ?? '1970-01-01') >= config.pollMinutes * 60000;
-          if (manual || ((fullScan || polling || pending.size) && now.getTime() >= retryAt)) {
-            const numbers = manual || fullScan || polling ? undefined : [...pending];
+          const polling =
+            config.bountyMode === 'poll' &&
+            now.getTime() - Date.parse(progress.lastScan ?? '1970-01-01') >= config.pollMinutes * 60000;
+          const slot = config.bountyMode === 'daily' && dailySlot(config.bountyTime, now);
+          const dailyDue =
+            slot && slot >= (config.bountyEnabledAt ?? config.enabledAt) && slot > (progress.lastScan ?? '');
+          if (manual || ((fullScan || dailyDue || polling || pending.size) && now.getTime() >= retryAt)) {
+            const numbers = manual || fullScan || dailyDue || polling ? undefined : [...pending];
             pending.clear();
             progress.activity = '正在检查分派给我的团队提问';
             await persist();
@@ -278,27 +394,42 @@ export async function runMember(project: string, task: Task, once = false) {
         if (!controller.signal.aborted) {
           progress.error = String(e);
           retryAt = Date.now() + (task === 'review' ? 5 : 1) * 60_000;
-          if (task === 'scan') fullScan = true;
+          if (task === 'scan' && config.bountyMode !== 'daily') fullScan = true;
         }
       }
       progress.activity = undefined;
       const data = digest(progress);
-      if (data !== saved) { await persist(); saved = data; }
+      if (data !== saved) {
+        await persist();
+        saved = data;
+      }
       if (once) break;
       await wait(1000);
     }
-  } catch (e) { progress.error = String(e); throw e; }
-  finally {
+  } catch (e) {
+    progress.error = String(e);
+    throw e;
+  } finally {
     clearInterval(monitor);
-    process.off('SIGTERM', stopWorker); process.off('SIGINT', stopWorker);
+    process.off('SIGTERM', stopWorker);
+    process.off('SIGINT', stopWorker);
     if (server?.listening) {
       server.closeAllConnections();
-      await new Promise<void>(resolve => server!.close(() => resolve()));
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
     }
     progress.activity = undefined;
-    try { await persist(); } finally { try { await releaseBounties?.(); } finally { await release(); } }
+    try {
+      await persist();
+    } finally {
+      try {
+        await releaseBounties?.();
+      } finally {
+        await release();
+      }
+    }
   }
-  if (once) await locked(join(p.root, 'settings.lock'), async () => {
-    if (active(await configAt(p), task)) await launch(p, task);
-  });
+  if (once)
+    await locked(join(p.root, 'settings.lock'), async () => {
+      if (active(await configAt(p), task)) await launch(p, task);
+    });
 }

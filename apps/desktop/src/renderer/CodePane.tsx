@@ -17,8 +17,11 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker&inline';
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 const palette = getComputedStyle(document.documentElement);
 // Monaco's token theme requires six-digit hex values; CSS can shorten them.
-const color = (name: string) => palette.getPropertyValue('--' + name).trim()
-  .replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
+const color = (name: string) =>
+  palette
+    .getPropertyValue('--' + name)
+    .trim()
+    .replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
 monaco.editor.defineTheme('superwiki', {
   base: 'vs',
   inherit: true,

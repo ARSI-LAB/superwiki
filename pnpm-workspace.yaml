@@ -5,5 +5,5 @@ allowBuilds:
   electron: true
   esbuild: true
 
-# Preserve the framework symlinks created by Electron’s macOS postinstall.
+# Preserve the framework symlinks in Electron's macOS distribution.
 sideEffectsCache: false

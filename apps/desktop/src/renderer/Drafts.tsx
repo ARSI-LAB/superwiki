@@ -7,11 +7,12 @@ import { useWorkbench } from './workbench';
 
 type Draft = Awaited<ReturnType<typeof api.draft>>;
 type Preview = Awaited<ReturnType<typeof api.preview>>;
-const experiencePrompt = '请用 SuperWiki 整理刚完成的这次任务。本次会话实际验证了什么？如果缺少验证结果，告诉我还需要哪项观察，先不用建草稿。\n\n有可复用的发现时，把适用条件、做法和实测结果保存为当前项目的本地草稿，省略凭据和私人信息。如果本次任务已有草稿，请沿用它并保留我的编辑。完成后告诉我标题和保存路径，并提醒我到「待分享」点刷新，预览后确认分享。';
+const experiencePrompt =
+  '请用 SuperWiki 整理刚完成的这次任务。本次会话实际验证了什么？如果缺少验证结果，告诉我还需要哪项观察，先不用建草稿。\n\n有可复用的发现时，把适用条件、做法和实测结果保存为当前项目的本地草稿，省略凭据和私人信息。如果本次任务已有草稿，请沿用它并保留我的编辑。完成后告诉我标题和保存路径，并提醒我到「待分享」点刷新，预览后确认分享。';
 
 function Editor({ draft }: { draft: Draft }) {
   const { busy, run, report, save, shares } = useWorkbench();
-  const publishing = shares.some(s => s.file === draft.file && !s.error && !s.result);
+  const publishing = shares.some((s) => s.file === draft.file && !s.error && !s.result);
   const navigate = useNavigate();
   const location = useLocation();
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -78,8 +79,12 @@ function Editor({ draft }: { draft: Draft }) {
         <span className={conflict ? 'meta warning' : 'meta'} id="save-status" role="status">
           {status}
         </span>
-        <button type="button" className="primary" disabled={publishing || busy}
-          onClick={() => run(async () => setPreview(await api.preview(draft.file)))}>
+        <button
+          type="button"
+          className="primary"
+          disabled={publishing || busy}
+          onClick={() => run(async () => setPreview(await api.preview(draft.file)))}
+        >
           预览分享
         </button>
       </div>
@@ -140,15 +145,19 @@ function Editor({ draft }: { draft: Draft }) {
           <p>
             目标仓库　<strong>{preview.repo}</strong>
           </p>
-          {preview.pr && <div>
-            <p>PR 标题　<strong>{preview.pr.title}</strong></p>
-            <p>PR 说明　{preview.pr.body}</p>
-            <p>新增路径　<code>{preview.pr.path}</code></p>
-          </div>}
+          {preview.pr && (
+            <div>
+              <p>
+                PR 标题　<strong>{preview.pr.title}</strong>
+              </p>
+              <p>PR 说明　{preview.pr.body}</p>
+              <p>
+                新增路径　<code>{preview.pr.path}</code>
+              </p>
+            </div>
+          )}
           <p className="meta">
-            {preview.files
-              ? '以下文件将一起提交到 GitHub。'
-              : '以下为将提交到 GitHub 的完整 Markdown 正文。'}
+            {preview.files ? '以下文件将一起提交到 GitHub。' : '以下为将提交到 GitHub 的完整 Markdown 正文。'}
           </p>
           <pre className="preview-body" data-testid="preview-body">
             {preview.files
@@ -166,28 +175,42 @@ export function Drafts() {
   const loaded = useLoaderData<typeof draftsLoader>();
   const location = useLocation();
   const { go, home, run, shares } = useWorkbench();
-  const latestShare = shares.findLast(s => s.result);
-  const drafts = loaded.drafts.filter(item => !shares.some(s => s.file === item.file && s.result));
-  const draft = drafts.find(item => item.file === loaded.draft?.file) ?? drafts[0];
+  const latestShare = shares.findLast((s) => s.result);
+  const drafts = loaded.drafts.filter((item) => !shares.some((s) => s.file === item.file && s.result));
+  const draft = drafts.find((item) => item.file === loaded.draft?.file) ?? drafts[0];
   const navigate = useNavigate();
-  const [showPrompt, setShowPrompt] = useState(() => new URLSearchParams(location.search).get('guide') === 'prompt');
+  const [showPrompt, setShowPrompt] = useState(
+    () => new URLSearchParams(location.search).get('guide') === 'prompt',
+  );
   return (
     <>
       <Heading title="待分享" desc="内容保存在本地项目，确认分享后才会提交到团队知识库。">
         <div className="actions">
-          <Button kind={draft ? 'secondary' : 'primary'} action={() => setShowPrompt(true)}>让 Agent 整理本次经验</Button>
-          <Button action={() => run(async () => {
-            const file = await api.createExampleDraft();
-            await navigate('/drafts?file=' + encodeURIComponent(file));
-          })}>生成示例经验</Button>
+          <Button kind={draft ? 'secondary' : 'primary'} action={() => setShowPrompt(true)}>
+            让 Agent 整理本次经验
+          </Button>
+          <Button
+            action={() =>
+              run(async () => {
+                const file = await api.createExampleDraft();
+                await navigate('/drafts?file=' + encodeURIComponent(file));
+              })
+            }
+          >
+            生成经验模版
+          </Button>
           <Refresh to={'/drafts' + location.search} />
         </div>
       </Heading>
       {latestShare?.result && (
-        <section className="submission-receipt" aria-label="投稿回执">
-          <div><strong>《{latestShare.title}》已提交 PR #{latestShare.result.number}</strong>
-            <p>接下来在「我的投稿」查看审阅和合并进度。</p></div>
-          <Button action={() => go('/submissions?item=' + latestShare.result!.number)}>跟踪这篇投稿</Button>
+        <section className="submission-receipt" aria-label="分享回执">
+          <div>
+            <strong>
+              《{latestShare.title}》已提交 PR #{latestShare.result.number}
+            </strong>
+            <p>接下来在「我的分享」查看审阅和合并进度。</p>
+          </div>
+          <Button action={() => go('/submissions?item=' + latestShare.result!.number)}>查看分享进度</Button>
         </section>
       )}
       {draft ? (
@@ -210,8 +233,14 @@ export function Drafts() {
           </section>
           <Editor key={location.key + draft.file} draft={draft} />
         </div>
-      ) : !latestShare && (
-        <Empty icon="drafts" title="还没有待分享的内容" hint="在刚完成任务的 Codex 会话中整理经验。草稿写好后点「刷新」，选中标题即可预览。第一次试用也可以点「生成示例经验」。" />
+      ) : (
+        !latestShare && (
+          <Empty
+            icon="drafts"
+            title="还没有待分享的内容"
+            hint="在刚完成任务的 Agent 会话中整理经验。草稿写好后点「刷新」，选中标题即可预览。也可以点「生成经验模版」自己填写。"
+          />
+        )
       )}
       {showPrompt && (
         <Modal
@@ -219,17 +248,25 @@ export function Drafts() {
           close={() => setShowPrompt(false)}
           actions={
             <>
-              <Button action={() => run(async () => {
-                await navigate('/drafts');
-                setShowPrompt(false);
-              })}>返回并刷新草稿</Button>
+              <Button
+                action={() =>
+                  run(async () => {
+                    await navigate('/drafts');
+                    setShowPrompt(false);
+                  })
+                }
+              >
+                返回并刷新草稿
+              </Button>
               <CopyPrompt text={experiencePrompt} />
             </>
           }
         >
-          <p>把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Codex 会话。</p>
+          <p>
+            把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Agent 会话。
+          </p>
           <textarea className="member-prompt" aria-label="整理经验提示词" readOnly value={experiencePrompt} />
-          <p>Codex 写好草稿后点「返回并刷新草稿」，选择它给出的标题，再点「预览分享」。</p>
+          <p>Agent 写好草稿后点「返回并刷新草稿」，选择它给出的标题，再点「预览分享」。</p>
         </Modal>
       )}
     </>

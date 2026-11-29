@@ -6,20 +6,25 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { git, repoSlug } from './adapters.js';
 
 export async function maybeRead(file: string): Promise<Buffer | null> {
-  try { return await readFile(file); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
+  try {
+    return await readFile(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
 }
 
 export async function readJson<T>(file: string): Promise<T | null> {
   const bytes = await maybeRead(file);
-  return bytes === null ? null : JSON.parse(bytes.toString()) as T;
+  return bytes === null ? null : (JSON.parse(bytes.toString()) as T);
 }
 
 // Windows readers (including file indexers) can briefly deny rename/delete sharing.
 export async function renameLocal(from: string, to: string) {
   for (let attempt = 0; ; attempt++) {
-    try { return await rename(from, to); }
-    catch (error) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (process.platform !== 'win32' || !['EBUSY', 'EPERM', 'EACCES'].includes(code ?? '') || attempt >= 6)
         throw error;
@@ -28,26 +33,36 @@ export async function renameLocal(from: string, to: string) {
   }
 }
 
-async function stagedWrite<T>(file: string, body: string | Buffer, mode: number, install: (stage: string) => Promise<T>) {
+async function stagedWrite<T>(
+  file: string,
+  body: string | Buffer,
+  mode: number,
+  install: (stage: string) => Promise<T>,
+) {
   await mkdir(dirname(file), { recursive: true });
   const stage = join(dirname(file), '.' + basename(file) + '.' + randomUUID());
-  await writeFile(stage, body, { flag: 'wx', mode }).catch(async error => {
+  await writeFile(stage, body, { flag: 'wx', mode }).catch(async (error) => {
     if (error.code !== 'EEXIST') await rm(stage, { force: true });
     throw error;
   });
-  try { return await install(stage); }
-  finally { await rm(stage, { force: true }); }
+  try {
+    return await install(stage);
+  } finally {
+    await rm(stage, { force: true });
+  }
 }
 
 export function atomicWrite(file: string, body: string | Buffer) {
-  return stagedWrite(file, body, 0o600, stage => renameLocal(stage, file));
+  return stagedWrite(file, body, 0o600, (stage) => renameLocal(stage, file));
 }
 
 /** Publish the complete contents only if the destination is still absent. */
 export function writeNewFile(file: string, body: string | Buffer, mode = 0o600) {
-  return stagedWrite(file, body, mode, async stage => {
-    try { await link(stage, file); return true; }
-    catch (error) {
+  return stagedWrite(file, body, mode, async (stage) => {
+    try {
+      await link(stage, file);
+      return true;
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
       throw error;
     }
@@ -60,8 +75,11 @@ export async function writeJson(file: string, value: unknown) {
 
 export async function scratch<T>(fn: (dir: string) => Promise<T>) {
   const dir = await mkdtemp(join(tmpdir(), 'superwiki-'));
-  try { return await fn(dir); }
-  finally { await rm(dir, { recursive: true, force: true }); }
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 // Existing project files and repository blobs must never redirect reads or writes through a symlink.
@@ -75,7 +93,10 @@ export async function checked(root: string, ...parts: string[]) {
     current = join(current, part);
     try {
       if ((await lstat(current)).isSymbolicLink()) throw new Error('路径含符号链接：' + current);
-    } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') break; throw e; }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') break;
+      throw e;
+    }
   }
   return target;
 }
@@ -87,17 +108,27 @@ export async function locked<T>(file: string, fn: () => Promise<T>) {
   const deadline = Date.now() + 120_000;
   try {
     for (;;) {
-      try { db.exec('BEGIN IMMEDIATE'); break; }
-      catch (err) {
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        break;
+      } catch (err) {
         if (!String(err).includes('database is locked') || Date.now() >= deadline) throw err;
         await delay(100);
       }
     }
     return await fn();
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 
-export interface Project { projectDir: string; repo: string; formatVersion: 1; skillPath: string; memberLogin?: string }
+export interface Project {
+  projectDir: string;
+  repo: string;
+  formatVersion: 1;
+  skillPath: string;
+  memberLogin?: string;
+}
 export async function projectRoot(cwd: string) {
   return realpath(await git(resolve(cwd), ['rev-parse', '--show-toplevel']));
 }
@@ -105,20 +136,30 @@ export async function projectRoot(cwd: string) {
 export const skillRelative = '.agents/skills/superwiki/SKILL.md';
 export async function findBinding(cwd: string): Promise<Project | null> {
   const projectDir = await projectRoot(cwd);
-  const config = await readJson<{ formatVersion?: number; repo?: string; memberLogin?: string }>(await checked(projectDir, '.superwiki/config.json'));
+  const config = await readJson<{ formatVersion?: number; repo?: string; memberLogin?: string }>(
+    await checked(projectDir, '.superwiki/config.json'),
+  );
   if (!config) return null;
-  if (config.formatVersion !== 1 || !config.repo) throw new Error('不支持本地项目配置，需要 formatVersion 1。');
-  if (config.memberLogin && !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin)) throw new Error('无效的本地成员账号。');
-  return { projectDir, memberLogin: config.memberLogin, repo: repoSlug(config.repo), formatVersion: 1, skillPath: join(projectDir, skillRelative) };
+  if (config.formatVersion !== 1 || !config.repo)
+    throw new Error('不支持本地项目配置，需要 formatVersion 1。');
+  if (config.memberLogin && !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin))
+    throw new Error('无效的本地成员账号。');
+  return {
+    projectDir,
+    memberLogin: config.memberLogin,
+    repo: repoSlug(config.repo),
+    formatVersion: 1,
+    skillPath: join(projectDir, skillRelative),
+  };
 }
 
 export async function binding(cwd: string): Promise<Project> {
   const project = await findBinding(cwd);
-  if (!project) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki join。');
+  if (!project) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki project join。');
   return project;
 }
 
-export function local(p: Pick<Project,'projectDir'>, ...paths: string[]) {
+export function local(p: Pick<Project, 'projectDir'>, ...paths: string[]) {
   return checked(p.projectDir, '.superwiki', ...paths);
 }
 

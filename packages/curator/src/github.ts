@@ -1,4 +1,4 @@
-import { github, currentLogin } from '@superwiki/core';
+import { github, currentLogin, issueTimeline, type IssueTimelineEvent } from '@superwiki/core';
 import type { AssignmentEvent } from './state.js';
 
 export interface Comment {
@@ -50,11 +50,11 @@ export interface Host {
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
-  reviewFeedback?(n: number): Promise<ReviewFeedback[]>;
-  isCollaborator?(login: string): Promise<boolean>;
-  /** Compatibility with injected hosts that predate read-only collaborator feedback. */
-  canMaintain?(login: string): Promise<boolean>;
+  reviewFeedback(n: number): Promise<ReviewFeedback[]>;
+  isCollaborator(login: string): Promise<boolean>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
+  timeline(n: number): Promise<IssueTimelineEvent[]>;
+  closeIssue(n: number): Promise<Issue>;
   openBounties(): Promise<Issue[]>;
   otherBounties(title: string): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
@@ -69,7 +69,7 @@ export function isBounty(issue: Issue) {
 }
 export function isSubmission(p: Pull, repo: string) {
   return (
-    p.labels.some(label => label.name.toLowerCase() === 'superwiki-submission') &&
+    p.labels.some((label) => label.name.toLowerCase() === 'superwiki-submission') &&
     p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
     /^submissions\/[A-Za-z\d-]+\/[A-Za-z\d][\w.-]{0,127}$/.test(p.head.ref) &&
     p.base.repo.full_name.toLowerCase() === repo.toLowerCase()
@@ -101,21 +101,37 @@ export function makeHost(repo: string): Host {
     issue: (n) => get<Issue>('/issues/' + n),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
     reviewFeedback: async (n) => {
-      type Review = { id: number; user: { login: string } | null; body: string | null; state?: string;
-        path?: string; submitted_at?: string; updated_at?: string };
+      type Review = {
+        id: number;
+        user: { login: string } | null;
+        body: string | null;
+        state?: string;
+        path?: string;
+        submitted_at?: string;
+        updated_at?: string;
+      };
       const [reviews, inline] = await Promise.all([
         list<Review>('/pulls/' + n + '/reviews?per_page=100'),
         list<Review>('/pulls/' + n + '/comments?per_page=100'),
       ]);
       const url = 'https://github.com/' + repo + '/pull/' + n;
-      const entries = (items: Review[], fragment: string) => items.flatMap(item =>
-        item.user && item.body?.trim() && !['DISMISSED', 'PENDING'].includes(item.state ?? '')
-          ? [{ source: url + fragment + item.id, author: item.user.login, body: item.body, path: item.path,
-              at: item.updated_at ?? item.submitted_at }]
-          : []);
+      const entries = (items: Review[], fragment: string) =>
+        items.flatMap((item) =>
+          item.user && item.body?.trim() && !['DISMISSED', 'PENDING'].includes(item.state ?? '')
+            ? [
+                {
+                  source: url + fragment + item.id,
+                  author: item.user.login,
+                  body: item.body,
+                  path: item.path,
+                  at: item.updated_at ?? item.submitted_at,
+                },
+              ]
+            : [],
+        );
       return [...entries(reviews, '#pullrequestreview-'), ...entries(inline, '#discussion_r')];
     },
-    isCollaborator: async login => {
+    isCollaborator: async (login) => {
       try {
         await github(repo, ['api', '--silent', endpoint + '/collaborators/' + encodeURIComponent(login)]);
         return true;
@@ -126,7 +142,10 @@ export function makeHost(repo: string): Host {
     },
     assignmentEvents: async (n) => {
       const events = await list<{
-        id: number; event: string; assignee?: { login: string } | null; created_at: string;
+        id: number;
+        event: string;
+        assignee?: { login: string } | null;
+        created_at: string;
       }>('/issues/' + n + '/events?per_page=100');
       const history = new Map<number, AssignmentEvent>();
       for (const { id, event, assignee, created_at } of events) {
@@ -135,6 +154,8 @@ export function makeHost(repo: string): Host {
       }
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
+    timeline: (n) => issueTimeline(repo, n),
+    closeIssue: (n) => mutate<Issue>('PATCH', '/issues/' + n, { state: 'closed' }),
     openBounties: () => bounties('open'),
     otherBounties: async (title) => {
       const recent = await get<Issue[]>(

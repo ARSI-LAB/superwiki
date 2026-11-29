@@ -8,6 +8,9 @@ export function memberInbox(login: string) {
 }
 
 export function validWikiSegment(segment: string) {
-  return Boolean(segment) && !/[\\:\x00-\x1f<>|?*"]|[. ]$/.test(segment) &&
-    !/^(?:\.git|con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(segment);
+  return (
+    Boolean(segment) &&
+    !/[\\:\x00-\x1f<>|?*"]|[. ]$/.test(segment) &&
+    !/^(?:\.git|con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(segment)
+  );
 }

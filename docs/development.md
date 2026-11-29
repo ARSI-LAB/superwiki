@@ -7,32 +7,39 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-`pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新，主进程代码变更后会重新构建并重启 Electron，preload 变更后会重新构建并刷新窗口。此前已经运行的旧版开发进程需要退出并重新运行一次 `pnpm dev`。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
+`pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新，主进程代码变更后会重新构建并重启 Electron，preload 变更后会重新构建并刷新窗口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
-在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Codex CLI，支持 PATH 中的 `codex.exe` 或通过 `npm install --global @openai/codex` 安装的入口。
+在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
 
 | 命令 | 用途 |
 | --- | --- |
-| `pnpm check` | 构建工作区并检查 CLI 和桌面应用的 TypeScript 类型。 |
-| `pnpm test` | 构建后运行集成测试。在临时 Git 仓库中验证成员接入、离线快照、投稿和 Curator 处理流程，GitHub 交互使用测试替身。 |
+| `pnpm check` | 构建共享包并运行类型、ESLint 和 Prettier 检查。 |
+| `pnpm format` | 按仓库规则整理 TypeScript、JavaScript 测试和桌面样式。 |
+| `pnpm test:unit` | 直接测试知识片段排序、引用核对等纯逻辑，可独立运行。 |
+| `pnpm verify` | 本地完整验证。按工作区依赖顺序构建一次，然后运行静态检查、单元、集成和 Electron 测试；需要图形会话。 |
+| `pnpm test` | 构建 CLI 及其依赖，运行单元和集成测试。在临时 Git 仓库中验证成员接入、离线快照、分享和 Curator 处理流程，GitHub 交互使用测试替身。 |
 | `pnpm test:desktop` | 在图形会话中后台启动 Electron，隐藏窗口并运行全部桌面交互回归。调试时可设置 `SUPERWIKI_TEST_BACKGROUND=0` 显示窗口。 |
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
 | `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。Windows 使用系统自带的 `tar.exe` 生成 `SuperWiki-Windows-<架构>.zip`，完整解压后双击 `SuperWiki.exe`。macOS 生成 `SuperWiki.app` 和 zip。 |
 
+日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
+
+调试单个桌面场景可在 `pnpm build` 后运行 `node --test tests/e2e/wiki-editor.test.mjs`。问答、知识编辑、项目切换和活动列表各自建立独立的临时 Git 仓库、GitHub 替身和 Electron 配置。设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 为已打包应用的可执行文件绝对路径，可以用同一套测试验收桌面包。
+
 ## 双成员复用实验
 
-成员 A 恢复中断的采样作业后，分享自己验证过的方法。实验检验成员 B 能否在另一个代码检出读取这条经验，恢复自己的作业，并引用实际使用的 Wiki 版本。需要 Python 3、可运行任务的 Codex CLI、已安装的 SuperWiki CLI，以及允许投稿的专用 GitHub Wiki 仓库和正在运行的 Curator。
+成员 A 恢复中断的采样作业后，分享自己验证过的方法。实验检验成员 B 能否在另一个代码检出读取这条经验，恢复自己的作业，并引用实际使用的 Wiki 版本。需要 Python 3、可运行任务的 Agent CLI、已安装的 SuperWiki CLI，以及允许成员分享内容的专用 GitHub Wiki 仓库和正在运行的 Curator。
 
 1. 从源码根目录运行以下命令，使用新的实验目录。把示例仓库名换成测试 Wiki。脚本会准备同一代码项目的 A、B 两份检出，每份都有中断的采样任务和独立的校准作业。
 
    ```sh
    python3 tests/e2e/prepare-demo.py ./artifacts/team-demo
-   superwiki join owner/test-wiki --project ./artifacts/team-demo/A
-   superwiki join owner/test-wiki --project ./artifacts/team-demo/B
+   superwiki project join owner/test-wiki --project ./artifacts/team-demo/A
+   superwiki project join owner/test-wiki --project ./artifacts/team-demo/B
    python3 tests/e2e/member-session.py A ./artifacts/team-demo --out ./artifacts/team-demo/session-A
    ```
 
-2. 在 A 的检出预览并分享会话生成的草稿，等该投稿完成整理并合并到测试 Wiki 的默认分支。
+2. 在 A 的检出预览并分享会话生成的草稿，等该分享完成整理并合并到测试 Wiki 的默认分支。
 3. 从源码根目录运行 B 会话。
 
    ```sh
@@ -41,7 +48,7 @@ pnpm dev
 
 两次会话分别保存提示词、工具轨迹和最终答复。脚本检查原作业接续完成、其他作业保持原状，并把结果写入各输出目录的 `result.json`。B 的检查还要求答复带有实际运行标识和同步到的提交版本。
 
-## 投稿整理与问题跟进配置
+## 知识整理与问题跟进配置
 
 Curator 默认轮询。桌面「团队知识 → 团队助手」按仓库在本机保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
 

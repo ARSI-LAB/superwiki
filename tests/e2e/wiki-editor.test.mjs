@@ -1,0 +1,218 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+test('知识文件树可折叠、按正文检索并沿链接打开另一目录的同名文件', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { temp, git, gitdir } = fixture;
+  const { page } = await fixture.openProfile(fixture.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
+  await button('知识库').click();
+  await ready();
+
+  const editor = path.join(temp, 'wiki-editor');
+  await git('clone', '-q', gitdir, editor);
+  const coast = '观测/海岸/notes.md';
+  const inland = '观测/内陆/notes.md';
+  for (const [file, body] of [
+    [coast, '# 站点笔记\n\n潮位观测记录。\n\n[内陆对照](../内陆/notes.md)\n'],
+    [inland, '# 站点笔记\n\n河谷观测记录。\n'],
+    ['members/observer.md', '# 观测成员\n\n负责海况核验。\n\n[现场经验](../观测/海岸/notes.md)\n'],
+  ]) {
+    const target = path.join(editor, 'wiki', file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, body);
+  }
+  await git('-C', editor, 'add', 'wiki');
+  await git(
+    '-C',
+    editor,
+    '-c',
+    'user.name=Editor',
+    '-c',
+    'user.email=editor@example.invalid',
+    'commit',
+    '-qm',
+    '增加两个站点的笔记',
+  );
+  await git('-C', editor, 'push', '-q', 'origin', 'HEAD:main');
+  await button('刷新知识').click();
+  await ready();
+
+  const tree = page.locator('[aria-label="知识文件"]');
+  const folder = (name) => tree.locator('button[data-act="folder"][data-value="' + name + '"]');
+  const file = (name) => tree.locator('button[data-act="article"][data-value="' + name + '"]');
+  const article = page.locator('article.markdown');
+  const expand = async (name) => {
+    if ((await folder(name).getAttribute('aria-expanded')) === 'false') await folder(name).click();
+    assert.equal(await folder(name).getAttribute('aria-expanded'), 'true');
+  };
+  await expand('观测');
+  await expand('观测/海岸');
+  await file(coast).click();
+  assert.match(await article.innerText(), /潮位观测记录/);
+  await folder('观测').click();
+  assert.equal(await folder('观测').getAttribute('aria-expanded'), 'false');
+  assert.equal(await file(coast).isVisible(), false);
+
+  const search = page.getByRole('searchbox');
+  await search.fill('潮位观测');
+  assert.equal(await folder('观测').getAttribute('aria-expanded'), 'true');
+  assert.equal(await folder('观测/海岸').getAttribute('aria-expanded'), 'true');
+  assert.equal(await file(coast).isVisible(), true);
+  assert.equal(await folder('观测/内陆').isVisible(), false);
+
+  await article.getByRole('link', { name: '内陆对照' }).click();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await folder('观测/内陆').getAttribute('aria-expanded'), 'true');
+  assert.match(await file(inland).getAttribute('aria-current'), /^(true|page)$/);
+  assert.match(await article.innerText(), /河谷观测记录/);
+  assert.equal(await page.locator('.detail .source').innerText(), inland);
+
+  assert.equal(await button('成员目录').count(), 0);
+  await search.fill('海况核验');
+  assert.equal(await file('members/observer.md').getAttribute('aria-current'), 'page');
+  await article.getByText('负责海况核验。').waitFor();
+  await article.getByRole('link', { name: '现场经验' }).click();
+  await page.getByRole('heading', { name: '知识库', level: 1 }).waitFor();
+  assert.match(await article.innerText(), /潮位观测记录/);
+});
+test('从文章直接编辑两份文件，保存、预览差异并创建普通 PR', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { env, git, gitdir, repo } = fixture;
+  const { page } = await fixture.openProfile(fixture.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
+  await button('知识库').click();
+  await ready();
+  const position = (locator) =>
+    locator.evaluate((element) => {
+      const { x, y, width } = element.getBoundingClientRect();
+      return { x, y, width };
+    });
+
+  const originalHost = await readFile(env.GH_STATE, 'utf8');
+  const base = (await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim();
+  const name = await page.locator('.detail .source').innerText();
+  await button('编辑此页').click();
+  const surface = page.locator('.monaco-editor .view-lines');
+  const replaceText = async (value) => {
+    await surface.click({ position: { x: 8, y: 8 } });
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
+    await page.keyboard.insertText(value);
+  };
+  const updated =
+    (await git('--git-dir', gitdir, 'show', base + ':wiki/' + name)).stdout + '\n补充交接记录。\n';
+  await replaceText(updated);
+  await button('新建文件').click();
+  await page.getByLabel('仓库相对路径').fill('wiki/domains/编辑验收.md');
+  await button('保存文件路径').click();
+  await ready();
+  await replaceText('# 交接说明\n\n请附上恢复轮次。\n');
+  await button('保存').click();
+  await ready();
+  const editorSearch = page.getByLabel('筛选工作区文件');
+  const editorSearchPosition = await position(editorSearch);
+  await button('隐藏资源管理器').click();
+  await page.getByRole('region', { name: '资源管理器' }).waitFor({ state: 'hidden' });
+  assert.deepEqual(await position(editorSearch), editorSearchPosition);
+  await button('显示资源管理器').click();
+  await page.getByRole('region', { name: '资源管理器' }).waitFor();
+  if ((await button('预览 Markdown').getAttribute('aria-pressed')) !== 'true')
+    await button('预览 Markdown').click();
+  await page.getByRole('heading', { name: '交接说明' }).waitFor();
+  await button('关闭预览').click();
+  await page.getByRole('region', { name: 'Markdown 预览' }).waitFor({ state: 'hidden' });
+  await button('预览 Markdown').click();
+  await page.getByRole('region', { name: 'Markdown 预览' }).waitFor();
+  const tabs = page.getByLabel('已打开的文件');
+  await tabs.getByTitle('wiki/' + name, { exact: true }).click();
+  await surface
+    .getByText(/补充交接记录/)
+    .first()
+    .waitFor();
+  await tabs.getByTitle('wiki/domains/编辑验收.md', { exact: true }).click();
+  await page.getByRole('heading', { name: '交接说明' }).waitFor();
+  const separator = page.getByRole('separator', { name: '调整资源管理器宽度' });
+  const width = Number(await separator.getAttribute('aria-valuenow'));
+  await separator.press('ArrowRight');
+  assert.equal(Number(await separator.getAttribute('aria-valuenow')), Math.round(width + 12));
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+p' : 'Control+p');
+  const filter = page.getByLabel('筛选工作区文件');
+  assert.ok(await filter.evaluate((input) => input === document.activeElement));
+  await filter.fill('编辑验收');
+  assert.equal(
+    await page
+      .getByRole('navigation', { name: '编辑工作区文件' })
+      .locator('button[aria-current=page]')
+      .count(),
+    1,
+  );
+  await filter.press('Escape');
+  await button('删除文件').click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
+  await tabs.getByTitle('wiki/domains/编辑验收.md', { exact: true }).waitFor();
+  await button('移动或重命名').click();
+  await page.getByLabel('仓库相对路径').fill('wiki/project/交接验收.md');
+  await button('保存文件路径').click();
+  await ready();
+  const disposable = 'wiki/domains/delete-check.md';
+  await button('新建文件').click();
+  await page.getByLabel('仓库相对路径').fill(disposable);
+  await button('保存文件路径').click();
+  await tabs.getByTitle(disposable, { exact: true }).waitFor();
+  await button('删除文件').click();
+  await button('确认删除').click();
+  await tabs.getByTitle(disposable, { exact: true }).waitFor({ state: 'detached' });
+  await button('返回正式知识').click();
+  await ready();
+  assert.doesNotMatch(await page.locator('article').innerText(), /补充交接记录/);
+  await button('编辑此页').click();
+  await ready();
+  await surface
+    .getByText(/补充交接记录/)
+    .first()
+    .waitFor();
+  await button('查看改动').click();
+  const diff = await page.locator('.wiki-diff').innerText();
+  assert.ok(diff.includes('wiki/' + name));
+  assert.ok(diff.includes('wiki/project/交接验收.md'));
+  assert.ok(!diff.includes('wiki/domains/编辑验收.md'));
+  const revision = await page.evaluate(async () => (await window.superwiki.wikiEditor()).revision);
+  await page.getByLabel('PR 标题').fill('更新交接文件');
+  await writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(originalHost), failNextCreate: true }));
+  await button('推送并创建 PR').click();
+  await page
+    .getByRole('alert')
+    .filter({ hasText: /PR 暂时无法创建/ })
+    .waitFor();
+  const pushed = (
+    await git('--git-dir', gitdir, 'for-each-ref', '--format=%(objectname)', 'refs/heads/wiki-edit')
+  ).stdout.trim();
+  assert.match(pushed, /^[a-f0-9]{40}$/);
+  await button('推送并创建 PR').click();
+  await button('在 GitHub 查看 PR').waitFor();
+  const host = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
+  const [branch, pr] = Object.entries(host.pulls)[0];
+  assert.match(branch, /^wiki-edit\//);
+  assert.deepEqual(pr.labels, []);
+  assert.equal((await git('--git-dir', gitdir, 'rev-parse', branch)).stdout.trim(), pushed);
+  assert.equal((await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim(), base);
+  assert.equal((await git('--git-dir', gitdir, 'show', branch + ':wiki/' + name)).stdout, updated);
+  assert.match(
+    (await git('--git-dir', gitdir, 'show', branch + ':wiki/project/交接验收.md')).stdout,
+    /恢复轮次/,
+  );
+  const retried = await page.evaluate(
+    ([rev, repo]) => window.superwiki.publishWikiEdit(rev, '更新交接文件', repo),
+    [revision, repo],
+  );
+  assert.equal(retried.url, pr.url);
+  await writeFile(env.GH_STATE, originalHost);
+  await button('返回正式知识').click();
+  await ready();
+});

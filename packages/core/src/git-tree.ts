@@ -9,7 +9,7 @@ export type TreeEdit =
 
 /** Build from an immutable base without borrowing the checkout's index or worktree. */
 export function writeGitTree(dir: string, base: string, edits: TreeEdit[]) {
-  return scratch(async tmp => {
+  return scratch(async (tmp) => {
     const env = { GIT_INDEX_FILE: join(tmp, 'index') };
     await git(dir, ['read-tree', base], { env });
     const removals: string[] = [];
@@ -19,16 +19,21 @@ export function writeGitTree(dir: string, base: string, edits: TreeEdit[]) {
       if ('remove' in edit) {
         removals.push(edit.path);
       } else {
-        const oid = 'oid' in edit ? edit.oid : await git(dir, ['hash-object', '-w', '--stdin'], { input: edit.body });
+        const oid =
+          'oid' in edit ? edit.oid : await git(dir, ['hash-object', '-w', '--stdin'], { input: edit.body });
         entries.push(edit.mode + ' ' + oid + '\t' + edit.path);
       }
     }
-    if (removals.length) await git(dir, ['update-index', '--force-remove', '-z', '--stdin'], {
-      env, input: removals.join('\0') + '\0',
-    });
-    if (entries.length) await git(dir, ['update-index', '-z', '--index-info'], {
-      env, input: entries.join('\0') + '\0',
-    });
+    if (removals.length)
+      await git(dir, ['update-index', '--force-remove', '-z', '--stdin'], {
+        env,
+        input: removals.join('\0') + '\0',
+      });
+    if (entries.length)
+      await git(dir, ['update-index', '-z', '--index-info'], {
+        env,
+        input: entries.join('\0') + '\0',
+      });
     return git(dir, ['write-tree'], { env });
   });
 }

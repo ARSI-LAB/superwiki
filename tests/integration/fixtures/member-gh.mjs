@@ -1,83 +1,157 @@
 #!/usr/bin/env node
 // Minimal GitHub surface used by this integration case. Git transport remains real.
-import { readFileSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
-const args = process.argv.slice(2)
-const command = args.slice(0,2).join(' ')
-const store = process.env.GH_STATE
-const state = JSON.parse(readFileSync(store,'utf8'))
-const value = flag => args[args.indexOf(flag)+1]
-const emit = value => console.log(typeof value === 'string' ? value : JSON.stringify(value))
-const login = state.login || 'demo'
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const args = process.argv.slice(2);
+const command = args.slice(0, 2).join(' ');
+const store = process.env.GH_STATE;
+const state = JSON.parse(readFileSync(store, 'utf8'));
+const value = (flag) => args[args.indexOf(flag) + 1];
+const emit = (value) => console.log(typeof value === 'string' ? value : JSON.stringify(value));
+const login = state.login || 'demo';
 function matching(rows) {
-  return rows.filter(row => {
-    const requestedState = args.includes('--state') ? value('--state') : 'open'
-    return (requestedState === 'all' || row.state.toLowerCase() === requestedState) &&
-      (!args.includes('--label') || row.labels.some(label => label.name === value('--label'))) &&
+  return rows.filter((row) => {
+    const requestedState = args.includes('--state') ? value('--state') : 'open';
+    return (
+      (requestedState === 'all' || row.state.toLowerCase() === requestedState) &&
+      (!args.includes('--label') || row.labels.some((label) => label.name === value('--label'))) &&
       (!args.includes('--author') || row.author?.login === value('--author')) &&
-      (!args.includes('--assignee') || row.assignees.some(assignee => assignee.login === value('--assignee')))
-  })
+      (!args.includes('--assignee') ||
+        row.assignees.some((assignee) => assignee.login === value('--assignee')))
+    );
+  });
 }
 switch (command) {
-  case 'repo view': emit({hasIssuesEnabled:true, defaultBranchRef:{name:'main'}, viewerPermission:state.viewerPermission || 'ADMIN'}); break
-  case 'api user': if (state.offline) process.exit(1); emit(login); break
+  case 'repo view':
+    emit({
+      hasIssuesEnabled: true,
+      defaultBranchRef: { name: 'main' },
+      viewerPermission: state.viewerPermission || 'ADMIN',
+    });
+    break;
+  case 'api user':
+    if (state.offline) process.exit(1);
+    emit(login);
+    break;
   case 'label create':
-    if (!state.labels.includes(args[2])) state.labels.push(args[2])
-    writeFileSync(store,JSON.stringify(state))
-    break
-  case 'pr list': emit(matching(Object.values(state.pulls)).filter(p=>!args.includes('--head') || p.headRefName===value('--head'))); break
-  case 'pr view': emit(Object.values(state.pulls).find(pr => pr.number === Number(args[2]))); break
+    if (!state.labels.includes(args[2])) state.labels.push(args[2]);
+    writeFileSync(store, JSON.stringify(state));
+    break;
+  case 'pr list':
+    emit(
+      matching(Object.values(state.pulls)).filter(
+        (p) => !args.includes('--head') || p.headRefName === value('--head'),
+      ),
+    );
+    break;
+  case 'pr view':
+    emit(Object.values(state.pulls).find((pr) => pr.number === Number(args[2])));
+    break;
   case 'api --paginate': {
-    if (!args[2].includes('/issues?state=open&labels=bounty&per_page=100&assignee=' + login)) process.exit(2)
-    emit((state.issues || []).filter(i=>i.state==='OPEN' && i.assignees.some(a=>a.login===login) && i.labels.some(l=>l.name==='bounty')).map(i=>i.number).join('\n'))
-    break
+    const timeline = args[3]?.match(/\/issues\/(\d+)\/timeline\?per_page=100$/);
+    if (timeline && args[2] === '--slurp') {
+      const issue = state.issues.find((i) => i.number === Number(timeline[1]));
+      emit([
+        issue.timeline ?? [
+          ...issue.assignees.map((assignee) => ({ event: 'assigned', assignee })),
+          ...issue.comments.map((c) => ({ event: 'commented', user: c.author, body: c.body })),
+        ],
+      ]);
+      break;
+    }
+    if (!args[2].includes('/issues?state=open&labels=bounty&per_page=100&assignee=' + login)) process.exit(2);
+    emit(
+      (state.issues || [])
+        .filter(
+          (i) =>
+            i.state === 'OPEN' &&
+            i.assignees.some((a) => a.login === login) &&
+            i.labels.some((l) => l.name === 'bounty'),
+        )
+        .map((i) => i.number)
+        .join('\n'),
+    );
+    break;
   }
   case 'issue comment': {
-    const issue=state.issues.find(i=>i.number===Number(args[2]))
-    issue.comments.push({author:{login},body:readFileSync(0,'utf8')})
-    writeFileSync(store,JSON.stringify(state))
-    emit(issue.url)
-    break
+    const issue = state.issues.find((i) => i.number === Number(args[2]));
+    issue.comments.push({ author: { login }, body: readFileSync(0, 'utf8') });
+    writeFileSync(store, JSON.stringify(state));
+    emit(issue.url);
+    break;
   }
   case 'issue create': {
-    if (state.offline) { console.error('GitHub 暂时无法连接'); process.exit(1) }
-    if (value('--repo') !== process.env.SUPERWIKI_TEST_REPO || value('--body-file') !== '-') process.exit(2)
-    const issues = state.issues ??= []
-    const number = Math.max(0, ...issues.map(issue => issue.number)) + 1
-    const url = 'https://github.com/' + value('--repo') + '/issues/' + number
-    issues.push({ number, url, title:value('--title'), body:readFileSync(0,'utf8'), labels:[{name:value('--label')}],
-      author:{login}, assignees:[], comments:[], state:'OPEN', updatedAt:new Date().toISOString() })
-    writeFileSync(store, JSON.stringify(state))
-    emit(url)
-    break
+    if (state.offline) {
+      console.error('GitHub 暂时无法连接');
+      process.exit(1);
+    }
+    if (value('--repo') !== process.env.SUPERWIKI_TEST_REPO || value('--body-file') !== '-') process.exit(2);
+    const issues = (state.issues ??= []);
+    const number = Math.max(0, ...issues.map((issue) => issue.number)) + 1;
+    const url = 'https://github.com/' + value('--repo') + '/issues/' + number;
+    issues.push({
+      number,
+      url,
+      title: value('--title'),
+      body: readFileSync(0, 'utf8'),
+      labels: [{ name: value('--label') }],
+      author: { login },
+      assignees: [],
+      comments: [],
+      state: 'OPEN',
+      updatedAt: new Date().toISOString(),
+    });
+    writeFileSync(store, JSON.stringify(state));
+    emit(url);
+    break;
   }
-  case 'issue view': emit(state.issues.find(issue => issue.number === Number(args[2]))); break
-  case 'issue list': emit(matching(state.issues || []).filter(issue => issue.number !== state.unindexedIssue)); break
+  case 'issue view':
+    emit(state.issues.find((issue) => issue.number === Number(args[2])));
+    break;
+  case 'issue list':
+    emit(matching(state.issues || []).filter((issue) => issue.number !== state.unindexedIssue));
+    break;
   case 'pr create': {
     if (state.failNextCreate) {
-      delete state.failNextCreate
-      writeFileSync(store,JSON.stringify(state))
-      console.error('测试中断：PR 暂时无法创建')
-      process.exit(1)
+      delete state.failNextCreate;
+      writeFileSync(store, JSON.stringify(state));
+      console.error('测试中断：PR 暂时无法创建');
+      process.exit(1);
     }
-    const head = value('--head')
-    if (state.pulls[head]) process.exit(1)
-    const number = Object.keys(state.pulls).length+1
-    const url = 'https://github.com/'+process.env.SUPERWIKI_TEST_REPO+'/pull/'+number
-    state.pulls[head]={number,url,headRefName:head,isCrossRepository:false, title:value('--title'),
-      updatedAt:new Date().toISOString(), state:'OPEN', labels:args.includes('--label') ? [{name:value('--label')}] : [], author:{login}, comments:[], files:[], mergeCommit:null}
+    const head = value('--head');
+    if (state.pulls[head]) process.exit(1);
+    const number = Object.keys(state.pulls).length + 1;
+    const url = 'https://github.com/' + process.env.SUPERWIKI_TEST_REPO + '/pull/' + number;
+    state.pulls[head] = {
+      number,
+      url,
+      headRefName: head,
+      isCrossRepository: false,
+      title: value('--title'),
+      updatedAt: new Date().toISOString(),
+      state: 'OPEN',
+      labels: args.includes('--label') ? [{ name: value('--label') }] : [],
+      author: { login },
+      comments: [],
+      files: [],
+      mergeCommit: null,
+    };
     if (head.startsWith('submissions/'))
-      state.pulls[head].firstCommit = execFileSync('git',['rev-parse',head],{cwd:process.env.GH_BARE,encoding:'utf8'}).trim()
-    writeFileSync(store,JSON.stringify(state))
-    emit(url)
-    break
+      state.pulls[head].firstCommit = execFileSync('git', ['rev-parse', head], {
+        cwd: process.env.GH_BARE,
+        encoding: 'utf8',
+      }).trim();
+    writeFileSync(store, JSON.stringify(state));
+    emit(url);
+    break;
   }
   default: {
-    const commits = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/commits\?per_page=1$/.exec(args[1])
+    const commits = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/commits\?per_page=1$/.exec(args[1]);
     if (args[0] === 'api' && commits && value('--jq') === '.[0].sha') {
-      emit(Object.values(state.pulls).find(pr => pr.number === Number(commits[1])).firstCommit)
-      break
+      emit(Object.values(state.pulls).find((pr) => pr.number === Number(commits[1])).firstCommit);
+      break;
     }
-    console.error('unsupported gh invocation',args); process.exit(2)
+    console.error('unsupported gh invocation', args);
+    process.exit(2);
   }
 }

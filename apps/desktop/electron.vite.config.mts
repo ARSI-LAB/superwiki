@@ -33,7 +33,8 @@ export default defineConfig({
         name: 'superwiki-distribution-assets',
         writeBundle() {
           execFileSync(process.execPath, [
-            path.join(root, 'apps/cli/scripts/build.mjs'), path.join(dist, 'main/cli'),
+            path.join(root, 'apps/cli/scripts/build.mjs'),
+            path.join(dist, 'main/cli'),
           ]);
         },
       },

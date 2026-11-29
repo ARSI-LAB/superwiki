@@ -1,0 +1,52 @@
+.modal .ask-team-form {
+  gap: 16px;
+}
+
+.ask-team-destination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ask-team-destination strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+.ask-team-destination .app-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.ask-team-form label {
+  min-width: 0;
+}
+.ask-team-form :is(input, textarea) {
+  width: 100%;
+  line-height: 1.55;
+}
+.ask-team-form textarea {
+  resize: none;
+  field-sizing: content;
+  min-height: 8em;
+  max-height: 36vh;
+}
+.ask-team-form :is(input, textarea)::placeholder {
+  color: var(--muted);
+  font-size: 14px;
+}
+.ask-team-receipt .app-icon {
+  color: var(--success);
+}
+.ask-team-receipt h3 {
+  font-size: 18px;
+  margin: 12px 0 6px;
+  overflow-wrap: anywhere;
+}
+.ask-team-receipt p {
+  margin: 0;
+  color: var(--muted);
+}

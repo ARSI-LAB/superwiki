@@ -1,5 +1,5 @@
-import { createRequire } from 'node:module';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { launchDesktop } from './launch-desktop.mjs';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -8,30 +8,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { repoSlug } from '../../packages/core/dist/index.js';
 
-const workspace = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const desktop = path.join(workspace, 'apps/desktop');
-const require = createRequire(path.join(desktop, 'package.json'));
-const { _electron: electron } = require('playwright-core');
-const runtime = require('electron');
-
-export async function launchDesktop({ data, executable, env = {} }) {
-  if (!data || !path.isAbsolute(data)) throw Error('请指定独立 userData 的绝对路径。');
-  const app = await electron.launch({
-    executablePath: executable || runtime,
-    args: executable ? [] : [desktop],
-    env: { ...process.env, ...env, SUPERWIKI_DESKTOP_DATA: data },
-    timeout: 35_000
-  });
-  const page = await app.firstWindow();
-  page.setDefaultTimeout(40_000);
-  await page.locator('#app h1').first().waitFor();
-  return { app, page };
-}
 export async function exerciseDesktop(action, opts) {
   const { app, page } = await launchDesktop({
     data: opts.data,
     executable: opts.executable,
-    env: opts.finder ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } : {}
+    env: opts.finder ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } : {},
   });
   const shots = [];
   const output = { action };
@@ -49,19 +30,27 @@ export async function exerciseDesktop(action, opts) {
     await page.locator('#loading').waitFor({ state: 'hidden', timeout: 120_000 });
   };
   const openCurator = async () => {
-    await page.getByRole('navigation', { name: '团队知识' }).getByRole('button', { name: '团队助手', exact: true }).click();
+    await page
+      .getByRole('navigation', { name: '团队知识' })
+      .getByRole('button', { name: '团队助手', exact: true })
+      .click();
     await finish();
   };
   const form = async (name) => {
     const entry = page.getByRole('button', { name: new RegExp('^' + name) });
-    if (!await entry.isVisible()) throw Error('当前工作台已经配置。请为其他演示成员指定独立的 --data 目录。');
+    if (!(await entry.isVisible()))
+      throw Error('当前工作台已经配置。请为其他演示成员指定独立的 --data 目录。');
     await entry.click();
     await waitHeading(name);
     await finish();
   };
   const checkProject = async () => {
     const binding = await page.evaluate(() => window.superwiki.project());
-    assert.equal(binding.projectDir, await realpath(opts.project), '请为每个成员的 --project 使用独立的 --data 配置');
+    assert.equal(
+      binding.projectDir,
+      await realpath(opts.project),
+      '请为每个成员的 --project 使用独立的 --data 配置',
+    );
     return binding;
   };
   try {
@@ -74,13 +63,13 @@ export async function exerciseDesktop(action, opts) {
       const recoveredPath = await app.evaluate(() => process.env.PATH);
       for (const command of ['gh', 'codex']) {
         const { stdout } = await promisify(execFile)(command, ['--version'], {
-          env: { ...process.env, PATH: recoveredPath }
+          env: { ...process.env, PATH: recoveredPath },
         });
         output[command] = stdout.trim().split('\n')[0];
       }
       output.runtime = await app.evaluate(({ app }) => ({
         packaged: app.isPackaged,
-        executable: process.execPath
+        executable: process.execPath,
       }));
       assert.equal(output.runtime.packaged, true);
       await shoot('packaged-finder-login');
@@ -115,7 +104,8 @@ export async function exerciseDesktop(action, opts) {
       if (!home.project) {
         await form(home.team ? '加入本地代码项目' : '加入已有知识库');
         const target = page.getByLabel('团队知识库地址');
-        if (home.team) assert.equal((await target.inputValue()).toLowerCase(), repoSlug(opts.repo).toLowerCase());
+        if (home.team)
+          assert.equal((await target.inputValue()).toLowerCase(), repoSlug(opts.repo).toLowerCase());
         else await target.fill(opts.repo);
         await page.getByRole('textbox', { name: '本地代码项目' }).fill(opts.project);
         await shoot('join-' + path.basename(opts.project));
@@ -161,18 +151,18 @@ export async function exerciseDesktop(action, opts) {
         const receipt = page.getByRole('button', { name: /^已提交 PR #/ });
         await receipt.waitFor({ timeout: 120_000 });
         await receipt.click();
-        output.url = await button('打开投稿 PR').getAttribute('data-value');
+        output.url = await button('打开分享 PR').getAttribute('data-value');
         assert.match(output.url, /\/pull\/\d+$/);
         await shoot('draft-submitted');
       } else if (action === 'activity' || action === 'bounty') {
-        const section = action === 'bounty' ? '团队求证' : '我的投稿';
+        const section = action === 'bounty' ? '团队问答' : '我的分享';
         await button(section).click();
         await waitHeading(section);
         await finish();
         await page.getByText('正在刷新列表…', { exact: true }).waitFor({ state: 'hidden', timeout: 120_000 });
         if (opts.number) {
           const pattern = new RegExp(
-            (action === 'bounty' ? '团队提问' : '投稿 PR') + ' #' + Number(opts.number) + '(?!\\d)'
+            (action === 'bounty' ? '团队提问' : '分享 PR') + ' #' + Number(opts.number) + '(?!\\d)',
           );
           const row = page.locator('[data-act="activity-item"]').filter({ hasText: pattern }).first();
           await row.click();
@@ -181,7 +171,7 @@ export async function exerciseDesktop(action, opts) {
           output.detail = await dialog.innerText();
           if (opts.open) {
             const link = dialog.getByRole('button', {
-              name: action === 'bounty' ? '打开团队问题' : '打开正式条目'
+              name: action === 'bounty' ? '在 GitHub 中查看 Issue' : '打开正式条目',
             });
             output.opened = await link.getAttribute('data-value');
             await link.click();
@@ -212,16 +202,16 @@ export async function exerciseDesktop(action, opts) {
       await writeFile(
         path.join(
           opts.out,
-          (action === 'join' ? 'join-' + path.basename(opts.project) : action) + '-result.json'
+          (action === 'join' ? 'join-' + path.basename(opts.project) : action) + '-result.json',
         ),
-        JSON.stringify(output, null, 2) + '\n'
+        JSON.stringify(output, null, 2) + '\n',
       );
     return output;
   } catch (err) {
     await shoot(action + '-failed').catch(() => {});
     throw Error(
       String(err) + '\n界面当前内容：\n' + (await page.locator('body').innerText()).slice(0, 3000),
-      { cause: err }
+      { cause: err },
     );
   } finally {
     await app.close();
@@ -243,13 +233,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       draft: { type: 'string' },
       append: { type: 'string' },
       number: { type: 'string' },
-      executable: { type: 'string' }
-    }
+      executable: { type: 'string' },
+    },
   });
   try {
     const result = await exerciseDesktop(positionals[0], {
       ...values,
-      data: values.data || process.env.SUPERWIKI_DESKTOP_DATA
+      data: values.data || process.env.SUPERWIKI_DESKTOP_DATA,
     });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {

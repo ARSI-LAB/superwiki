@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdir, open, readdir, rm, writeFile } from 'node:fs/promises';
-import { watch, unlinkSync, type FSWatcher } from 'node:fs';
+import { existsSync, watch, unlinkSync, type FSWatcher } from 'node:fs';
 import { publicConfig, readConfig, saveConfig, validateWebhook, type Config } from './config.js';
 import { spawn } from 'node:child_process';
 import { repoSlug } from '@superwiki/core';
@@ -24,6 +24,7 @@ import { makeHost } from './github.js';
 import { webhook } from './webhook.js';
 
 export type { Config as CuratorConfig } from './config.js';
+export { answerKnowledgeQuestion } from './agent.js';
 export { processItem } from './process-item.js';
 export { signed, webhook } from './webhook.js';
 export type { Options as CuratorOptions, Result as CuratorResult, Status as CuratorStatus } from './state.js';
@@ -41,11 +42,22 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
   const repo = repoSlug(repoInput);
   const dir = paths(repo, opts);
   const [lock, snapshot, config, receipt] = await Promise.all([
-    owner(dir.lock), readJson<Status>(dir.status), readConfig(dir.config),
+    owner(dir.lock),
+    readJson<Status>(dir.status),
+    readConfig(dir.config),
     readJson<{ startedAt: string; delivery: Delivery }>(dir.delivery),
   ]);
-  const status: Status = { repo, running: Boolean(lock && !lock.configuring), logFile: dir.log, config: publicConfig(config), recent: snapshot?.recent ?? [] };
+  const status: Status = {
+    repo,
+    running: Boolean(lock && !lock.configuring),
+    logFile: dir.log,
+    config: publicConfig(config),
+    recent: (snapshot?.recent ?? []).filter(
+      (r) => r.kind !== 'bounty' || ['unassigned', 'assigned', 'closed'].includes(r.status),
+    ),
+  };
   if (lock && !lock.configuring) {
+    if (existsSync(join(dir.root, 'control-' + lock.token, 'stop'))) status.stopping = true;
     status.pid = lock.pid;
     status.startedAt = lock.startedAt;
     if (snapshot?.startedAt === lock.startedAt && snapshot.pid === lock.pid) {
@@ -80,7 +92,8 @@ export async function controlCurator(repoInput: string, command: 'scan' | 'stop'
   try {
     await writeFile(join(dir.root, 'control-' + lock.token, command), '', { mode: 0o600 });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw Error('当前进程尚未就绪或仍在运行旧版本，请检查进程状态');
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      throw Error('当前进程的控制目录不可用，请检查进程状态');
     throw error;
   }
 }
@@ -120,7 +133,8 @@ export async function startCurator(repoInput: string, opts: Options = {}): Promi
     if (earlyError) throw earlyError;
     const state = await curatorStatus(repo, opts);
     if (state.activeMode) return state;
-    if (exitCode !== null && !state.running) throw new Error(state.lastError || '自动处理进程已退出，请检查 ' + dir.log);
+    if (exitCode !== null && !state.running)
+      throw new Error(state.lastError || '自动处理进程已退出，请检查 ' + dir.log);
     await wait(75);
   }
   throw new Error('自动处理进程尚未就绪，请检查 ' + dir.log);
@@ -172,16 +186,17 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
         for (const command of ['scan', 'stop']) {
           if (name && name !== command) continue;
           try {
+            if (command === 'stop') {
+              if (existsSync(join(commands, command))) stop();
+              continue;
+            }
             unlinkSync(join(commands, command));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
             throw error;
           }
-          if (command === 'stop') stop();
-          else {
-            scanRequested = true;
-            wake?.();
-          }
+          scanRequested = true;
+          wake?.();
         }
       });
       if (config.mode === 'webhook') {
@@ -278,7 +293,8 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
       // A webhook can arrive during the status write or while this process is idle.
       if (!queue.size && !scanRequested && !stopped)
         await new Promise<void>((resolve) => {
-          const timer = config.mode === 'poll' ? setTimeout(resolve, Math.max(5, nextPoll - Date.now())) : undefined;
+          const timer =
+            config.mode === 'poll' ? setTimeout(resolve, Math.max(5, nextPoll - Date.now())) : undefined;
           wake = () => {
             clearTimeout(timer);
             resolve();
@@ -293,12 +309,19 @@ export async function runCurator(repoInput: string, opts: Options = {}): Promise
     throw error;
   } finally {
     watcher?.close();
-    if (controlDir) await rm(controlDir, { recursive: true, force: true });
     for (const signal of stopSignals) process.off(signal, stop);
-    if (server?.listening) await new Promise<void>(done => server!.close(() => done()));
+    if (server?.listening) await new Promise<void>((done) => server!.close(() => done()));
     await release();
+    if (controlDir) await rm(controlDir, { recursive: true, force: true });
   }
   return curatorStatus(repo, opts);
 }
 
-export { memberStatus, configureMember, resumeMember, requestMemberTask, memberReply, type MemberOptions } from './member.js';
+export {
+  memberStatus,
+  configureMember,
+  resumeMember,
+  requestMemberTask,
+  memberReply,
+  type MemberOptions,
+} from './member.js';

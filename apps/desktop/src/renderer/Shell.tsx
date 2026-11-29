@@ -29,21 +29,37 @@ function useAutomationStatus(home: Workspace) {
       if (!active) return;
       const next = {
         scope,
-        assistant: assistant.status === 'rejected' ? unavailableLabel :
-          assistant.value?.running ? runningLabel :
-          assistant.value?.config.enabled ? '等待本机启动' :
-          assistant.value ? '本机已关闭' : '未设置个人目录',
-        curator: curator.status === 'rejected' ? unavailableLabel :
-          curator.value?.running ? runningLabel : '本机尚未运行',
+        assistant:
+          assistant.status === 'rejected'
+            ? unavailableLabel
+            : assistant.value?.running
+              ? runningLabel
+              : assistant.value?.config.enabled
+                ? '等待本机启动'
+                : assistant.value
+                  ? '本机已关闭'
+                  : '未设置个人目录',
+        curator:
+          curator.status === 'rejected'
+            ? unavailableLabel
+            : curator.value?.running
+              ? runningLabel
+              : '本机尚未运行',
       };
-      setSnapshot(previous =>
-        previous?.scope === scope && previous.assistant === next.assistant && previous.curator === next.curator
-          ? previous : next,
+      setSnapshot((previous) =>
+        previous?.scope === scope &&
+        previous.assistant === next.assistant &&
+        previous.curator === next.curator
+          ? previous
+          : next,
       );
       timer = setTimeout(refresh, automationRefreshMs);
     }
     void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [dir, personal, repo, scope]);
   return snapshot?.scope === scope ? snapshot : undefined;
 }
@@ -59,6 +75,7 @@ export function Shell() {
   const [working, setWorking] = useState(false);
   const [closing, setClosing] = useState(false);
   const locked = useRef(false);
+  const initialQuestion = useRef<{ dir?: string; question: string } | null>(null);
   const reader = useRef({ article: '', expanded: new Map<string, boolean>() });
   const save = useRef<(() => Promise<void>) | null>(null);
   const [error, setError] = useState('');
@@ -70,7 +87,7 @@ export function Shell() {
   useEffect(() => {
     if (!home.project?.personal) return;
     const unsubscribe = api.onPersonalActivity(({ items, stale }) => {
-      setTasks({ count: items.filter(item => item.myAction).length, stale });
+      setTasks({ count: items.filter((item) => item.myAction).length, stale });
     });
     void api.refreshActivity('personal').catch(() => {});
     return unsubscribe;
@@ -99,7 +116,8 @@ export function Shell() {
   useLayoutEffect(() => {
     if (previousPath.current !== '/' && previousPath.current !== pathname) {
       if (pane.current) pane.current.scrollTop = 0;
-      document.querySelector<HTMLElement>('main h1[tabindex]')?.focus({ preventScroll: true });
+      const target = pathname === '/ask' ? '.knowledge-chat textarea' : 'h1[tabindex]';
+      pane.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
     }
     previousPath.current = pathname;
   }, [pathname]);
@@ -136,15 +154,16 @@ export function Shell() {
         onClick={() => go('/' + view)}
         aria-current={pathname === '/' + view ? 'page' : undefined}
         aria-description={
-          view === 'tasks' && count ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理' :
-          view === 'tasks' && tasks.stale ? '待办状态暂未更新' : status
+          view === 'tasks' && count
+            ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理'
+            : view === 'tasks' && tasks.stale
+              ? '待办状态暂未更新'
+              : status
         }
       >
         <Icon name={icon} />
         <span>{labels[view]}</span>
-        {status && (
-          <span className="nav-status" data-running={status === runningLabel} aria-hidden="true" />
-        )}
+        {status && <span className="nav-status" data-running={status === runningLabel} aria-hidden="true" />}
         {count > 0 && (
           <span className="nav-count" aria-hidden="true">
             {count > 99 ? '99+' : count}
@@ -157,20 +176,20 @@ export function Shell() {
   const windows = document.documentElement.classList.contains('windows');
   const brand = (
     <div className="rail-brand" role="img" aria-label="SuperWiki" title="SuperWiki">
-      <span className="mark"><Icon name="brand" /></span>
+      <span className="mark">
+        <Icon name="brand" />
+      </span>
       <strong>SuperWiki</strong>
     </div>
   );
   return (
     <WorkbenchContext.Provider
-      value={{ home, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
+      value={{ initialQuestion, home, shares, busy, error, report: setNotice, run, go, reader, save, tools }}
     >
       {projectPage ? (
         <div className="shell">
           <header
-            className={
-              'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')
-            }
+            className={'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')}
           >
             {windows && brand}
             {!windows && <ShareIndicator />}
@@ -181,7 +200,9 @@ export function Shell() {
             <div className="sidebar-navigation">
               {home.project && (
                 <>
-                  <nav className="nav-group" aria-label="项目导航">{entry('home', 'home')}</nav>
+                  <nav className="nav-group" aria-label="项目导航">
+                    {entry('home', 'home')}
+                  </nav>
                   <nav className="nav-group" aria-label="我的工作">
                     <div className="nav-label" aria-hidden="true">
                       我的工作
@@ -195,10 +216,13 @@ export function Shell() {
               )}
               {home.team && (
                 <nav className="nav-group" aria-label="团队知识">
-                  <div className="nav-label" aria-hidden="true">团队知识</div>
+                  <div className="nav-label" aria-hidden="true">
+                    团队知识
+                  </div>
                   {home.project && (
                     <>
                       {entry('knowledge', 'book')}
+                      {entry('ask', 'conversation')}
                       {entry('editor', 'file')}
                       {entry('bounties', 'bounty')}
                     </>

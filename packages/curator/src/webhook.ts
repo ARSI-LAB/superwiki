@@ -7,8 +7,12 @@ export function signed(secret: string, body: Buffer, header: string | undefined)
   const actual = createHmac('sha256', secret).update(body).digest();
   return timingSafeEqual(actual, Buffer.from(header.slice(7), 'hex'));
 }
-export function webhook(repo: string, secret: string, deliver: (kind: Kind, number: number) => void,
-  received?: (delivery: Delivery) => Promise<void>) {
+export function webhook(
+  repo: string,
+  secret: string,
+  deliver: (kind: Kind, number: number) => void,
+  received?: (delivery: Delivery) => Promise<void>,
+) {
   if (!secret) throw new Error('Webhook 必须配置签名密钥');
   return createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/github') {
@@ -42,17 +46,20 @@ export function webhook(repo: string, secret: string, deliver: (kind: Kind, numb
         return;
       }
       const id = req.headers['x-github-delivery'];
-      const kind =
-        ['pull_request', 'pull_request_review', 'pull_request_review_comment'].includes(event)
-          ? 'submission'
-          : event === 'issues' || event === 'issue_comment'
-            ? payload.issue?.pull_request
-              ? 'submission'
-              : 'bounty'
-            : undefined;
+      const kind = ['pull_request', 'pull_request_review', 'pull_request_review_comment'].includes(event)
+        ? 'submission'
+        : event === 'issues' || event === 'issue_comment'
+          ? payload.issue?.pull_request
+            ? 'submission'
+            : 'bounty'
+          : undefined;
       const n = payload.pull_request?.number ?? payload.issue?.number;
       try {
-        await received?.({ event, id: typeof id === 'string' ? id : undefined, at: new Date().toISOString() });
+        await received?.({
+          event,
+          id: typeof id === 'string' ? id : undefined,
+          at: new Date().toISOString(),
+        });
       } catch {
         res.writeHead(500).end();
         return;

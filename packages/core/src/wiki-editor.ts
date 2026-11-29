@@ -187,7 +187,14 @@ export function publishWikiEdit(projectDir: string, revision: string, title: str
     if (!subject || /[\r\n]/.test(subject)) throw Error('请输入单行 PR 标题。');
     const original = await git(dir, ['rev-parse', s.base + '^{tree}']);
     if (original === s.tree) throw Error('工作区没有改动。');
-    const receipt = await publishTree(dir, s, subject, target, await currentLogin(), '通过 SuperWiki 工作台直接编辑知识库。');
+    const receipt = await publishTree(
+      dir,
+      s,
+      subject,
+      target,
+      await currentLogin(),
+      '通过 SuperWiki 工作台直接编辑知识库。',
+    );
     s.receipt = receipt;
     s.id = randomUUID();
     s.tree = original;
@@ -197,7 +204,14 @@ export function publishWikiEdit(projectDir: string, revision: string, title: str
 }
 
 // Both personal profiles and manual edits publish an explicitly selected Git tree.
-export async function publishTree(dir: string, s: Session, subject: string, target: string, login: string, description: string) {
+export async function publishTree(
+  dir: string,
+  s: Session,
+  subject: string,
+  target: string,
+  login: string,
+  description: string,
+) {
   const branch = 'wiki-edit/' + s.id + '-' + s.tree.slice(0, 12);
   const ref = 'refs/heads/' + branch;
   const pushUrl = repoURL(target) + '.git';

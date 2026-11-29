@@ -1,7 +1,7 @@
 import { installGh } from './fixtures/install-gh.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-test('直接转人工的投稿能轮询到关闭、重开与合并，并在重启后保留最终状态', { timeout: 45_000 }, async (t) => {
+test('直接转人工的分享能轮询到关闭、重开与合并，并在重启后保留最终状态', { timeout: 45_000 }, async (t) => {
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-curator-lifecycle-'));
   const bin = path.join(temp, 'bin');
   const dir = path.join(temp, 'state/demo/wiki');
@@ -24,9 +24,21 @@ test('直接转人工的投稿能轮询到关闭、重开与合并，并在重�
   };
   await phase('open');
   const entry = fileURLToPath(new URL('../../packages/curator/dist/run.js', import.meta.url));
-  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, SUPERWIKI_TEST_REMOTE_DIR: temp };
+  const env = {
+    ...process.env,
+    PATH: bin + path.delimiter + process.env.PATH,
+    SUPERWIKI_TEST_REMOTE_DIR: temp,
+  };
   delete env.SUPERWIKI_WEBHOOK_PORT;
-  const args = [entry, '--repo', 'demo/wiki', '--state-dir', path.join(temp, 'state'), '--interval-ms', '150'];
+  const args = [
+    entry,
+    '--repo',
+    'demo/wiki',
+    '--state-dir',
+    path.join(temp, 'state'),
+    '--interval-ms',
+    '150',
+  ];
   const child = spawn(process.execPath, args, { env, stdio: 'ignore' });
   const done = once(child, 'exit');
   t.after(async () => {
@@ -72,27 +84,35 @@ test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
   await installGh(temp, "console.error('offline'); process.exit(1);");
   const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
   const proc = spawn(process.execPath, [cli, 'curator', 'run', '--once', '--repo', 'demo/wiki', '--json'], {
-    env: { ...process.env, PATH: temp + path.delimiter + process.env.PATH, SUPERWIKI_CURATOR_HOME: path.join(temp, 'state') },
+    env: {
+      ...process.env,
+      PATH: temp + path.delimiter + process.env.PATH,
+      SUPERWIKI_CURATOR_HOME: path.join(temp, 'state'),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
   let stderr = '';
-  proc.stdout.on('data', (chunk) => { stdout += chunk; });
-  proc.stderr.on('data', (chunk) => { stderr += chunk; });
+  proc.stdout.on('data', (chunk) => {
+    stdout += chunk;
+  });
+  proc.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
   assert.equal((await once(proc, 'close'))[0], 1);
   assert.equal(stdout, '');
   assert.deepEqual(JSON.parse(stderr), { error: 'gh: offline' });
 });
 
-test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签名投递', { timeout: 20_000 }, async t => {
+test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签名投递', { timeout: 20_000 }, async (t) => {
   const { createServer } = await import('node:net');
   const { createHmac } = await import('node:crypto');
-  const { configureCurator, controlCurator, curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const { configureCurator, curatorStatus } = await import('../../packages/curator/dist/index.js');
   const probe = createServer();
   probe.listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const { port } = probe.address();
-  await new Promise(resolve => probe.close(resolve));
+  await new Promise((resolve) => probe.close(resolve));
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-webhook-'));
   const opts = { stateDir: path.join(temp, 'state') };
   const repo = 'demo/wiki';
@@ -105,12 +125,24 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   await writeFile(phase, 'open');
   await writeFile(path.join(temp, 'comments.json'), '[]');
   const entry = fileURLToPath(new URL('../../packages/curator/dist/run.js', import.meta.url));
-  const child = spawn(process.execPath, [entry, '--repo', repo, '--state-dir', opts.stateDir, '--interval-ms', '100'], {
-    env: { ...process.env, SUPERWIKI_TEST_REMOTE_DIR: temp, PATH: temp + path.delimiter + process.env.PATH },
-    stdio: 'ignore',
-  });
+  const child = spawn(
+    process.execPath,
+    [entry, '--repo', repo, '--state-dir', opts.stateDir, '--interval-ms', '100'],
+    {
+      env: {
+        ...process.env,
+        SUPERWIKI_TEST_REMOTE_DIR: temp,
+        PATH: temp + path.delimiter + process.env.PATH,
+      },
+      stdio: 'ignore',
+    },
+  );
   const done = once(child, 'exit');
-  t.after(async () => { child.kill(); await done; await rm(temp, { recursive: true, force: true }); });
+  t.after(async () => {
+    child.kill();
+    await done;
+    await rm(temp, { recursive: true, force: true });
+  });
   async function waitStatus(predicate) {
     for (let i = 0; i < 100; i++) {
       const status = await curatorStatus(repo, opts);
@@ -120,15 +152,18 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
     }
     assert.fail('状态更新超时');
   }
-  const startup = await waitStatus(s => s.listenPort === port && s.recent[0]?.status === 'review');
+  const startup = await waitStatus((s) => s.listenPort === port && s.recent[0]?.status === 'review');
   assert.equal(startup.activeMode, 'webhook');
   assert.equal(JSON.stringify(startup).includes(secret), false);
   await writeFile(phase, 'closed');
   async function send(event, key, slug) {
     const body = JSON.stringify({ repository: { full_name: slug }, pull_request: { number: 51 } });
-    return fetch('http://127.0.0.1:' + port + '/github', { method: 'POST', body,
+    return fetch('http://127.0.0.1:' + port + '/github', {
+      method: 'POST',
+      body,
       headers: {
-        'x-github-event': event, 'x-github-delivery': 'delivery-1',
+        'x-github-event': event,
+        'x-github-delivery': 'delivery-1',
         'x-hub-signature-256': 'sha256=' + createHmac('sha256', key).update(body).digest('hex'),
       },
     });
@@ -143,14 +178,22 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   await delay(420);
   assert.equal((await curatorStatus(repo, opts)).lastPollAt, startup.lastPollAt);
   assert.equal((await curatorStatus(repo, opts)).recent[0]?.status, 'review');
-  await controlCurator(repo, 'scan', opts);
-  const scanned = await waitStatus(s => s.recent[0]?.status === 'closed');
+  const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
+  function request(action) {
+    const output = execFileSync(process.execPath, [cli, 'curator', action, '--repo', repo, '--json'], {
+      encoding: 'utf8',
+      env: { ...process.env, SUPERWIKI_CURATOR_HOME: opts.stateDir },
+    });
+    assert.deepEqual(JSON.parse(output), { repo, requested: action });
+  }
+  request('scan');
+  const scanned = await waitStatus((s) => s.recent[0]?.status === 'closed');
   assert.ok(scanned.lastPollAt > startup.lastPollAt);
   await writeFile(phase, 'open');
   assert.equal((await send('pull_request', secret, repo)).status, 202);
-  const reopened = await waitStatus(s => s.recent[0]?.status === 'review');
+  const reopened = await waitStatus((s) => s.recent[0]?.status === 'review');
   assert.equal(reopened.lastPollAt, scanned.lastPollAt);
-  await controlCurator(repo, 'stop', opts);
+  request('stop');
   assert.equal((await done)[0], 0);
   const stopped = await curatorStatus(repo, opts);
   assert.equal(stopped.running, false);

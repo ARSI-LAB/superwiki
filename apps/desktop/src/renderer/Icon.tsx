@@ -1,8 +1,9 @@
 const paths: Record<string, string[]> = {
+  sendUp: ['M12 19V5m-7 7 7-7 7 7'],
   home: ['m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9'],
   split: ['M3 4h18v16H3zM12 4v16'],
   close: ['m6 6 12 12M18 6 6 18'],
-  git: ['M6 3v13m0-3c7 0 11-2 11-7','M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0M19 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0'],
+  git: ['M6 3v13m0-3c7 0 11-2 11-7', 'M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0M19 4a2 2 0 1 1-4 0 2 2 0 0 1 4 0'],
   rename: ['m5 15 10-10 4 4L9 19l-5 1zM13 7l4 4'],
   trash: ['M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],
   save: ['M4 3h13l3 3v15H4zM8 3v6h8V3M8 21v-7h8v7'],
@@ -23,6 +24,7 @@ const paths: Record<string, string[]> = {
   drafts: ['M4 13h5l1 3h4l1-3h5m-16 0 3-8h10l3 8v6H4z'],
   tasks: ['m8 12 2.5 2.5L16 9'],
   submissions: ['M5 4h11l3 3v13H5zM9 9h5m-5 4h6m-6 4h4'],
+  conversation: ['M4 4h16v12H9l-5 4zM8 8h8m-8 4h5'],
   bounty: ['M5 5h14v11H9l-4 3zM10 9a2 2 0 1 1 3 1.7c-.6.4-1 .8-1 1.3m0 2h.01'],
   reviews: ['M4 12s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6z'],
   activity: ['M3 12h4l3-7 4 14 3-7h4'],

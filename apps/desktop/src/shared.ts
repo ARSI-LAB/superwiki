@@ -1,5 +1,11 @@
 import type * as core from '@superwiki/core';
-import type { configureMember, CuratorConfig, curatorStatus, MemberOptions, memberStatus } from '@superwiki/curator';
+import type {
+  configureMember,
+  CuratorConfig,
+  curatorStatus,
+  MemberOptions,
+  memberStatus,
+} from '@superwiki/curator';
 
 export type PublishedPreview = Awaited<ReturnType<typeof core.preview>>;
 export interface ShareStatus {
@@ -14,20 +20,35 @@ export type ProjectInfo = Awaited<ReturnType<typeof core.getProject>>;
 export type ActivitySource = 'personal' | 'bounties' | 'reviews';
 export type ActivitySnapshot = core.Activity & { limited?: boolean };
 export const activityRefreshMs = 60_000;
-export interface ProjectSelection { repo: string; dir: string | null }
+export interface ProjectSelection {
+  repo: string;
+  dir: string | null;
+}
 export interface Workspace {
+  parentLabels: Record<string, string>;
   teams: { repo: string; dirs: string[] }[];
   project: { dir: string; repo: string; personal?: boolean } | null;
   team: { repo: string; prompt?: string } | null;
 }
+interface KnowledgeSource {
+  title: string;
+  path: string;
+  url: string;
+}
+export interface KnowledgeAnswer {
+  answer: string;
+  sources: KnowledgeSource[];
+  checked: KnowledgeSource[];
+}
 export interface DesktopApi {
+  askKnowledge(question: string, context?: { question: string; answer: string }[]): Promise<KnowledgeAnswer>;
   home(): Promise<Workspace>;
   login(): Promise<string>;
   chooseDirectory(): Promise<string | null>;
   create(
     owner: string,
     name: string,
-    visibility: 'private' | 'public'
+    visibility: 'private' | 'public',
   ): Promise<{ repo: string; prompt: string; url: string }>;
   initialize(repo: string): Promise<{ repo: string; prompt: string; url: string }>;
   join(projectDir: string, repo: string, readOnly?: boolean): ReturnType<typeof core.join>;
@@ -40,7 +61,6 @@ export interface DesktopApi {
   draft(file: string): ReturnType<typeof core.readDraft>;
   save(file: string, body: string, previous: string): Promise<void>;
   preview(file: string): Promise<PublishedPreview & { token: string }>;
-  publish(token: string): Promise<{ url: string; number: number }>;
   startShare(token: string): Promise<void>;
   onShares(listener: (shares: ShareStatus[]) => void): () => void;
   dismissShare(token: string): Promise<void>;
@@ -61,14 +81,33 @@ export interface DesktopApi {
   controlCurator(repo: string, command: 'scan' | 'stop'): Promise<void>;
   status(repo: string): ReturnType<typeof curatorStatus>;
   assistant(): ReturnType<typeof memberStatus>;
-  configureAssistant(control: Parameters<typeof configureMember>[1], options: Partial<MemberOptions>): ReturnType<typeof memberStatus>;
+  configureAssistant(
+    control: Parameters<typeof configureMember>[1],
+    options: Partial<MemberOptions>,
+  ): ReturnType<typeof memberStatus>;
   requestAssistant(task: 'review' | 'scan'): Promise<void>;
-  assistantReply(number: number, version: string, body: string, action: 'save' | 'send' | 'dismiss'): Promise<void>;
+  assistantReply(
+    number: number,
+    version: string,
+    body: string,
+    action: 'save' | 'send' | 'dismiss',
+  ): Promise<void>;
   memberPrompt(): Promise<string>;
   copyDraftText(body: string): Promise<void>;
   open(url: string): Promise<void>;
   onClosing(flush: () => Promise<void>): () => void;
 }
+/** Requests travel through the project-session guard. Subscriptions stay in the preload. */
+export type DesktopRequests = Omit<DesktopApi, 'onClosing' | 'onPersonalActivity' | 'onShares'> & {
+  shares(): Promise<ShareStatus[]>;
+  enableCloseGuard(): Promise<void>;
+  closeAfterSave(): Promise<void>;
+};
+export type DesktopHandlers = {
+  [K in keyof DesktopRequests]: (
+    ...args: Parameters<DesktopRequests[K]>
+  ) => ReturnType<DesktopRequests[K]> | Awaited<ReturnType<DesktopRequests[K]>>;
+};
 declare global {
   interface Window {
     superwiki: DesktopApi;

@@ -1,15 +1,36 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { atomicWrite, binding, checked, local, locked, readJson, writeJson, writeNewFile, type Project } from './local.js';
+import {
+  atomicWrite,
+  binding,
+  checked,
+  local,
+  locked,
+  readJson,
+  writeJson,
+  writeNewFile,
+  type Project,
+} from './local.js';
 import type { Submission } from './submissions.js';
 import { currentLogin } from './adapters.js';
 import { memberInbox, validWikiSegment } from './wiki-format.js';
 
-export interface Draft { id: string; file: string; body: string; title: string }
-interface SkillFile { path: string; mode: string; bytes: Buffer }
+export interface Draft {
+  id: string;
+  file: string;
+  body: string;
+  title: string;
+}
+interface SkillFile {
+  path: string;
+  mode: string;
+  bytes: Buffer;
+}
 export interface Preview extends Draft {
-  projectDir: string; repo: string; hash: string;
+  projectDir: string;
+  repo: string;
+  hash: string;
   pr?: { title: string; path: string; body: string; login: string };
   files?: { path: string; size: number; mode: string; hash: string; text?: string }[];
 }
@@ -19,21 +40,27 @@ const decode = (bytes: Buffer) => new TextDecoder('utf-8', { fatal: true, ignore
 const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
 async function existingStat(path: string) {
-  try { return await lstat(path); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
 }
 
 export async function draftPath(p: Project, input: string) {
   if (typeof input !== 'string' || !input.trim()) throw new Error('请选择草稿文件或 Skill 目录。');
   const drafts = await local(p, 'drafts');
-  const target = input.includes('/') || input.includes('\\') || isAbsolute(input)
-    ? resolve(p.projectDir, input) : join(drafts, input);
+  const target =
+    input.includes('/') || input.includes('\\') || isAbsolute(input)
+      ? resolve(p.projectDir, input)
+      : join(drafts, input);
   const dir = dirname(target);
   const inbox = p.memberLogin ? await local(p, 'members', p.memberLogin, 'inbox') : undefined;
   const inboxLogin = dir === inbox ? p.memberLogin : undefined;
   const name = basename(target);
   const id = name.replace(/\.md$/i, '');
-  if ((dir !== drafts && dir !== inbox) || !idPattern.test(id)) throw new Error('请选择 .superwiki/drafts/ 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
+  if ((dir !== drafts && dir !== inbox) || !idPattern.test(id))
+    throw new Error('请选择 .superwiki/drafts/ 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
   const file = await checked(dir, name);
   if (id === name && (await existingStat(file))?.isDirectory()) {
     return { id, inboxLogin, file, entry: await checked(dir, name, 'SKILL.md'), skill: true };
@@ -107,7 +134,8 @@ async function skillFiles(root: string) {
       const file = await checked(root, path);
       const stat = await lstat(file);
       if (stat.isDirectory()) await visit(path);
-      else if (stat.isFile()) files.push({ path, mode: stat.mode & 0o100 ? '100755' : '100644', bytes: await readFile(file) });
+      else if (stat.isFile())
+        files.push({ path, mode: stat.mode & 0o100 ? '100755' : '100644', bytes: await readFile(file) });
       else throw new Error('Skill 只支持普通文件：' + path);
     }
   }
@@ -116,20 +144,29 @@ async function skillFiles(root: string) {
 }
 export async function readSelection(p: Project, input: string) {
   const target = await draftPath(p, input);
-  const files = target.skill ? await skillFiles(target.file) :
-    [{ path: '', mode: '100644', bytes: await readFile(target.entry) }];
-  const entry = target.skill ? files.find(f => f.path === 'SKILL.md') : files[0];
+  const files = target.skill
+    ? await skillFiles(target.file)
+    : [{ path: '', mode: '100644', bytes: await readFile(target.entry) }];
+  const entry = target.skill ? files.find((f) => f.path === 'SKILL.md') : files[0];
   if (!entry) throw new Error('Skill 目录缺少 SKILL.md。');
   const body = decode(entry.bytes);
   if (!body.trim()) throw new Error('草稿为空，请先补充可分享的经验。');
-  const manifest = files.map(f => {
+  const manifest = files.map((f) => {
     let text: string | undefined;
-    try { if (!f.bytes.includes(0)) text = decode(f.bytes); } catch { /* Binary attachment. */ }
+    try {
+      if (!f.bytes.includes(0)) text = decode(f.bytes);
+    } catch {
+      /* Binary attachment. */
+    }
     return { path: f.path, mode: f.mode, size: f.bytes.length, hash: digest(f.bytes), text };
   });
   const preview: Preview = {
-    ...describe(target.id, target.file, body), projectDir: p.projectDir, repo: p.repo,
-    hash: target.skill ? digest(JSON.stringify(manifest.map(f => [f.path, f.mode, f.hash]))) : digest(entry.bytes),
+    ...describe(target.id, target.file, body),
+    projectDir: p.projectDir,
+    repo: p.repo,
+    hash: target.skill
+      ? digest(JSON.stringify(manifest.map((f) => [f.path, f.mode, f.hash])))
+      : digest(entry.bytes),
     ...(target.skill ? { files: manifest } : {}),
   };
 
@@ -137,7 +174,12 @@ export async function readSelection(p: Project, input: string) {
 }
 export function submissionDescription(draft: Preview, login: string) {
   const path = memberInbox(login) + '/' + draft.id + (draft.files ? '' : '.md');
-  return { login, title: draft.title.slice(0,240), path, body: '来自成员确认的草稿 `' + path + '`。请在本 PR 整理并保留来源。' };
+  return {
+    login,
+    title: draft.title.slice(0, 240),
+    path,
+    body: '来自成员的草稿 `' + path + '`。请在本 PR 整理并保留来源。',
+  };
 }
 
 export async function preview(projectDir: string, file: string) {
@@ -160,7 +202,12 @@ export async function previewForPublish(projectDir: string, file: string) {
   return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
     const preview = await boundPreview(project, file);
     const { repo, file: selected, hash } = preview;
-    await writeJson(await local(project, 'state/previews', key + '.json'), { repo, file: selected, hash, pr: preview.pr });
+    await writeJson(await local(project, 'state/previews', key + '.json'), {
+      repo,
+      file: selected,
+      hash,
+      pr: preview.pr,
+    });
     return preview;
   });
 }

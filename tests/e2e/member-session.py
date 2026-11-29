@@ -1,4 +1,4 @@
-"""在已接入 Wiki 的独立检出里运行真实 Codex。A 的投稿合并后再单独调用 B。"""
+"""在已接入 Wiki 的独立检出里运行真实 Agent。A 的分享合并后再单独调用 B。"""
 import argparse
 import json
 from pathlib import Path
@@ -41,7 +41,7 @@ def main():
     parser.add_argument("role", choices=("A", "B"))
     parser.add_argument("root", type=Path, help="prepare-demo.py 创建的目录")
     parser.add_argument("--out", type=Path, required=True, help="新建的本地证据目录")
-    parser.add_argument("--model", help="可选；默认使用登录的 Codex 模型")
+    parser.add_argument("--model", help="可选；默认使用登录的 Agent 模型")
     args = parser.parse_args()
     project = (args.root / args.role).resolve()
     out = args.out.resolve()
@@ -78,7 +78,7 @@ def main():
     trace = [json.loads(line) for line in (out / "events.jsonl").read_text().splitlines()]
     commands = [event["item"] for event in trace if event.get("type") == "item.completed"
                 and event["item"].get("type") == "command_execution" and event["item"].get("exit_code") == 0]
-    assert any("superwiki sync" in event["command"] for event in commands), "未观察到成功的主动同步"
+    assert any("superwiki wiki sync" in event["command"] for event in commands), "未观察到成功的主动同步"
     snapshot = read_json(project / ".superwiki/state/current.json")
     drafts = [f.name for f in (project / ".superwiki/drafts").glob("*.md")]
     if args.role == "A":

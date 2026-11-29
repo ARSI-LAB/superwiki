@@ -8,7 +8,16 @@ export interface CuratorReceipt {
 }
 
 const statuses = {
-  bounty: ['answered', 'assigned', 'related', 'reviewed', 'maintainer', 'unclaimed', 'clarification'],
+  bounty: [
+    'unassigned',
+    'answered',
+    'assigned',
+    'related',
+    'reviewed',
+    'maintainer',
+    'unclaimed',
+    'clarification',
+  ],
   submission: ['review', 'merged'],
 };
 
@@ -17,13 +26,19 @@ export function parseCuratorReceipt(body: string): { receipt: CuratorReceipt; su
   if (!match) return;
   try {
     const receipt: CuratorReceipt = JSON.parse(match[1]!);
-    if (receipt.v === 1 && (receipt.kind === 'bounty' || receipt.kind === 'submission') &&
-        statuses[receipt.kind].includes(receipt.status) &&
-        typeof receipt.input === 'string' && /^[a-f0-9]{64}$/.test(receipt.input) &&
-        (receipt.entryPath === undefined || typeof receipt.entryPath === 'string') &&
-        (receipt.entryUrl === undefined || typeof receipt.entryUrl === 'string'))
+    if (
+      receipt.v === 1 &&
+      (receipt.kind === 'bounty' || receipt.kind === 'submission') &&
+      statuses[receipt.kind].includes(receipt.status) &&
+      typeof receipt.input === 'string' &&
+      /^[a-f0-9]{64}$/.test(receipt.input) &&
+      (receipt.entryPath === undefined || typeof receipt.entryPath === 'string') &&
+      (receipt.entryUrl === undefined || typeof receipt.entryUrl === 'string')
+    )
       return { receipt, summary: body.slice(0, match.index).trim() };
-  } catch { /* A member may quote or discuss the marker format. */ }
+  } catch {
+    /* A member may quote or discuss the marker format. */
+  }
 }
 
 export function withCuratorReceipt(summary: string, receipt: CuratorReceipt) {

@@ -1,0 +1,51 @@
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import type { DesktopHandlers, DesktopRequests } from '../shared.js';
+
+type Channel = keyof DesktopRequests;
+const workspaceChanges = new Set<Channel>([
+  'create',
+  'initialize',
+  'join',
+  'openDirectory',
+  'switchProject',
+  'removeProject',
+]);
+
+interface ProjectSession {
+  window(): BrowserWindow | null;
+  pageUrl: string;
+  session(): string;
+  checkSession(expected: unknown): void;
+  withSettings<T>(action: () => T | Promise<T>): Promise<T>;
+}
+
+export function registerDesktopRequests(project: ProjectSession, handlers: DesktopHandlers) {
+  function checkSender(event: IpcMainInvokeEvent) {
+    const contents = project.window()?.webContents;
+    if (
+      !contents ||
+      event.sender !== contents ||
+      event.senderFrame !== contents.mainFrame ||
+      event.senderFrame.url !== project.pageUrl
+    )
+      throw Error('未知页面。');
+  }
+  ipcMain.handle('superwiki:session', (event) => {
+    checkSender(event);
+    return project.session();
+  });
+  function register<K extends Channel>(channel: K) {
+    ipcMain.handle(
+      'superwiki:' + channel,
+      (event, expected: unknown, ...args: Parameters<DesktopRequests[K]>) => {
+        checkSender(event);
+        const invoke = () => {
+          project.checkSession(expected);
+          return handlers[channel](...args);
+        };
+        return workspaceChanges.has(channel) ? project.withSettings<unknown>(invoke) : invoke();
+      },
+    );
+  }
+  for (const channel of Object.keys(handlers) as Channel[]) register(channel);
+}

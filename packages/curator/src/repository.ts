@@ -1,6 +1,15 @@
 import { mkdir, access } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { git, gitBytes, readGitBlobs, isMemberInbox, memberInbox, validWikiSegment, writeGitTree, type TreeEdit } from '@superwiki/core';
+import {
+  git,
+  gitBytes,
+  readGitBlobs,
+  isMemberInbox,
+  memberInbox,
+  validWikiSegment,
+  writeGitTree,
+  type TreeEdit,
+} from '@superwiki/core';
 import type { Meta, Pull } from './github.js';
 import { InvalidDecision, type Proposal } from './agent.js';
 import { memoryPath } from './memory.js';
@@ -31,7 +40,7 @@ export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
   await git(dir, ['check-ref-format', ref]);
   await git(dir, ['fetch', '--quiet', '--no-tags', '--', meta.clone_url, ref]);
   if ((await git(dir, ['rev-parse', 'FETCH_HEAD'])) !== pr.head.sha)
-    throw new Error('投稿正在变化，下轮重新读取');
+    throw new Error('分享正在变化，下轮重新读取');
 }
 interface BlobEntry {
   path: string;
@@ -89,8 +98,11 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
   const pages: Record<string, string> = Object.create(null);
   const decoder = new TextDecoder('utf-8', { fatal: true });
   for await (const [entry, bytes] of readGitBlobs(dir, selected)) {
-    try { pages[entry.path] = decoder.decode(bytes); }
-    catch { /* Non-UTF-8 Markdown counts as omitted and requires review. */ }
+    try {
+      pages[entry.path] = decoder.decode(bytes);
+    } catch {
+      /* Non-UTF-8 Markdown counts as omitted and requires review. */
+    }
   }
   return { pages, paths, omitted: entries.length - Object.keys(pages).length };
 }
@@ -109,22 +121,28 @@ export async function rawDraft(dir: string, pr: Pull, base: string): Promise<Ori
   const parents = (await git(dir, ['rev-list', '--parents', '-n', '1', head])).split(' ');
   if (parents.length !== 2) return;
   const parent = parents[1];
-  try { await git(dir, ['merge-base', '--is-ancestor', parent, base]); }
-  catch { return; }
+  try {
+    await git(dir, ['merge-base', '--is-ancestor', parent, base]);
+  } catch {
+    return;
+  }
   const [, login, id] = pr.head.ref.split('/');
   const root = memberInbox(login) + '/' + id;
-  const changes = (await git(dir, ['diff-tree', '--no-renames', '-r', '--no-commit-id',
-    '--name-status', '-z', parent, head])).split('\0');
+  const changes = (
+    await git(dir, ['diff-tree', '--no-renames', '-r', '--no-commit-id', '--name-status', '-z', parent, head])
+  ).split('\0');
   changes.pop();
   const files: Original['files'] = [];
   const names = changes.filter((_, i) => i % 2 === 1);
-  if (!names.length || changes.some((value,i) => i % 2 === 0 && value !== 'A')) return;
-  const skill = names.every(path => path.startsWith(root + '/'));
+  if (!names.length || changes.some((value, i) => i % 2 === 0 && value !== 'A')) return;
+  const skill = names.every((path) => path.startsWith(root + '/'));
   const path = skill ? root + '/SKILL.md' : names[0];
   if (skill) {
-    if (!names.includes(path) || await git(dir, ['ls-tree', parent, '--', root])) return;
+    if (!names.includes(path) || (await git(dir, ['ls-tree', parent, '--', root]))) return;
   } else if (names.length !== 1 || path !== root + '.md') return;
-  const entries = (await git(dir, ['ls-tree', '-rzl', head, '--', skill ? root : path])).split('\0').filter(Boolean);
+  const entries = (await git(dir, ['ls-tree', '-rzl', head, '--', skill ? root : path]))
+    .split('\0')
+    .filter(Boolean);
   const unique = new Set<string>();
   const references: Record<string, string> = Object.create(null);
   let unreadAttachments = 0;
@@ -145,29 +163,43 @@ export async function rawDraft(dir: string, pr: Pull, base: string): Promise<Ori
           references[posix.relative(root, match[4])] = new TextDecoder('utf-8', { fatal: true }).decode(data);
           remaining -= size;
           continue;
-        } catch { /* Keep the original bytes for maintainer review. */ }
+        } catch {
+          /* Keep the original bytes for maintainer review. */
+        }
       }
       unreadAttachments++;
     }
   }
   if (!files.length) return;
-  const entry = files.find(file => file.path === path);
+  const entry = files.find((file) => file.path === path);
   if (!entry) return;
   const bytes = await gitBytes(dir, ['cat-file', 'blob', entry.oid]);
-  try { return { head, path, body: new TextDecoder('utf-8', { fatal: true }).decode(bytes), parent, files, skill, references, unreadAttachments }; }
-  catch { return; }
+  try {
+    return {
+      head,
+      path,
+      body: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      parent,
+      files,
+      skill,
+      references,
+      unreadAttachments,
+    };
+  } catch {
+    return;
+  }
 }
 export async function wikiTree(dir: string, base: string) {
   return git(dir, ['rev-parse', checkSha(base) + ':wiki']);
 }
 export function reviewReason(proposal: Proposal, original: string, wiki: Record<string, string>) {
   if (proposal.review) return proposal.reason;
-  if (!proposal.verified) return '投稿缺少已验证的观察。';
+  if (!proposal.verified) return '分享缺少已验证的观察。';
   const evidence = proposal.evidence.trim().replace(/\s+/g, ' ');
   if (evidence.length < 6 || !original.replace(/\s+/g, ' ').includes(evidence))
     return '整理结果引用的验证观察未能在原稿中核实。';
   if (!proposal.path.startsWith('wiki/domains/')) return '项目规则和成员记录需要审阅确认。';
-  if (Object.hasOwn(wiki, proposal.path)) return '这次投稿改动已有正式条目，请核对更正范围。';
+  if (Object.hasOwn(wiki, proposal.path)) return '这次分享改动已有正式条目，请核对更正范围。';
   if (
     /(?:建议归类|建议位置|suggested (?:path|category))[^#]{0,200}wiki\/(?:project|members)\//i.test(original)
   )
@@ -193,12 +225,16 @@ export async function prepareCommit(
   const title = p.title.replace(/[\[\]\\]/g, ' ').trim();
   const skillEntry = p.path.endsWith('/SKILL.md');
   const body = original.skill ? original.body : p.body;
-  const entryBody = (skillEntry || /^#\s/m.test(body) ? body.trimEnd() : '# ' + p.title + '\n\n' + body.trim()) +
-    '\n\n' + sourceLine + '\n';
+  const entryBody =
+    (skillEntry || /^#\s/m.test(body) ? body.trimEnd() : '# ' + p.title + '\n\n' + body.trim()) +
+    '\n\n' +
+    sourceLine +
+    '\n';
   const files: Record<string, string> = { [p.path]: entryBody };
   if (proposedMemory !== undefined) {
     const parent = await git(dir, ['ls-tree', original.head, '--', 'curator']);
-    if (parent && !parent.startsWith('040000 tree ')) throw new InvalidDecision('curator 路径已被其他文件占用。');
+    if (parent && !parent.startsWith('040000 tree '))
+      throw new InvalidDecision('curator 路径已被其他文件占用。');
     files[memoryPath] = proposedMemory;
   }
   function link(index: string, destination: string, label: string) {
@@ -206,7 +242,8 @@ export async function prepareCommit(
     if (wiki.paths.has(index) && !Object.hasOwn(wiki.pages, index))
       throw new InvalidDecision('索引无法完整读取，请核对 ' + index);
     const current = files[index] ?? wiki.pages[index] ?? '# ' + posix.basename(posix.dirname(index)) + '\n';
-    if (!current.includes('](' + relative + ')')) files[index] = current.trimEnd() + '\n\n- [' + label + '](' + relative + ')\n';
+    if (!current.includes('](' + relative + ')'))
+      files[index] = current.trimEnd() + '\n\n- [' + label + '](' + relative + ')\n';
   }
   function linkEntry(directory: string, path: string, label: string) {
     for (;;) {
@@ -222,7 +259,7 @@ export async function prepareCommit(
   linkEntry(directory, p.path, title);
   if (p.path.startsWith('wiki/members/')) {
     const marker = memberInbox(p.path.split('/')[2]) + '/.gitkeep';
-    if (!await git(dir, ['ls-tree', original.head, '--', marker])) files[marker] = '';
+    if (!(await git(dir, ['ls-tree', original.head, '--', marker]))) files[marker] = '';
   }
   // Construct exactly the reviewed tree in a private index. No filters, hooks or code in
   // the submitted branch are executed, and no member workspace is modified.
@@ -235,16 +272,18 @@ export async function prepareCommit(
     }
   }
   for (const [path, body] of Object.entries(files)) edits.push({ path, mode: '100644', body });
-  const expected = new Set(edits.map(edit => edit.path));
+  const expected = new Set(edits.map((edit) => edit.path));
   const tree = await writeGitTree(dir, original.head, edits);
   const sha = checkSha(
     await git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', pr.head.sha], {
       env: {
-        GIT_AUTHOR_NAME: actor, GIT_AUTHOR_EMAIL: actor + '@users.noreply.github.com',
-        GIT_COMMITTER_NAME: actor, GIT_COMMITTER_EMAIL: actor + '@users.noreply.github.com',
+        GIT_AUTHOR_NAME: actor,
+        GIT_AUTHOR_EMAIL: actor + '@users.noreply.github.com',
+        GIT_COMMITTER_NAME: actor,
+        GIT_COMMITTER_EMAIL: actor + '@users.noreply.github.com',
       },
       input:
-        '整理投稿 #' +
+        '整理分享 #' +
         pr.number +
         '：' +
         title +

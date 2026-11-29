@@ -1,6 +1,9 @@
 import { gitBytes } from './adapters.js';
 
-interface Blob { oid: string; size: number }
+interface Blob {
+  oid: string;
+  size: number;
+}
 const batchLimit = 4 * 1024 * 1024;
 
 /** Keep small objects in bounded batches and retain the transport's full limit for a single large blob. */
@@ -24,13 +27,17 @@ export async function* readGitBlobs<T extends Blob>(dir: string, entries: T[]): 
     }
     const group = entries.slice(start, end);
     const batch = await gitBytes(dir, ['cat-file', '--batch'], {
-      input: group.map(entry => entry.oid).join('\n') + '\n',
+      input: group.map((entry) => entry.oid).join('\n') + '\n',
     });
     let offset = 0;
     for (const entry of group) {
       const eol = batch.indexOf(10, offset);
       const tail = eol + 1 + entry.size;
-      if (eol < 0 || batch.subarray(offset, eol).toString() !== entry.oid + ' blob ' + entry.size || batch[tail] !== 10)
+      if (
+        eol < 0 ||
+        batch.subarray(offset, eol).toString() !== entry.oid + ' blob ' + entry.size ||
+        batch[tail] !== 10
+      )
         throw Error('Git 批量读取结果与知识快照不符。');
       yield [entry, batch.subarray(eol + 1, tail)];
       offset = tail + 1;

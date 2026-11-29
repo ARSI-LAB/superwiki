@@ -26,6 +26,7 @@ export interface Result {
 export interface Status {
   repo: string;
   running: boolean;
+  stopping?: boolean;
   pid?: number;
   startedAt?: string;
   config: PublicConfig;
@@ -107,7 +108,9 @@ export async function acquire(file: string, configuring = false) {
     try {
       const fh = await open(file, 'wx', 0o600);
       try {
-        await fh.writeFile(JSON.stringify({ token, configuring, pid: process.pid, startedAt: new Date().toISOString() }));
+        await fh.writeFile(
+          JSON.stringify({ token, configuring, pid: process.pid, startedAt: new Date().toISOString() }),
+        );
       } finally {
         await fh.close();
       }

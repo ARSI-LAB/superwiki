@@ -4,6 +4,36 @@ import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
 import { api } from './model';
 
+export function TriggerModes<T extends string>({
+  label,
+  value,
+  choices,
+  disabled,
+  describedBy,
+  change,
+}: {
+  describedBy?: string;
+  label: string;
+  value: T;
+  choices: readonly (readonly [T, string])[];
+  disabled: boolean;
+  change(value: T): void;
+}) {
+  return (
+    <fieldset className="assistant-modes" disabled={disabled} aria-describedby={describedBy}>
+      <legend>{label}</legend>
+      <div>
+        {choices.map(([mode, title]) => (
+          <label key={mode}>
+            <input type="radio" name={label} checked={mode === value} onChange={() => change(mode)} />
+            <span>{title}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function Heading({ title, desc, children }: { title: string; desc?: string; children?: ReactNode }) {
   return (
     <header className="heading flex items-start justify-between">
@@ -15,33 +45,73 @@ export function Heading({ title, desc, children }: { title: string; desc?: strin
     </header>
   );
 }
-export function Empty({ title, hint, icon, children }: { title: string; hint: string; icon: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  hint,
+  icon,
+  children,
+}: {
+  title: string;
+  hint: string;
+  icon: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="empty">
-      <span className="empty-symbol"><Icon name={icon} /></span>
+      <span className="empty-symbol">
+        <Icon name={icon} />
+      </span>
       <h2>{title}</h2>
       <p>{hint}</p>
       {children && <div className="empty-actions actions">{children}</div>}
     </div>
   );
 }
-export function Status({ children, tone = 'neutral' }: {
+export function Status({
+  children,
+  tone = 'neutral',
+}: {
   children: ReactNode;
   tone?: 'neutral' | 'success' | 'warning';
 }) {
-  return <span className="status" data-tone={tone}>{children}</span>;
+  return (
+    <span className="status" data-tone={tone}>
+      {children}
+    </span>
+  );
 }
-export function CopyPrompt({ text, kind = 'primary', label = '复制提示词', disabled = false }: { text: string; disabled?: boolean; kind?: 'primary' | 'secondary'; label?: string }) {
+export function CopyPrompt({
+  text,
+  kind = 'primary',
+  label = '复制提示词',
+  copiedLabel = '已复制提示词',
+  describedBy,
+  disabled = false,
+}: {
+  text: string;
+  disabled?: boolean;
+  kind?: 'primary' | 'secondary';
+  label?: string;
+  copiedLabel?: string;
+  describedBy?: string;
+}) {
   const { run } = useWorkbench();
   const [copied, setCopied] = useState(false);
   return (
-    <Button kind={kind} disabled={disabled} action={() => run(async () => {
-      await api.copyDraftText(text);
-      setCopied(true);
-    }, false)}>
+    <Button
+      kind={kind}
+      describedBy={describedBy}
+      disabled={disabled}
+      action={() =>
+        run(async () => {
+          await api.copyDraftText(text);
+          setCopied(true);
+        }, false)
+      }
+    >
       <span className="copy-prompt-label">
-        <span aria-live="polite">{copied ? '已复制提示词' : label}</span>
-        <span aria-hidden="true">{copied ? label : '已复制提示词'}</span>
+        <span aria-live="polite">{copied ? copiedLabel : label}</span>
+        <span aria-hidden="true">{copied ? label : copiedLabel}</span>
       </span>
     </Button>
   );
@@ -54,9 +124,11 @@ export function Button({
   value,
   disabled,
   describedBy,
+  pending = false,
 }: {
   children: ReactNode;
   action: () => void;
+  pending?: boolean;
   icon?: string;
   kind?: string;
   value?: string;
@@ -64,8 +136,16 @@ export function Button({
   describedBy?: string;
 }) {
   return (
-    <button type="button" className={kind} disabled={disabled} onClick={action} data-value={value} aria-describedby={describedBy}>
-      {icon && <Icon name={icon} />}
+    <button
+      type="button"
+      className={kind}
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
+      onClick={action}
+      data-value={value}
+      aria-describedby={describedBy}
+    >
+      {pending ? <span className="share-spinner" aria-hidden="true" /> : icon && <Icon name={icon} />}
       {children}
     </button>
   );
@@ -86,7 +166,13 @@ export function Refresh({ to }: { to: string }) {
     </Button>
   );
 }
-export function Modal({ title, children, actions, close, preventCancel }: {
+export function Modal({
+  title,
+  children,
+  actions,
+  close,
+  preventCancel,
+}: {
   title: string;
   children: ReactNode;
   actions: ReactNode;
@@ -101,12 +187,23 @@ export function Modal({ title, children, actions, close, preventCancel }: {
     return () => node?.close();
   }, []);
   return createPortal(
-    <dialog ref={dialog} aria-labelledby="modal-heading" onClose={close} onCancel={event => { if (preventCancel) event.preventDefault(); }}>
+    <dialog
+      ref={dialog}
+      aria-labelledby="modal-heading"
+      onClose={close}
+      onCancel={(event) => {
+        if (preventCancel) event.preventDefault();
+      }}
+    >
       <div className="modal">
         <h2 id="modal-heading">{title}</h2>
         <div className="modal-body">{children}</div>
         <footer className="modal-footer">
-          {error && <div className="message error" role="alert">{error}</div>}
+          {error && (
+            <div className="message error" role="alert">
+              {error}
+            </div>
+          )}
           <div className="actions end">{actions}</div>
         </footer>
       </div>

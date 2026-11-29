@@ -12,15 +12,20 @@ interface Folder {
   files: Article[];
 }
 const order = new Intl.Collator('zh-CN', { numeric: true });
-const lookupPrompt = '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。找到相关条目后，先打开同步快照中的正文，读出适用条件和验证方法，再决定本次任务怎么做。答复中说明采用了哪一步，并附上固定版本的原文链接。没有找到时说明查过哪里、还缺什么依据。';
+const lookupPrompt =
+  '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。找到相关条目后，先打开同步快照中的正文，读出适用条件和验证方法，再决定本次任务怎么做。答复中说明采用了哪一步，并附上固定版本的原文链接。没有找到时说明查过哪里、还缺什么依据。';
 function wikiCitation(text: string, repo: string) {
   const url = URL.parse(text);
   const prefix = '/' + repo + '/blob/';
-  if (url?.origin !== 'https://github.com' || !url.pathname.toLowerCase().startsWith(prefix.toLowerCase())) return null;
+  if (url?.origin !== 'https://github.com' || !url.pathname.toLowerCase().startsWith(prefix.toLowerCase()))
+    return null;
   const match = /^([a-f0-9]{40}|[a-f0-9]{64})\/wiki\/(.+)$/i.exec(url.pathname.slice(prefix.length));
   if (!match) return null;
-  try { return { commit: match[1]!.toLowerCase(), path: decodeURIComponent(match[2]!), url: url.href }; }
-  catch { return null; }
+  try {
+    return { commit: match[1]!.toLowerCase(), path: decodeURIComponent(match[2]!), url: url.href };
+  } catch {
+    return null;
+  }
 }
 
 function buildTree(entries: Article[]) {
@@ -125,8 +130,12 @@ export function Knowledge() {
   const [lookupDismissed, dismissLookup] = useState(false);
   const justJoined = !guide && !lookupDismissed && !!home.project && joinedProject === home.project.dir;
   const showLookup = guide === 'lookup';
-  useEffect(() => { sessionStorage.removeItem('joinedProject'); }, []);
-  const [query, setQuery] = useState(rules && !entries.some(e => e.path === 'project/index.md') ? 'project/' : '');
+  useEffect(() => {
+    sessionStorage.removeItem('joinedProject');
+  }, []);
+  const [query, setQuery] = useState(
+    rules && !entries.some((e) => e.path === 'project/index.md') ? 'project/' : '',
+  );
   const [selected, select] = useState(rules ? 'project/index.md' : reader.current.article);
   const [resultPath, setResultPath] = useState('');
   const [expanded, setExpanded] = useState(reader.current.expanded);
@@ -139,7 +148,7 @@ export function Knowledge() {
   const term = query.trim().toLocaleLowerCase();
   const matches = useMemo(() => {
     if (otherVersion) return [];
-    if (citationPath) return entries.filter(e => e.path === citationPath);
+    if (citationPath) return entries.filter((e) => e.path === citationPath);
     if (!term) return entries;
     const score = (e: Article) =>
       e.title.toLocaleLowerCase() === term
@@ -269,7 +278,9 @@ export function Knowledge() {
           </label>
           <div className="knowledge-sync">
             <div className="sync-status meta">
-              <Status tone={snapshot.stale ? 'warning' : 'success'}>{snapshot.stale ? '离线快照' : '已同步'}</Status>
+              <Status tone={snapshot.stale ? 'warning' : 'success'}>
+                {snapshot.stale ? '离线快照' : '已同步'}
+              </Status>
               <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
             </div>
             <Button
@@ -289,23 +300,35 @@ export function Knowledge() {
       </div>
       {(justJoined || showLookup) && (
         <section className="first-lookup" aria-label="首次查阅团队经验">
-          <h2>{justJoined ? '已加入 ' + snapshot.repo : '让 Codex 查团队经验'}</h2>
-          <p>在 <strong>{base(home.project?.dir ?? '')}</strong> 的 Codex 会话里描述你的任务，再粘贴下面的提示词。</p>
+          <h2>{justJoined ? '已加入 ' + snapshot.repo : '让 Agent 查团队经验'}</h2>
+          <p>
+            在 <strong>{base(home.project?.dir ?? '')}</strong> 的 Agent
+            会话里描述你的任务，再粘贴下面的提示词。
+          </p>
           <blockquote>{lookupPrompt}</blockquote>
           <div className="actions">
             <CopyPrompt text={lookupPrompt} />
-            <Button kind="link" action={() => {
-              void Promise.resolve(navigate('/knowledge?guide=source')).then(() => dismissLookup(true));
-              searchInput.current?.focus({ preventScroll: true });
-            }}>核对 Codex 引用</Button>
+            <Button
+              kind="link"
+              action={() => {
+                void Promise.resolve(navigate('/knowledge?guide=source')).then(() => dismissLookup(true));
+                searchInput.current?.focus({ preventScroll: true });
+              }}
+            >
+              核对 Agent 引用
+            </Button>
           </div>
         </section>
       )}
       {guide === 'correction' && (
-        <p className="source-guide">搜索条目或粘贴原文链接，核对适用条件和实测结果。确认需要更正后，点「编辑此页」修改并预览差异。</p>
+        <p className="source-guide">
+          搜索条目或粘贴原文链接，核对适用条件和实测结果。确认需要更正后，点「编辑此页」修改并预览差异。
+        </p>
       )}
       {checkSource && (
-        <p className="source-guide">把 Codex 回复中的条目链接粘贴到上方搜索框，核对适用条件和版本。也可以按标题或关键词搜索。</p>
+        <p className="source-guide">
+          把 Agent 回复中的条目链接粘贴到上方搜索框，核对适用条件和版本。也可以按标题或关键词搜索。
+        </p>
       )}
       {active ? (
         <div className="knowledge-split">
@@ -325,15 +348,27 @@ export function Knowledge() {
           </section>
         </div>
       ) : citation ? (
-        <Empty icon="book" title={otherVersion ? '引用与本地快照的版本不同' : '本地快照中没有这个引用条目'}
-          hint="打开 Codex 引用的 GitHub 原文，可以核对当时的内容。">
+        <Empty
+          icon="book"
+          title={otherVersion ? '引用与本地快照的版本不同' : '本地快照中没有这个引用条目'}
+          hint="打开 Agent 引用的 GitHub 原文，可以核对当时的内容。"
+        >
           <Button action={() => setQuery('')}>清除搜索</Button>
-          <External url={citation.url} kind="primary">打开引用版本</External>
+          <External url={citation.url} kind="primary">
+            打开引用版本
+          </External>
         </Empty>
       ) : (
-        <Empty icon={term ? 'search' : 'book'} title={term ? '没有匹配的条目' : '还没有知识条目'} hint="你可以向团队提问，说明遇到的问题和已查过的资料。">
+        <Empty
+          icon={term ? 'search' : 'book'}
+          title={term ? '没有匹配的条目' : '还没有知识条目'}
+          hint="你可以向团队提问，说明遇到的问题和已查过的资料。"
+        >
           {term && <Button action={() => setQuery('')}>清除搜索</Button>}
-          <AskTeam checked={term ? '已在团队知识库搜索「' + query.trim() + '」，未找到匹配条目。' : ''} kind="primary" />
+          <AskTeam
+            checked={term ? '已在团队知识库搜索「' + query.trim() + '」，未找到匹配条目。' : ''}
+            kind="primary"
+          />
         </Empty>
       )}
     </>
