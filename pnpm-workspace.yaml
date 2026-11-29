@@ -13,3 +13,7 @@ sideEffectsCache: false
 # Wait for Electron to release its single-instance lock before a dev restart.
 patchedDependencies:
   electron-vite@5.0.0: patches/electron-vite@5.0.0.patch
+
+# electron-builder uses the cache-mode API added in @electron/get 3.1.
+overrides:
+  'app-builder-lib>@electron/get': 3.1.0

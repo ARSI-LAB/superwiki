@@ -370,7 +370,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   assert.equal(offlineActivity.items[0].state, 'closed');
   host.offline = false;
   await writeFile(env.GH_STATE, JSON.stringify(host));
-  await t.test('Skill 目录整包预览、附件变更检测及同一分享续办', async () => {
+  await t.test('Skill 目录整包预览、附件变更检测及同一分享续办', async (skillTest) => {
     const skill = path.join(aJoin.memberDir, 'inbox/resume-run');
     const entry = '---\nname: resume-run\ndescription: Resume from a checkpoint.\n---\n# Resume a run\n';
     const attachment = Buffer.from([0, 255, 19]);
@@ -380,6 +380,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await writeFile(path.join(skill, '.gitattributes'), 'run.sh superwiki-executable\n');
     for (const name of ['run.sh', 'tracked.sh']) await writeFile(path.join(skill, name), '#!/bin/sh\n');
     await git(skill, 'add', '--force', 'tracked.sh');
+    skillTest.after(() => git(skill, 'rm', '--cached', '--force', 'tracked.sh'));
     await git(skill, 'update-index', '--chmod=+x', 'tracked.sh');
     const preview = await call(a, 'draft', 'preview', skill);
     assert.deepEqual(
