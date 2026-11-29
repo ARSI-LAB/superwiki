@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -20,8 +20,16 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
   for (const name of ['package.json', 'electron.vite.config.mts', 'src']) {
     await cp(path.join(source, name), path.join(desktop, name), { recursive: true });
   }
-  for (const dir of ['apps/cli', 'packages', 'apps/desktop/node_modules']) {
+  for (const dir of ['apps/cli', 'packages']) {
     await symlink(path.join(root, dir), path.join(temp, dir), 'junction');
+  }
+  // pnpm's relative links on Windows are resolved from the junction used to enter
+  // node_modules. Link each installed package directly to its physical directory.
+  const manifest = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
+  for (const name of Object.keys(manifest.devDependencies)) {
+    const target = path.join(desktop, 'node_modules', name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await symlink(await realpath(path.join(source, 'node_modules', name)), target, 'junction');
   }
   const launcher = spawn(
     process.execPath,
@@ -66,12 +74,15 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
       if (round === 1) await writeFile(entry, "\nimport './restart-marker.js';\n", { flag: 'a' });
     }
     let endpoint;
+    const recent = [];
     while (!endpoint) {
       const { value: line, done } = await endpoints.next();
       if (done) break;
+      recent.push(line);
+      if (recent.length > 24) recent.shift();
       endpoint = /DevTools listening on (ws:\/\/\S+)/.exec(line)?.[1];
     }
-    assert.ok(endpoint, '开发服务在窗口就绪前退出');
+    assert.ok(endpoint, '开发服务在窗口就绪前退出\n' + recent.join('\n'));
     browser = await chromium.connectOverCDP(endpoint);
     const context = browser.contexts()[0];
     const page = context.pages()[0] ?? (await context.waitForEvent('page'));
