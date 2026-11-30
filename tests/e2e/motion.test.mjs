@@ -7,6 +7,8 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
   await prepareWorkspace(fixture);
   const { page, app } = await fixture.openProfile(fixture.data);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(900, 700));
+  await page.waitForFunction(() => innerWidth === 900 && innerHeight === 700);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const tabs = page.getByRole('tablist', { name: '快速开始' });
   const indicatorDuration = () => tabs.evaluate((el) => getComputedStyle(el, '::after').transitionDuration);

@@ -3,13 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { processItem, signed } from '../../packages/curator/dist/index.js';
 
 // This test process only pushes to temporary bare repositories, including through Curator.
-process.env.GIT_CONFIG_GLOBAL = devNull;
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_ALLOW_PROTOCOL = 'file';
 
