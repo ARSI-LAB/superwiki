@@ -374,6 +374,12 @@ async function createWindow() {
 }
 if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
   process.once('SIGTERM', () => app.quit());
+  if (process.platform === 'win32' && process.send) {
+    process.on('message', (message) => {
+      if (message === 'superwiki:restart') app.quit();
+    });
+    process.once('disconnect', () => app.quit());
+  }
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

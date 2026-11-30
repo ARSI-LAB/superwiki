@@ -95,7 +95,7 @@ export async function exerciseDesktop(action, opts) {
       if (opts.start) {
         await openCurator();
         await button('开启团队助手').click();
-        await page.getByText('正在运行', { exact: true }).waitFor({ timeout: 120_000 });
+        await page.getByText('运行中', { exact: true }).waitFor({ timeout: 120_000 });
       }
       await shoot('admin-ready');
     } else if (action === 'join') {
@@ -124,7 +124,7 @@ export async function exerciseDesktop(action, opts) {
       if (action === 'start') {
         await openCurator();
         if (await button('开启团队助手').isVisible()) await button('开启团队助手').click();
-        await page.getByText('正在运行', { exact: true }).waitFor();
+        await page.getByText('运行中', { exact: true }).waitFor();
         await shoot('curator-running');
       } else if (action === 'edit-publish') {
         await button('待分享').click();

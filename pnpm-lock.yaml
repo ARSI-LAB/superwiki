@@ -8,7 +8,7 @@ overrides:
   app-builder-lib>@electron/get: 3.1.0
 
 patchedDependencies:
-  electron-vite@5.0.0: 87567402849079bfea01400b2ff028c8c1b7bc6272a2a5bbc969c20b060b7d7c
+  electron-vite@5.0.0: dd2fd26558a8fc5d88293a5d234f0f61f0b38e5a2613911a509447d1d708340a
 
 importers:
 
@@ -86,7 +86,7 @@ importers:
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@7.1.0)
       electron-vite:
         specifier: 5.0.0
-        version: 5.0.0(patch_hash=87567402849079bfea01400b2ff028c8c1b7bc6272a2a5bbc969c20b060b7d7c)(supports-color@7.1.0)(vite@7.3.8(@types/node@24.10.1)(jiti@2.7.0)(lightningcss@1.33.0))
+        version: 5.0.0(patch_hash=dd2fd26558a8fc5d88293a5d234f0f61f0b38e5a2613911a509447d1d708340a)(supports-color@7.1.0)(vite@7.3.8(@types/node@24.10.1)(jiti@2.7.0)(lightningcss@1.33.0))
       markdown-it:
         specifier: 14.1.0
         version: 14.1.0
@@ -3876,7 +3876,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron-vite@5.0.0(patch_hash=87567402849079bfea01400b2ff028c8c1b7bc6272a2a5bbc969c20b060b7d7c)(supports-color@7.1.0)(vite@7.3.8(@types/node@24.10.1)(jiti@2.7.0)(lightningcss@1.33.0)):
+  electron-vite@5.0.0(patch_hash=dd2fd26558a8fc5d88293a5d234f0f61f0b38e5a2613911a509447d1d708340a)(supports-color@7.1.0)(vite@7.3.8(@types/node@24.10.1)(jiti@2.7.0)(lightningcss@1.33.0)):
     dependencies:
       '@babel/core': 7.29.13(supports-color@7.1.0)
       '@babel/plugin-transform-arrow-functions': 7.29.7(@babel/core@7.29.13(supports-color@7.1.0))

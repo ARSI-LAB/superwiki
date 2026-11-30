@@ -1,21 +1,38 @@
 diff --git a/dist/chunks/lib-7y7CgM8M.js b/dist/chunks/lib-7y7CgM8M.js
 --- a/dist/chunks/lib-7y7CgM8M.js
 +++ b/dist/chunks/lib-7y7CgM8M.js
-@@ -26,11 +26,13 @@
+@@ -26,11 +26,16 @@
          if (mainViteConfig && !options.rendererOnly) {
              const watchHook = () => {
                  logger.info(colors.green(`\nelectron main process rebuilt successfully`));
 -                if (ps) {
 -                    ps.removeAllListeners();
-+                if (ps && !ps.killed) {
-+                    ps.removeListener('close', process.exit);
-+                    ps.once('close', () => {
-+                        ps = startElectron(inlineConfig.root);
-+                        logger.info(colors.green(`\nrestarting electron app...\n`));
-+                    });
-                     ps.kill();
+-                    ps.kill();
 -                    ps = startElectron(inlineConfig.root);
 -                    logger.info(colors.green(`\nrestarting electron app...\n`));
++                if (ps && !ps.killed) {
++                    if (ps.listeners('close').includes(process.exit)) {
++                        ps.removeListener('close', process.exit);
++                        ps.once('close', () => {
++                            ps = startElectron(inlineConfig.root);
++                            logger.info(colors.green(`\nrestarting electron app...\n`));
++                        });
++                    }
++                    if (ps.connected) ps.send('superwiki:restart');
++                    else ps.kill();
                  }
              };
              await doBuild(mainViteConfig, watchHook, errorHook);
+diff --git a/dist/chunks/lib-q6ns0vZr.js b/dist/chunks/lib-q6ns0vZr.js
+--- a/dist/chunks/lib-q6ns0vZr.js
++++ b/dist/chunks/lib-q6ns0vZr.js
+@@ -235,7 +235,8 @@
+         args.push('--no-sandbox');
+     }
+     const entry = process.env.ELECTRON_ENTRY || '.';
+-    const ps = spawn(electronPath, [entry].concat(args), { stdio: 'inherit' });
++    const stdio = isDev && process.platform === 'win32' ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit';
++    const ps = spawn(electronPath, [entry].concat(args), { stdio });
+     ps.on('close', process.exit);
+     return ps;
+ }
