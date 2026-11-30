@@ -26,7 +26,7 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
   // pnpm's relative links on Windows are resolved from the junction used to enter
   // node_modules. Link each installed package directly to its physical directory.
   const manifest = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
-  for (const name of Object.keys(manifest.devDependencies)) {
+  for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) {
     const target = path.join(desktop, 'node_modules', name);
     await mkdir(path.dirname(target), { recursive: true });
     await symlink(await realpath(path.join(source, 'node_modules', name)), target, 'junction');
