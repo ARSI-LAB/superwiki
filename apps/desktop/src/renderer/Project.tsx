@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
 import { api, curatorOwnerHint, errorText, labels, states, when } from './model';
-import { Button, CopyPrompt, Heading, Modal, Status, TriggerModes } from './ui';
+import { Button, SyncKnowledgeButton, CopyPrompt, Heading, Modal, Status, TriggerModes } from './ui';
 import { useWorkbench } from './workbench';
 
 export function Projects() {
@@ -292,7 +292,7 @@ function OnboardingSnippet({ cliPrompt }: { cliPrompt: string }) {
 }
 
 export function Settings() {
-  const { home, run, report, busy } = useWorkbench();
+  const { home, run, busy } = useWorkbench();
   const navigate = useNavigate();
   const { info, prompt } = useLoaderData<typeof settingsLoader>();
   const [login, setLogin] = useState('正在读取…');
@@ -407,18 +407,7 @@ export function Settings() {
                       '尚未同步'
                     )}
                   </div>
-                  <Button
-                    icon="refresh"
-                    action={() =>
-                      run(async () => {
-                        const updated = await api.sync();
-                        await navigate('/settings');
-                        report(updated.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
-                      })
-                    }
-                  >
-                    刷新知识
-                  </Button>
+                  <SyncKnowledgeButton afterSync={() => navigate('/settings')} />
                 </dd>
               </div>
             </>

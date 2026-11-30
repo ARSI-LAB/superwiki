@@ -4,6 +4,7 @@ import type { ShareStatus, Workspace } from '../shared';
 import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
 import { Icon } from './Icon';
+import { useSelectionMarker } from './useSelectionMarker';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { ShareIndicator } from './ShareIndicator';
 
@@ -71,6 +72,7 @@ export function Shell() {
   const { pathname } = useLocation();
   const previousPath = useRef(pathname);
   const pane = useRef<HTMLElement>(null);
+  const selectedNav = useSelectionMarker('vertical');
   const navigation = useNavigation();
   const [working, setWorking] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -146,6 +148,7 @@ export function Shell() {
       <button
         className="nav-item"
         type="button"
+        ref={pathname === '/' + view ? selectedNav : undefined}
         data-act="nav"
         data-value={view}
         title={status ? `${labels[view]}（${status}）` : labels[view]}
@@ -162,7 +165,14 @@ export function Shell() {
       >
         <Icon name={icon} />
         <span>{labels[view]}</span>
-        {status && <span className="nav-status" data-running={status === runningLabel} aria-hidden="true" />}
+        {status && (
+          <span
+            className="nav-status"
+            data-running={status === runningLabel}
+            data-unavailable={status === unavailableLabel || undefined}
+            aria-hidden="true"
+          />
+        )}
         {count > 0 && (
           <span className="nav-count" aria-hidden="true">
             {count > 99 ? '99+' : count}

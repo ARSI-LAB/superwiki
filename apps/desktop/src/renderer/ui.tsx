@@ -109,7 +109,7 @@ export function CopyPrompt({
         }, false)
       }
     >
-      <span className="copy-prompt-label">
+      <span className="copy-prompt-label" data-copied={copied || undefined}>
         <span aria-live="polite">{copied ? copiedLabel : label}</span>
         <span aria-hidden="true">{copied ? label : copiedLabel}</span>
       </span>
@@ -158,6 +158,32 @@ export function External({ url, children, kind }: { url: string; children: React
     </Button>
   );
 }
+export function SyncKnowledgeButton({ afterSync }: { afterSync(): void | Promise<void> }) {
+  const { run, report } = useWorkbench();
+  const [syncing, setSyncing] = useState(false);
+  return (
+    <Button
+      icon="refresh"
+      pending={syncing}
+      disabled={syncing}
+      action={() =>
+        run(async () => {
+          setSyncing(true);
+          try {
+            const snapshot = await api.sync();
+            await afterSync();
+            report(snapshot.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
+          } finally {
+            setSyncing(false);
+          }
+        })
+      }
+    >
+      刷新知识
+    </Button>
+  );
+}
+
 export function Refresh({ to }: { to: string }) {
   const { go } = useWorkbench();
   return (
@@ -183,7 +209,17 @@ export function Modal({
   const { error } = useWorkbench();
   useLayoutEffect(() => {
     const node = dialog.current;
-    node?.showModal();
+    if (!node) return;
+    const trigger = document.activeElement;
+    const bounds =
+      trigger instanceof HTMLElement && trigger !== document.body ? trigger.getBoundingClientRect() : null;
+    node.showModal();
+    if (bounds && window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      const box = node.getBoundingClientRect();
+      const x = Math.max(0, Math.min(box.width, bounds.left + bounds.width / 2 - box.left));
+      const y = Math.max(0, Math.min(box.height, bounds.top + bounds.height / 2 - box.top));
+      node.style.setProperty('--dialog-origin', x + 'px ' + y + 'px');
+    }
     return () => node?.close();
   }, []);
   return createPortal(

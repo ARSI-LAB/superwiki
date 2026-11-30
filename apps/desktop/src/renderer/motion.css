@@ -1,0 +1,180 @@
+/* State is committed immediately. Only its visual feedback is animated. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(
+    .nav-item,
+    .workflow-toggle,
+    .workflow-icon,
+    .row-action,
+    .ide-row,
+    .tree-row,
+    .list-button,
+    .choice,
+    .filters button,
+    .ide-tool,
+    .status,
+    .secondary,
+    .primary,
+    .project-trigger,
+    .link,
+    .assistant-switch-track
+  ) {
+    transition:
+      background-color 110ms ease-out,
+      color 110ms ease-out,
+      box-shadow 125ms ease-out;
+  }
+  :is(.primary, .secondary, .project-trigger):active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .workflow-tabs::after {
+    transition: transform 185ms var(--motion-ease);
+  }
+  .workflow-panels > section:not([inert]) {
+    animation: content-arrive 150ms var(--motion-ease);
+  }
+  .home-question-form {
+    transition:
+      border-color 120ms ease-out,
+      box-shadow 120ms ease-out;
+  }
+  .project-popup {
+    opacity: 0;
+    transform: translateY(5px) scale(0.985);
+    transform-origin: bottom left;
+    transition:
+      opacity 110ms ease,
+      transform 145ms var(--motion-ease),
+      display 145ms allow-discrete,
+      overlay 145ms allow-discrete;
+  }
+  .project-popup:popover-open {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    .project-popup:popover-open {
+      opacity: 0;
+      transform: translateY(5px) scale(0.985);
+    }
+  }
+  .nav-item[aria-current='page']::before,
+  .filters button[aria-pressed='true']::before,
+  .ide-tab.current::after {
+    animation: selection-move 165ms var(--motion-ease);
+  }
+  .tree-chevron,
+  .ide-row i,
+  .ide-outline i,
+  .assistant-switch-track::before,
+  .row-end .app-icon {
+    transition: transform 145ms var(--motion-ease);
+  }
+  .row-action:hover .row-end .app-icon {
+    transform: translateX(2px);
+  }
+  .knowledge-article[data-opened],
+  .copy-prompt-label[data-copied] > [aria-live],
+  .chat-answer,
+  .chat-sources,
+  .ask-team-receipt,
+  .submission-receipt,
+  .ide-review-body,
+  .ide-preview,
+  .form-page,
+  .welcome-inner,
+  .environment-diagnostics dl,
+  .curator-diagnostics[open] dl,
+  .assistant-reply,
+  #notice:not([hidden]) {
+    animation: content-arrive 150ms var(--motion-ease);
+  }
+  .share-toast {
+    animation: toast-arrive 180ms var(--motion-ease);
+  }
+  .share-toast[data-state='sent'] .share-toast-symbol {
+    animation: confirm-share 180ms var(--motion-ease);
+  }
+  #save-status[data-saved] {
+    animation: save-complete 650ms ease-out;
+  }
+  dialog[open]:has(.modal),
+  #share-panel:popover-open {
+    animation: inspect-panel 165ms var(--motion-ease);
+  }
+  dialog[open]:has(.modal) {
+    transform-origin: var(--dialog-origin, center);
+  }
+  #share-panel:popover-open {
+    transform-origin: bottom right;
+  }
+  dialog[open]:has(.modal)::backdrop {
+    animation: backdrop-arrive 125ms ease-out;
+  }
+  .download-progress::-webkit-progress-value {
+    transition: width 180ms linear;
+  }
+  @keyframes selection-move {
+    from {
+      transform: var(--marker-from, none);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes content-arrive {
+    from {
+      opacity: 0.5;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes toast-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes confirm-share {
+    from {
+      opacity: 0.35;
+      transform: scale(0.8);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes save-complete {
+    from {
+      color: var(--success);
+    }
+    to {
+      color: var(--muted);
+    }
+  }
+  @keyframes inspect-panel {
+    from {
+      opacity: 0.4;
+      transform: scale(0.98) translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes backdrop-arrive {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

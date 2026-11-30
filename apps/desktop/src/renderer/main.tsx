@@ -12,6 +12,7 @@ import { Knowledge } from './Knowledge';
 import { ActivityList } from './Activity';
 import { Drafts } from './Drafts';
 import './workbench.css';
+import './motion.css';
 
 document.documentElement.classList.toggle('windows', navigator.platform.startsWith('Win'));
 

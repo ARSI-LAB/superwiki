@@ -167,6 +167,7 @@ export function ProjectHome() {
               role="tabpanel"
               id={'workflow-' + flow.icon + '-detail'}
               aria-labelledby={'workflow-' + flow.icon}
+              aria-hidden={active !== index}
               inert={active !== index}
             >
               <WorkflowDetail flow={flow} />

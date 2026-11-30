@@ -19,7 +19,7 @@ export function EnvironmentDiagnostics() {
     }
   }
   return (
-    <section aria-label="本机环境">
+    <section className="environment-diagnostics" aria-label="本机环境">
       <Button kind="link" pending={pending} action={check}>
         {pending ? '正在检查…' : '检查本机环境'}
       </Button>

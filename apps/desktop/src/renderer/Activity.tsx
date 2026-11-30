@@ -8,6 +8,7 @@ import { useWorkbench } from './workbench';
 import { markdown } from './markdown';
 import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
+import { useSelectionMarker } from './useSelectionMarker';
 
 type Activity = ActivitySnapshot['items'][number];
 const filters = { all: '全部', authored: '我发起的', assigned: '分派给我' };
@@ -155,10 +156,17 @@ function ActivityDetail({
 export function ActivityList() {
   const { pathname, search } = useLocation();
   const view = pathname.slice(1) as keyof typeof pages;
-  return <ActivityPage key={pathname + search} view={view} />;
+  const selectedFilter = useSelectionMarker('horizontal');
+  return <ActivityPage key={pathname + search} view={view} selectedFilter={selectedFilter} />;
 }
 
-function ActivityPage({ view }: { view: keyof typeof pages }) {
+function ActivityPage({
+  view,
+  selectedFilter,
+}: {
+  view: keyof typeof pages;
+  selectedFilter: ReturnType<typeof useSelectionMarker>;
+}) {
   const { go, home } = useWorkbench();
   const { search } = useLocation();
   const { filter, source, linkedItem, linkedQuestion, cached } = useLoaderData<typeof activityLoader>();
@@ -263,7 +271,12 @@ function ActivityPage({ view }: { view: keyof typeof pages }) {
         <div className="activity-toolbar flex flex-wrap items-center">
           <div className="filters" role="group" aria-label="团队问题筛选">
             {Object.entries(filters).map(([key, label]) => (
-              <button key={key} aria-pressed={filter === key} onClick={() => go('/bounties?filter=' + key)}>
+              <button
+                key={key}
+                ref={filter === key ? selectedFilter : undefined}
+                aria-pressed={filter === key}
+                onClick={() => go('/bounties?filter=' + key)}
+              >
                 {label}
               </button>
             ))}

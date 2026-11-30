@@ -324,3 +324,30 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await rm(env.GH_STATE + '.offline-prs', { force: true });
   }
 });
+
+test(
+  'macOS 离线时保留通知，恢复后仅撤回当前账号已结束的待办',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const fixture = await desktopFixture(t);
+    const expired = fixture.repo + '#user:demo:21:changes-requested';
+    const other = fixture.repo + '#user:someone:21:changes-requested';
+    await prepareWorkspace(fixture, { notified: [expired, other] });
+    const offline = fixture.env.GH_STATE + '.offline-prs';
+    await writeFile(offline, '1');
+    const { app, page } = await fixture.openProfile(fixture.data);
+    await app.evaluate(({ Notification }) => {
+      globalThis.removedReminders = [];
+      Notification.remove = (ids) => globalThis.removedReminders.push(...ids);
+    });
+    const refresh = () => page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+    assert.equal((await refresh()).stale, true);
+    assert.deepEqual(await app.evaluate(() => globalThis.removedReminders), []);
+    await rm(offline);
+    assert.equal((await refresh()).stale, false);
+    await refresh();
+    assert.deepEqual(await app.evaluate(() => globalThis.removedReminders), [expired]);
+    const settings = JSON.parse(await readFile(path.join(fixture.data, 'workspaces.json'), 'utf8'));
+    assert.deepEqual(settings.teams[0].notified, [other]);
+  },
+);

@@ -77,13 +77,25 @@ export function createActivityFeed(
     });
   }
 
+  function retireReminder(key: string) {
+    const previous = reminders.get(key);
+    if (!previous) return;
+    reminders.delete(key);
+    if (process.platform === 'darwin') previous.message.close();
+  }
+
   function showReminder(key: string, item: core.ActivityItem) {
     const previous = reminders.get(key);
     // Some platforms can silently drop a request. Give it a poll interval to acknowledge.
     if (previous && Date.now() - previous.attemptedAt < activityRefreshMs) return;
+    retireReminder(key);
     try {
       const url = githubUrl(item.url);
-      const message = new Notification({ title: item.title, body: item.myAction });
+      const message = new Notification({
+        title: item.title,
+        body: item.myAction,
+        ...(process.platform === 'darwin' && { id: key }),
+      });
       reminders.set(key, { message, attemptedAt: Date.now() });
       const acknowledge = (shown: boolean) => {
         void withSettings(async () => {
@@ -100,6 +112,7 @@ export function createActivityFeed(
       message.once('show', () => acknowledge(true));
       message.once('failed', () => acknowledge(false));
       message.once('click', () => {
+        if (process.platform === 'darwin' && reminders.get(key)?.message !== message) return;
         void shell.openExternal(url).catch((err) => console.warn('无法打开通知链接', err));
       });
       message.show();
@@ -130,10 +143,14 @@ export function createActivityFeed(
         }));
       app.dock?.setBadge(actions.length ? String(actions.length) : '');
       const activeKeys = new Set(actions.map((action) => action.key));
+      // Receipts can outlive the Electron process that posted the notification.
+      const expired = team.notified.filter((key) => key.startsWith(prefix) && !activeKeys.has(key));
+      if (process.platform === 'darwin' && expired.length) Notification.remove(expired);
       for (const key of reminders.keys()) {
-        if (!activeKeys.has(key)) reminders.delete(key);
+        if (!activeKeys.has(key)) retireReminder(key);
       }
-      const notified = new Set(team.notified.filter((key) => !key.startsWith(prefix) || activeKeys.has(key)));
+      const notified = new Set(team.notified);
+      for (const key of expired) notified.delete(key);
       // Consume pre-account assignment receipts when their original task is observed.
       for (const { item, key } of actions) {
         if (item.kind === 'bounty' && item.state === 'assigned' && notified.delete(repo + '#' + item.number))
@@ -151,7 +168,7 @@ export function createActivityFeed(
     readCache: readActivityCache,
     refresh: getActivity,
     reset() {
-      reminders.clear();
+      for (const key of reminders.keys()) retireReminder(key);
       app.dock?.setBadge('');
     },
   };

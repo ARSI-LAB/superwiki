@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useLoaderData, useNavigate, useRevalidator, useSearchParams } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
-import { Button, CopyPrompt, Empty, External, Heading, Status } from './ui';
+import { Button, SyncKnowledgeButton, CopyPrompt, Empty, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
@@ -48,7 +48,9 @@ function ArticleBody({
   article,
   version,
   follow,
+  opened,
 }: {
+  opened: boolean;
   article: Article;
   version: string;
   follow(href: string): void;
@@ -74,7 +76,7 @@ function ArticleBody({
     }
   }
   return (
-    <article className="markdown knowledge-article">
+    <article className="markdown knowledge-article" data-opened={opened || undefined}>
       {parsed.title ? (
         <h2 className="knowledge-title" onClick={link} dangerouslySetInnerHTML={{ __html: parsed.title }} />
       ) : (
@@ -119,7 +121,7 @@ function ArticleBody({
 }
 export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
-  const { run, report, reader, home } = useWorkbench();
+  const { run, reader, home } = useWorkbench();
   const navigate = useNavigate();
   const { revalidate } = useRevalidator();
   const [params] = useSearchParams();
@@ -138,6 +140,7 @@ export function Knowledge() {
   );
   const [selected, select] = useState(rules ? 'project/index.md' : reader.current.article);
   const [resultPath, setResultPath] = useState('');
+  const [openedPath, setOpenedPath] = useState('');
   const [expanded, setExpanded] = useState(reader.current.expanded);
   const [searchExpanded, setSearchExpanded] = useState(new Map<string, boolean>());
   const treeElement = useRef<HTMLElement>(null);
@@ -163,6 +166,7 @@ export function Knowledge() {
   const active = matches.find((e) => e.path === (term ? resultPath : selected)) ?? matches[0];
   const tree = useMemo(() => buildTree(matches), [matches]);
   function pick(path: string) {
+    setOpenedPath(path);
     reader.current.article = path;
     select(path);
   }
@@ -243,7 +247,12 @@ export function Knowledge() {
                 data-value={file.path}
                 aria-current={file.path === active?.path ? 'page' : undefined}
                 title={file.path + '\n' + file.title}
-                onClick={() => (term ? setResultPath(file.path) : pick(file.path))}
+                onClick={() => {
+                  if (term) {
+                    setOpenedPath(file.path);
+                    setResultPath(file.path);
+                  } else pick(file.path);
+                }}
               >
                 <span className="tree-chevron" />
                 <span className="tree-symbol">
@@ -270,6 +279,7 @@ export function Knowledge() {
               placeholder="搜条目或粘贴 Wiki 引用链接"
               value={query}
               onChange={(e) => {
+                setOpenedPath('');
                 setQuery(e.target.value);
                 setResultPath('');
                 setSearchExpanded(new Map());
@@ -283,18 +293,7 @@ export function Knowledge() {
               </Status>
               <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
             </div>
-            <Button
-              icon="refresh"
-              action={() =>
-                run(async () => {
-                  const s = await api.sync();
-                  await revalidate();
-                  report(s.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
-                })
-              }
-            >
-              刷新知识
-            </Button>
+            <SyncKnowledgeButton afterSync={revalidate} />
           </div>
         </Heading>
       </div>
@@ -341,6 +340,8 @@ export function Knowledge() {
           </nav>
           <section className="detail knowledge-detail" aria-label="阅读区" tabIndex={0}>
             <ArticleBody
+              key={active.path}
+              opened={openedPath === active.path}
               article={active}
               version={snapshot.repo + '/blob/' + snapshot.commit}
               follow={follow}

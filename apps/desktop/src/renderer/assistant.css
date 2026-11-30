@@ -93,6 +93,7 @@
   height: 32px;
   display: grid;
   place-items: center;
+  border-radius: 6px;
 }
 .assistant-task-icon svg {
   width: 19px;
@@ -132,10 +133,15 @@
   height: 14px;
   border-radius: 50%;
   background: white;
+  transform: translateX(0);
+  box-shadow: 0 1px 3px #15202e30;
 }
 .assistant-switch[aria-checked='true'] .assistant-switch-track {
-  justify-content: flex-end;
   background: var(--task-accent);
+}
+
+.assistant-switch[aria-checked='true'] .assistant-switch-track::before {
+  transform: translateX(14px);
 }
 .assistant-once {
   display: grid;

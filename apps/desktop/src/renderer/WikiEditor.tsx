@@ -7,6 +7,7 @@ import { useWorkbench } from './workbench';
 
 import { flushSync } from 'react-dom';
 import { Icon } from './Icon';
+import { useSelectionMarker } from './useSelectionMarker';
 import { EditorExplorer, FileGlyph } from './EditorExplorer';
 import type { BufferState } from './CodePane';
 import './ide.css';
@@ -66,6 +67,7 @@ export function WikiEditor() {
   );
   const resize = (width: number) => setExplorerWidth(Math.round(Math.max(145, Math.min(360, width))));
   const tabStrip = useRef<HTMLDivElement>(null);
+  const selectedTab = useSelectionMarker('horizontal');
   useLayoutEffect(() => {
     tabStrip.current?.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [path, action, tabs]);
@@ -327,7 +329,11 @@ export function WikiEditor() {
           />
           <div ref={tabStrip} className="ide-tabscroll" aria-label="已打开的文件">
             {tabs.map((p) => (
-              <div className={'ide-tab' + (!reviewOpen && p === path ? ' current' : '')} key={p}>
+              <div
+                className={'ide-tab' + (!reviewOpen && p === path ? ' current' : '')}
+                key={p}
+                ref={!reviewOpen && p === path ? selectedTab : undefined}
+              >
                 <button
                   title={p}
                   aria-current={!reviewOpen && p === path ? 'page' : undefined}
@@ -341,7 +347,7 @@ export function WikiEditor() {
               </div>
             ))}
             {reviewOpen && (
-              <div className="ide-tab current">
+              <div className="ide-tab current" ref={selectedTab}>
                 <span>
                   <Icon name="git" />
                   工作区改动

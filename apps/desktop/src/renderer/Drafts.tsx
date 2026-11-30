@@ -19,7 +19,7 @@ function Editor({ draft }: { draft: Draft }) {
   const saved = useRef(draft.body);
   const pending = useRef(Promise.resolve());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [status, setStatus] = useState('已保存到本机');
+  const [status, setStatus] = useState('');
   const [conflict, setConflict] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const flush = useCallback(() => {
@@ -76,8 +76,13 @@ function Editor({ draft }: { draft: Draft }) {
   return (
     <section className="detail">
       <div className="toolbar flex flex-wrap items-center justify-between">
-        <span className={conflict ? 'meta warning' : 'meta'} id="save-status" role="status">
-          {status}
+        <span
+          className={conflict ? 'meta warning' : 'meta'}
+          id="save-status"
+          data-saved={status === '已保存到本机' || undefined}
+          role="status"
+        >
+          {status || '已保存到本机'}
         </span>
         <button
           type="button"
