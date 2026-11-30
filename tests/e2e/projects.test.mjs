@@ -228,9 +228,5 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
     team.prompt.replaceAll(currentBlob.stdout.trim(), updatedBlob),
   );
   await assert.rejects(stat(path.join(dirs[results.indexOf('rejected')], '.superwiki')), { code: 'ENOENT' });
-  const closed = session.app.waitForEvent('close');
-  await session.app.evaluate(({ BrowserWindow }) => {
-    setImmediate(() => BrowserWindow.getAllWindows()[0].destroy());
-  });
-  await closed;
+  await session.app.close();
 });

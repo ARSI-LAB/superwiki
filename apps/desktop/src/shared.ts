@@ -131,7 +131,7 @@ export interface DesktopApi {
 export type DesktopRequests = Omit<DesktopApi, 'onClosing' | 'onPersonalActivity' | 'onShares'> & {
   shares(): Promise<ShareStatus[]>;
   enableCloseGuard(): Promise<void>;
-  closeAfterSave(): Promise<void>;
+  closeAfterSave(saved: boolean): Promise<void>;
 };
 export type DesktopHandlers = {
   [K in keyof DesktopRequests]: (

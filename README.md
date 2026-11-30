@@ -20,6 +20,8 @@ npm install --global ./artifacts/superwiki-0.3.0.tgz
 
 桌面用户可从[最新正式版](https://github.com/FangchengDou/superwiki/releases/latest)下载 Windows x64 安装程序或 Apple Silicon Mac ZIP。Windows 运行安装程序；Mac 解压后将 SuperWiki.app 拖入「应用程序」。之后可在欢迎页或「项目设置」检查更新：Windows 支持安装并重启，Mac 下载并校验 ZIP 后手动替换。源码开发可运行 `pnpm dev`，打包步骤见[开发与验证](docs/development.md)。
 
+在 Windows 和 macOS 上，点窗口关闭按钮会收起工作台。单击 Windows 右下角的 SuperWiki 托盘图标（可能在隐藏图标中），或单击 Mac 屏幕顶部的 SuperWiki 菜单栏图标，即可回到原窗口。右键点图标可选择「退出」。工作台收起后仍会检查当前项目的待办。
+
 在 WSL 2 中，可以从 Linux 检出运行 CLI，也可以通过 WSLg 打开桌面工作台。环境准备与启动命令见 [WSL 2 开发说明](docs/development.md#wsl-2)。
 
 ## CLI 命令体系

@@ -854,6 +854,21 @@ test(
     await app.evaluate(({ BrowserWindow }) => {
       setImmediate(() => BrowserWindow.getAllWindows()[0].close());
     });
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      const savedBy = Date.now() + 10_000;
+      while ((await readFile(draft, 'utf8')) !== last) {
+        assert.ok(Date.now() < savedBy, '收起到托盘前应保存草稿');
+        await delay(50);
+      }
+      assert.equal(
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
+        false,
+      );
+      assert.equal(await app.evaluate(() => process.pid), mainPid);
+      await app.evaluate(({ app }) => {
+        setImmediate(() => app.quit());
+      });
+    }
     // Playwright waits for its launcher's stdio to close. On Windows a detached
     // Curator can retain those pipes after the desktop process has exited.
     const deadline = Date.now() + 10_000;
@@ -864,7 +879,7 @@ test(
         if (error.code === 'ESRCH') break;
         throw error;
       }
-      assert.ok(Date.now() < deadline, '关闭窗口后 Electron 主进程仍在运行');
+      assert.ok(Date.now() < deadline, '退出后 Electron 主进程仍在运行');
       await delay(50);
     }
     openApps.delete(app);

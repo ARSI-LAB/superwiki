@@ -23,7 +23,7 @@ import {
   controlCurator,
 } from '@superwiki/curator';
 import { activityRefreshMs, type ProjectSelection } from '../shared.js';
-import { hasAssistantTray, updateAssistantTray } from './assistant-tray.js';
+import { hasAssistantTray, keepWindowInTray, refreshTray, updateAssistantTray } from './assistant-tray.js';
 import { findTeam, remember, removeProject, select, workspace } from './settings.js';
 
 const storeFile = path.join(app.getPath('userData'), 'workspaces.json');
@@ -251,7 +251,16 @@ function register() {
       enableCloseGuard: () => {
         guardClose = true;
       },
-      closeAfterSave: () => {
+      closeAfterSave: (saved) => {
+        if (!saved) {
+          quitAfterSave = false;
+          void openWindow();
+          return;
+        }
+        if (keepWindowInTray && !quitAfterSave) {
+          window?.hide();
+          return;
+        }
         guardClose = false;
         setImmediate(() => (quitAfterSave ? app.quit() : window?.close()));
       },
@@ -261,6 +270,7 @@ function register() {
 async function openWindow() {
   if (!window) await createWindow();
   if (backgroundTest) return;
+  if (window?.isMinimized()) window.restore();
   window?.show();
   window?.focus();
 }
@@ -299,9 +309,13 @@ async function createWindow() {
     guardClose = false;
   });
   window.on('close', (event) => {
-    if (guardClose && desktopUpdates.status()?.phase !== 'installing' && !window?.webContents.isCrashed()) {
+    if (desktopUpdates.status()?.phase === 'installing' || window?.webContents.isCrashed()) return;
+    if (guardClose) {
       event.preventDefault();
       window?.webContents.send('superwiki:flush-before-close');
+    } else if (keepWindowInTray && !quitAfterSave) {
+      event.preventDefault();
+      window?.hide();
     }
   });
   window.on('closed', () => {
@@ -352,6 +366,7 @@ else {
               }
             })
             .catch((error) => console.warn('助手未恢复', String(error)));
+      await refreshTray(openWindow);
       register();
       await createWindow();
       setInterval(() => {
@@ -365,9 +380,7 @@ else {
             })
             .catch(() => {});
       }, activityRefreshMs).unref();
-      app.on('activate', () => {
-        if (!window) void createWindow();
-      });
+      app.on('activate', () => void openWindow());
     })
     .catch((error) => {
       dialog.showErrorBox('SuperWiki 启动失败', String(error));
