@@ -17,7 +17,7 @@ import {
   type Project,
 } from './local.js';
 
-import { isMemberInbox, validWikiSegment } from './wiki-format.js';
+import { isMemberInbox, markdownTitle, validWikiSegment } from './wiki-format.js';
 
 export interface Snapshot {
   repo: string;
@@ -258,7 +258,7 @@ export async function listKnowledge(projectDir: string, query = '') {
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
       const body = await readFile(full, 'utf8');
       if (query && !(path + '\n' + body).toLowerCase().includes(query.toLowerCase())) continue;
-      entries.push({ path, body, title: /^#\s+(.+)$/m.exec(body)?.[1]?.trim() || child.name });
+      entries.push({ path, body, title: markdownTitle(body, child.name) });
     }
   }
   await walk(snapshot.root);

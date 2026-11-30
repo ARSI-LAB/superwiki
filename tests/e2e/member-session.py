@@ -1,14 +1,30 @@
 """在已接入 Wiki 的独立检出里运行真实 Agent。A 的分享合并后再单独调用 B。"""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from urllib.parse import unquote
 
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def codex_command():
+    if os.name != "nt":
+        return ["codex"]
+    executable = shutil.which("codex.exe")
+    if executable:
+        return [executable]
+    launcher = shutil.which("codex.cmd")
+    if launcher:
+        entry = Path(launcher).parent / "node_modules/@openai/codex/bin/codex.js"
+        if entry.is_file():
+            return ["node", str(entry)]
+    raise SystemExit("未找到 Windows Codex CLI，请检查 PATH 和 npm 全局安装。")
 
 
 def capture_runs(project):
@@ -55,11 +71,16 @@ def main():
         parser.error("该实验已经完成，请准备新的中断现场")
     out.mkdir(parents=True, exist_ok=False)
     (out / "prompt.txt").write_text(prompt, encoding="utf-8")
-    command = ["codex", "exec", "--ephemeral", "--ignore-user-config", "--disable", "memories",
+    command = [*codex_command(), "exec", "--ephemeral", "--ignore-user-config", "--disable", "memories",
                "--disable", "multi_agent", "--sandbox", "workspace-write",
                "-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
+               "-c", "allow_login_shell=false",
+               "-c", "shell_environment_policy.set.PATH=" + json.dumps(os.environ["PATH"]),
                "-c", f"projects.{json.dumps(str(project))}.trust_level=\"trusted\"",
                "-C", str(project), "--json", "--output-last-message", str(out / "final.txt")]
+    if os.name == "nt":
+        # --ignore-user-config also omits the Windows sandbox backend.
+        command += ["-c", 'windows.sandbox="elevated"']
     if args.model:
         command += ["--model", args.model]
     with (out / "events.jsonl").open("wb") as events, (out / "stderr.txt").open("wb") as errors:
@@ -75,16 +96,17 @@ def main():
     assert all(event["run_id"] == run_id and Path(event["cwd"]) == project / dispatch["working_directory"]
                and Path(event["recipe"]) == project / dispatch["recipe"] for event in records)
     assert all(before[key] == after[key] for key in before if key != run_id)
-    trace = [json.loads(line) for line in (out / "events.jsonl").read_text().splitlines()]
+    trace = [json.loads(line) for line in (out / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     commands = [event["item"] for event in trace if event.get("type") == "item.completed"
                 and event["item"].get("type") == "command_execution" and event["item"].get("exit_code") == 0]
-    assert any("superwiki wiki sync" in event["command"] for event in commands), "未观察到成功的主动同步"
+    sync_command = re.compile(r"\bsuperwiki(?:\.cmd)?\s+wiki\s+sync\b", re.IGNORECASE)
+    assert any(sync_command.search(event["command"]) for event in commands), "未观察到成功的主动同步"
     snapshot = read_json(project / ".superwiki/state/current.json")
     drafts = [f.name for f in (project / ".superwiki/drafts").glob("*.md")]
     if args.role == "A":
         assert drafts, "未观察到成员 A 自动留下草稿"
     else:
-        response = (out / "final.txt").read_text()
+        response = (out / "final.txt").read_text(encoding="utf-8")
         prefix = 'https://github.com/' + snapshot["repo"] + '/blob/' + snapshot["commit"] + '/wiki/'
         paths = [unquote(link) for link in re.findall(re.escape(prefix) + r'([^\s)<>]+\.md)', response)]
         root = Path(snapshot["root"])
@@ -98,7 +120,7 @@ def main():
         assert all(version == snapshot["commit"] for version in versions), "最终回复中的 Wiki 版本不一致"
     result = {"role": args.role, "runId": run_id, "fromBlock": original["next_block"],
               "nextBlock": state["next_block"], "hits": state["hits"], "wikiCommit": snapshot["commit"],
-              "drafts": drafts, "otherRunsUnchanged": True}
+              "stale": snapshot["stale"], "drafts": drafts, "otherRunsUnchanged": True}
     (out / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2)+"\n")
     print(json.dumps(result, ensure_ascii=False))
 

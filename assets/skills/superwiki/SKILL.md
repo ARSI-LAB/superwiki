@@ -3,6 +3,8 @@ name: superwiki
 description: 为当前代码项目的业务任务查阅团队已验证的做法。识别出具体任务领域、遇到项目问题、准备采用或更正团队经验时，主动查阅同步后的 Wiki。任务产生可复用的新经验时自动留下本地分享草稿；也用于响应成员的知识查询与团队提问。
 ---
 
+Windows PowerShell 5.1: read this file with `Get-Content -Raw -Encoding UTF8 .agents/skills/superwiki/SKILL.md`. Use the same encoding for Wiki Markdown and JSON. Run the npm CLI as `superwiki.cmd`, for example `superwiki.cmd wiki sync --json`.
+
 ## 在实际任务中使用团队知识
 
 先从会话确定要解决的问题。单独收到“查当前任务”且没有任务描述时，先问成员想解决什么问题。

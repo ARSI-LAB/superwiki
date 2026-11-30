@@ -1,3 +1,7 @@
+export function markdownTitle(body: string, fallback: string) {
+  return /^\uFEFF?#\s+(.+)$/m.exec(body)?.[1]?.trim() || fallback;
+}
+
 // Paths in Git trees are repository-relative and always use forward slashes.
 export function isMemberInbox(path: string) {
   return /^wiki\/members\/[^/]+\/inbox(?:\/|$)/i.test(path);

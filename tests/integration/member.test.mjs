@@ -286,12 +286,14 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   }
   await assert.rejects(access(extraLink), { code: 'ENOENT' });
   await rename(bare + '.offline', bare);
-  const body = '# 重启 {owner}/{repo} 成员任务\n\n## 适用条件\n标准测试目录。\n\n## 验证依据\n检查点连续。\n';
+  const body =
+    '\uFEFF# 重启 {owner}/{repo} 成员任务\n\n## 适用条件\n标准测试目录。\n\n## 验证依据\n检查点连续。\n';
   const draft = path.join(a, '.superwiki/drafts/test-draft.md');
   await writeFile(draft, body);
   await assert.rejects(call(a, 'draft', 'publish', draft), /先运行 superwiki draft preview/);
   const preview = await call(a, 'draft', 'preview', draft);
   assert.equal(preview.body, body);
+  assert.equal(preview.title, '重启 {owner}/{repo} 成员任务');
   const beforePublish = await readFile(env.GH_STATE, 'utf8');
   await writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(beforePublish), login: 'another-account' }));
   await assert.rejects(call(a, 'draft', 'publish', draft), /账号与预览目录不符/);

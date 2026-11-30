@@ -55,10 +55,12 @@ function allowedTeam(input: string) {
     throw Error('操作目标与当前已绑定团队知识库不符。');
   return team.repo;
 }
-async function currentPrompt() {
-  const team = activeTeam();
-  if (team.prompt) return team.prompt;
-  return session.settings.active?.dir ? core.projectPrompt(current()) : core.memberPrompt(team.repo);
+async function teamPrompt(team: { repo: string; prompt?: string }, dir: string | null) {
+  if (dir) {
+    await verifySelection({ repo: team.repo, dir });
+    return core.projectPrompt(dir);
+  }
+  return core.publishedPrompt(team.repo).catch(() => team.prompt ?? core.memberPrompt(team.repo));
 }
 async function rememberTeam(result: { repo: string; prompt: string; url: string }) {
   await persist(remember(session.settings, result.repo, null, result.prompt));
@@ -123,9 +125,8 @@ function register() {
           session.settings.active?.repo === known.repo
             ? session.settings.active.dir
             : (known.dirs[0] ?? null);
-        await verifySelection({ repo, dir });
-        const prompt = known.prompt ?? (dir ? await core.projectPrompt(dir) : core.memberPrompt(repo));
-        await persist(select(session.settings, repo, dir));
+        const prompt = await teamPrompt(known, dir);
+        await persist(remember(session.settings, repo, dir, prompt));
         return { repo: known.repo, url: core.repoURL(repo), prompt };
       },
       join: async (dir, input, readOnly) => {
@@ -226,7 +227,19 @@ function register() {
       requestAssistant: (task) => requestMemberTask(current(), task),
       assistantReply: (number, version, body, action) =>
         memberReply(current(), number, version, body, action),
-      memberPrompt: currentPrompt,
+      memberPrompt: async () => {
+        const team = activeTeam();
+        const dir = session.settings.active?.dir ?? null;
+        const started = session.id;
+        const prompt = await teamPrompt(team, dir);
+        if (prompt !== team.prompt) {
+          await withSettings(async () => {
+            checkSession(started);
+            await persist(remember(session.settings, team.repo, dir, prompt));
+          });
+        }
+        return prompt;
+      },
       copyDraftText: (body: string) => clipboard.writeText(body),
       open: (url) => shell.openExternal(githubUrl(url)),
       enableCloseGuard: () => {

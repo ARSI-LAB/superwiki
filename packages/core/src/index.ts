@@ -14,7 +14,7 @@ export {
   repoSlug,
   repoURL,
 } from './adapters.js';
-export { init, createWiki, join, projectPrompt } from './workspace.js';
+export { init, createWiki, join, projectPrompt, publishedPrompt } from './workspace.js';
 export { sync, listKnowledge, getProject, readWikiTree, InvalidWikiTree } from './knowledge.js';
 export {
   createAssistantDraft,

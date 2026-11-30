@@ -178,9 +178,37 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   const { temp, repo, git, openProfile } = fixture;
 
   const profile = fixture.data;
+  // Simulate a team installer update after the maintainer first registered the Wiki.
+  const settingsFile = path.join(profile, 'workspaces.json');
+  const settings = JSON.parse(await readFile(settingsFile, 'utf8'));
+  settings.teams[0].prompt = '旧版团队安装包';
+  await writeFile(settingsFile, JSON.stringify(settings));
   const session = await openProfile(profile);
   await session.page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
   assert.equal(await session.page.getByRole('textbox', { name: '成员接入说明' }).inputValue(), team.prompt);
+  const publisher = path.join(temp, 'publisher');
+  await git('clone', '-q', fixture.gitdir, publisher);
+  const archive = path.join(publisher, 'superwiki-cli.tgz');
+  const currentBlob = await git('-C', publisher, 'rev-parse', 'HEAD:superwiki-cli.tgz');
+  await writeFile(archive, 'updated test installer');
+  const updatedBlob = (await git('-C', publisher, 'hash-object', 'superwiki-cli.tgz')).stdout.trim();
+  const readme = path.join(publisher, 'README.md');
+  await writeFile(
+    readme,
+    (await readFile(readme, 'utf8')).replaceAll(currentBlob.stdout.trim(), updatedBlob),
+  );
+  await git(
+    '-C',
+    publisher,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@localhost',
+    'commit',
+    '-qam',
+    '更新测试安装包',
+  );
+  await git('-C', publisher, 'push', '-q', 'origin', 'HEAD');
   const dirs = ['concurrent-a', 'concurrent-b'].map((name) => path.join(temp, name));
   for (const dir of dirs) await git('init', '-q', dir);
   const results = await session.page.evaluate(
@@ -193,6 +221,11 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   assert.deepEqual([...results].sort(), ['fulfilled', 'rejected']);
   const stored = JSON.parse(await readFile(path.join(profile, 'workspaces.json'), 'utf8'));
   assert.deepEqual(stored.active, { dir: dirs[results.indexOf('fulfilled')], repo });
+  await session.page.reload();
+  assert.equal(
+    await session.page.evaluate(() => window.superwiki.memberPrompt()),
+    team.prompt.replaceAll(currentBlob.stdout.trim(), updatedBlob),
+  );
   await assert.rejects(stat(path.join(dirs[results.indexOf('rejected')], '.superwiki')), { code: 'ENOENT' });
   const closed = session.app.waitForEvent('close');
   await session.app.evaluate(({ BrowserWindow }) => {

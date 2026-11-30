@@ -41,7 +41,7 @@ pnpm dev
    ```
 
 2. 在 A 的检出预览并分享会话生成的草稿，等该分享完成整理并合并到测试 Wiki 的默认分支。
-3. 从源码根目录运行 B 会话。
+3. 从源码根目录运行 B 会话。Windows 上可以用 `python.exe` 启动脚本。若 Agent 的工作区沙箱无法读取宿主的私有 GitHub 登录，在 A 的分享合并后，先从已登录的终端运行 `superwiki.cmd wiki sync --project ./artifacts/team-demo/B --json`，核对返回的提交包含该分享，再启动 B。Agent 仍会自行同步，结果文件中的 `stale` 记录它实际使用了在线还是离线快照。
 
    ```sh
    python3 tests/e2e/member-session.py B ./artifacts/team-demo --out ./artifacts/team-demo/session-B

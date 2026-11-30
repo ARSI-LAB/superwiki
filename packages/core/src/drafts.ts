@@ -14,7 +14,7 @@ import {
 } from './local.js';
 import type { Submission } from './submissions.js';
 import { currentLogin, gitBytes } from './adapters.js';
-import { memberInbox, validWikiSegment } from './wiki-format.js';
+import { markdownTitle, memberInbox, validWikiSegment } from './wiki-format.js';
 
 export interface Draft {
   id: string;
@@ -69,7 +69,7 @@ export async function draftPath(p: Project, input: string) {
   return { id, inboxLogin, file: entry, entry, skill: false };
 }
 function describe(id: string, file: string, body: string): Draft {
-  return { id, file, body, title: /^#\s+(.+)$/m.exec(body)?.[1]?.trim() || id };
+  return { id, file, body, title: markdownTitle(body, id) };
 }
 async function boundDraft(p: Project, input: string) {
   const { id, file, entry } = await draftPath(p, input);

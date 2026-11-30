@@ -74,6 +74,21 @@ export async function projectPrompt(projectDir: string): Promise<string> {
     : memberPrompt(p.repo);
 }
 
+export async function publishedPrompt(repo: string): Promise<string> {
+  return scratch(async (dir) => {
+    await git(dir, [
+      'clone',
+      '--bare',
+      '--depth=1',
+      '--filter=blob:none',
+      '--no-tags',
+      repoURL(repo) + '.git',
+      '.',
+    ]);
+    return promptAtCommit(repo, dir, 'HEAD');
+  });
+}
+
 export async function init(input: string, updateCli = false) {
   const repo = repoSlug(input);
   const url = repoURL(repo);
