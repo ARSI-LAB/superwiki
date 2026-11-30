@@ -70,6 +70,13 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
   ];
   host.pulls.mine = pull(21, '我的分享收到修改请求', 'demo', [], 'CHANGES_REQUESTED');
   host.pulls.review = pull(22, '团队规则待审', 'worker', ['superwiki-review'], 'REVIEW_REQUIRED');
+  host.pulls.edit = {
+    ...pull(23, '直接修正 Wiki 首页', 'worker', [], 'REVIEW_REQUIRED'),
+    labels: [],
+    comments: [],
+    headRefName: 'wiki-edit/manual',
+    isCrossRepository: true,
+  };
   const items = page.locator('[data-act="activity-item"]');
   const item = (title) => items.filter({ hasText: title });
   const refreshing = page.getByText('正在刷新列表…', { exact: true });
@@ -291,7 +298,8 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
       await button('查看仓库全部 PR').getAttribute('data-value'),
       'https://github.com/' + repo + '/pulls',
     );
-    assert.equal(await items.count(), 1);
+    assert.equal(await items.count(), 2);
+    await item('直接修正 Wiki 首页').waitFor();
     await item('团队规则待审').click();
     assert.equal(await button('打开 PR 讨论').getAttribute('data-value'), host.pulls.review.url);
     assert.equal(

@@ -308,10 +308,10 @@ export async function reviewReply(
   number: number,
   version: string,
   body: string,
-  action: 'send' | 'dismiss' | 'save',
+  action: 'send' | 'dismiss' | 'save' | 'draft',
 ) {
   if (
-    !['send', 'dismiss', 'save'].includes(action) ||
+    !['send', 'dismiss', 'save', 'draft'].includes(action) ||
     typeof body !== 'string' ||
     (action !== 'dismiss' && !body.trim()) ||
     body.length > 30000
@@ -321,6 +321,14 @@ export async function reviewReply(
     const row = rows[number];
     if (!row || row.status !== 'ready' || row.version !== version)
       throw Error('这份回复已经更新，请重新预览。');
+    if (action === 'draft') {
+      await createAssistantDraft(
+        p.project.projectDir,
+        'issue-' + number + '-' + digest(body.trim()).slice(0, 16),
+        '# ' + row.title + '\n\n' + body.trim() + '\n\n来源：' + row.url + '\n',
+      );
+      return;
+    }
     if (action === 'send') {
       const login = await verifyMember(p);
       const detail = await assistantBounty(p.project.repo, number, login);

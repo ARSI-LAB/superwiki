@@ -431,7 +431,7 @@
   flex: 1;
   min-height: 0;
   display: flex;
-  padding-block: 16px;
+  padding-block: var(--chat-padding-top, 16px) 16px;
 }
 .knowledge-chat {
   width: min(100%, 740px);

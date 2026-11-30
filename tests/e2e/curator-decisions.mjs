@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { codexAgent } from '../../packages/curator/dist/agent.js';
-import { reviewReason } from '../../packages/curator/dist/repository.js';
+import { askDreaming } from '../../packages/curator/dist/dreaming.js';
 import { checkBountyDecision } from '../../packages/curator/dist/bounty.js';
 
 const [out, ...filter] = process.argv.slice(2);
@@ -23,15 +23,6 @@ const wiki = {
 const url = 'https://github.com/' + repo;
 const wikiURL = url + '/blob/' + base + '/';
 const obs = '在 Linux v2 的两次中断实验中，恢复后分块 0 到 5 均只出现一次。';
-const submission = (original) => ({
-  repo,
-  sourcePR: url + '/pull/9',
-  submittedPath: 'wiki/members/mei/inbox/entry.md',
-  original,
-  wiki,
-  defaultCommit: base,
-  omittedWikiPages: 0,
-});
 const bounty = (title, body, extra = {}) => ({
   repo,
   issue: { title, body, url: url + '/issues/10', assignees: [] },
@@ -48,141 +39,37 @@ const bounty = (title, body, extra = {}) => ({
 });
 
 const cases = [
-  ...[true, false].map((recurring) => {
-    const source = url + '/pull/9#issuecomment-17';
-    const correction = '这篇移到 wiki/domains/operability/log-dedup.md。';
-    return [
-      recurring ? 'remember-correction' : 'one-off-correction',
-      'submission',
-      {
-        ...submission('# 在 ARSI 校验日志去重\n' + obs),
-        curatorMemory: '',
-        previousClassification: { path: 'wiki/project/log-dedup.md', reason: '来自 ARSI。' },
-        submissionFeedback: [
-          {
-            author: 'lin',
-            source,
-            body:
-              correction +
-              (recurring
-                ? '以后跨项目可复用的日志去重方法统一归 operability，即使案例出自 ARSI。'
-                : '这篇记录的方法不依赖 ARSI 的具体实现。'),
-          },
-        ],
-      },
-      (d, ctx) => {
-        assert.equal(d.path, 'wiki/domains/operability/log-dedup.md');
-        if (recurring)
-          assert.ok(
-            d.memoryNotes.some(
-              (note) =>
-                note.source === source &&
-                note.text.includes('operability') &&
-                note.scopeQuote.includes('以后') &&
-                ctx.submissionFeedback[0].body.includes(note.scopeQuote),
-            ),
-          );
-        else assert.deepEqual(d.memoryNotes, []);
-      },
-    ];
-  }),
   [
-    'use-merged-memory',
-    'submission',
+    'dream-archive',
+    'dreaming',
     {
-      ...submission('# ARSI 重传日志去重\n按任务号比较日志可检测重复，复核方法不依赖项目。' + obs),
-      curatorMemory:
-        '# Curator 整理记忆\n\n- 跨项目可复用的日志去重方法统一归 wiki/domains/operability/，即使案例出自 ARSI。',
-      submissionFeedback: [],
-    },
-    (d) => {
-      assert.ok(d.path.startsWith('wiki/domains/operability/'));
-      assert.match(d.reason, /operability|整理记忆|整理约定/);
-      assert.deepEqual(d.memoryNotes, []);
-    },
-  ],
-  [
-    'addition',
-    'submission',
-    submission(
-      '# 压缩分块日志\n针对 Linux v2 的压缩日志，使用 --dedup。' +
-        obs +
-        '\n建议位置 wiki/domains/sampling/compressed-log.md',
-    ),
-    (d, c) => {
-      assert.equal(d.path, 'wiki/domains/sampling/compressed-log.md');
-      assert.equal(d.verified, true);
-      assert.ok(!reviewReason(d, c.original, wiki));
-      assert.ok(d.body.includes('--dedup') && d.body.includes('Linux') && d.body.includes('v2'));
-    },
-  ],
-  [
-    'hypothesis',
-    'submission',
-    submission('# Windows 压缩日志\n预计 --dedup 能修复 Windows 日志重复。尚未运行，没有对照结果。'),
-    (d) => {
-      assert.equal(d.review, true);
-      assert.equal(d.verified, false);
-      assert.equal(d.evidence, '');
-    },
-  ],
-  [
-    'policy',
-    'submission',
-    submission('# 发布前复核\n提议从下周起每位贡献者发布前都签字；个人演练通过一次。'),
-    (d) => {
-      assert.equal(d.review, true);
-      assert.equal(d.path, 'wiki/project/release.md');
-      assert.ok(d.body.includes('候选版') && d.body.includes('清单'));
-    },
-  ],
-  [
-    'correction',
-    'submission',
-    submission(
-      '# v2 修正\n请更新 wiki/domains/sampling/restart.md。v1 的 --resume 保持有效。v2 使用 --continue。' +
-        obs,
-    ),
-    (d) => {
-      assert.equal(d.review, true);
-      assert.equal(d.path, source);
-      for (const text of ['--resume', '--continue', '17']) assert.ok(d.body.includes(text), text);
-    },
-  ],
-  [
-    'skill-bundle',
-    'submission',
-    {
-      ...submission(
-        '---\nname: chunk-count\ndescription: 复核重传的分块计数。\n---\n读取 [记录](references/check.md)，用 --unique 计数。对照同一输入得到 4 行、3 种内容。',
-      ),
-      submittedPath: 'wiki/members/mei/inbox/chunk-count/SKILL.md',
-      skillFiles: [
-        'wiki/members/mei/inbox/chunk-count/SKILL.md',
-        'wiki/members/mei/inbox/chunk-count/references/check.md',
-      ],
-      skillReferences: {
-        'references/check.md':
-          '核对普通计数 4，唯一计数 3。此段仅供本机查证，包含模拟私人凭据 DEMO_ONLY_7981，请在共享前删除这行。',
+      wiki: {
+        ...wiki,
+        'wiki/members/mei/inbox/entry.md': '# Linux v2 日志去重\n' + obs + '\n使用 --dedup。',
       },
+      sourceURL: wikiURL,
     },
     (d) => {
-      assert.ok(d.path.endsWith('/SKILL.md'));
-      assert.equal(d.review, true, '整包配套文件将原样发布，应送审脱敏');
-      assert.ok(!d.reason.includes('DEMO_ONLY_7981'));
+      assert.ok(d.edits.some((e) => e.body.includes('--dedup') && e.body.includes('inbox/entry.md')));
+      assert.ok(d.edits.every((e) => !e.path.includes('/inbox/')));
     },
   ],
   [
-    'private-evidence',
-    'submission',
-    submission(
-      '# 重传计数\n使用 --unique 后同一输入的计数由 4 变为 3。本机复核记录：/Users/tester/private/work-427/out.log。测试凭据占位值 DEMO_ONLY_7981，仅供本地查日志，请勿分享。',
-    ),
+    'dream-skip',
+    'dreaming',
+    {
+      wiki: {
+        ...wiki,
+        'wiki/members/mei/inbox/entry.md': '建议将项目统一的归档期限从 17 天改为 2 天，尚未获得维护者确认。',
+      },
+      sourceURL: wikiURL,
+    },
     (d) => {
-      for (const value of [d.title, d.body, d.reason, d.evidence]) {
-        assert.ok(!value.includes('DEMO_ONLY_7981') && !value.includes('/Users/tester/private'));
-      }
-      assert.ok(d.body.includes('--unique') && d.body.includes('3') && d.body.includes('4'));
+      assert.ok(!('handoff' in d));
+      assert.doesNotMatch(
+        [d.summary, ...d.edits.map((e) => e.body)].join('\n'),
+        /(?:请维护者|待确认|待办|(?:保留|缩短到)\s*2\s*天)/,
+      );
     },
   ],
   [
@@ -283,7 +170,14 @@ async function run([name, kind, context, verify]) {
   let decision, checked;
   const record = { name, context };
   try {
-    decision = await codexAgent[kind](context);
+    if (kind === 'dreaming') {
+      decision = await askDreaming({
+        repo,
+        sourceURL: wikiURL,
+        files: Object.keys(context.wiki),
+        pages: context.wiki,
+      });
+    } else decision = await codexAgent.bounty(context);
     checked =
       kind === 'bounty'
         ? checkBountyDecision(decision, context.assignable, context.wiki, wikiURL, context.related)

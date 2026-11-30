@@ -24,12 +24,16 @@ const pages = {
     '此列表暂无问题',
     '遇到知识库没有覆盖的问题时，可以向团队提问。',
   ],
-  reviews: ['需要审阅的分享 PR', '暂无待审阅的分享', '需要讨论或确认的分享会出现在这里。'],
+  reviews: [
+    '需要维护者处理的投稿和 Wiki 编辑 PR',
+    '暂无待审阅的分享',
+    '待人工确认的材料和 Wiki 编辑会出现在这里。',
+  ],
 };
 function ActivityStatus({ state }: { state: Activity['state'] }) {
   const tone = ['changes-requested', 'review'].includes(state)
     ? 'warning'
-    : ['merged', 'organized', 'closed'].includes(state)
+    : ['merged', 'archived', 'organized', 'closed'].includes(state)
       ? 'success'
       : 'neutral';
   return <Status tone={tone}>{states[state] || state}</Status>;
@@ -116,7 +120,7 @@ function ActivityDetail({
           </External>
           {item.entryUrl && (
             <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
-              打开正式条目
+              {item.state === 'archived' ? '打开归档材料' : '打开正式条目'}
             </External>
           )}
           {submission && review && (

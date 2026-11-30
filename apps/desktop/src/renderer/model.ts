@@ -26,6 +26,7 @@ export const states: Record<string, string> = {
   'changes-requested': '需要修改',
   review: '待审阅',
   merged: '已合并',
+  archived: '已归档',
   closed: '已关闭',
   assigned: '已分派',
   unassigned: '未分派',

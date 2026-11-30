@@ -22,7 +22,14 @@ export {
   publishedPrompt,
   memberPromptFromCache,
 } from './workspace.js';
-export { sync, listKnowledge, getProject, readWikiTree, InvalidWikiTree } from './knowledge.js';
+export {
+  sync,
+  listKnowledge,
+  listTeamKnowledge,
+  getProject,
+  readWikiTree,
+  InvalidWikiTree,
+} from './knowledge.js';
 export {
   createAssistantDraft,
   listDrafts,

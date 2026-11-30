@@ -19,6 +19,8 @@ import {
 
 import { isMemberInbox, markdownTitle, validWikiSegment } from './wiki-format.js';
 
+type WikiLocation = Pick<Project, 'projectDir' | 'repo'>;
+
 export interface Snapshot {
   repo: string;
   commit: string;
@@ -26,7 +28,7 @@ export interface Snapshot {
   syncedAt: string;
   stale: boolean;
 }
-async function cachedUnderLock(p: Project): Promise<Snapshot | null> {
+async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
   if (!state || state.repo !== p.repo || !sha(state.commit)) return null;
   const cache = await local(p, 'cache');
@@ -46,11 +48,11 @@ async function cachedUnderLock(p: Project): Promise<Snapshot | null> {
   return { repo: p.repo, commit: state.commit, syncedAt: state.syncedAt, root, stale: !!state.stale };
 }
 
-export async function cached(p: Project) {
+export async function cached(p: WikiLocation) {
   return locked(await local(p, 'state/sync.lock'), () => cachedUnderLock(p));
 }
 
-export async function mirror(p: Project) {
+export async function mirror(p: WikiLocation) {
   const target = await local(p, 'wiki-git');
   await mkdir(target, { recursive: true });
   try {
@@ -197,7 +199,7 @@ async function materialize(checkout: string, commit: string, cache: string) {
   }
 }
 
-export async function syncBound(p: Project) {
+export async function syncBound(p: WikiLocation) {
   return locked(await local(p, 'state/sync.lock'), async () => {
     const checkout = await mirror(p);
     let branch: string;
@@ -245,7 +247,11 @@ export async function getProject(projectDir: string) {
 
 export async function listKnowledge(projectDir: string, query = '') {
   const p = await binding(projectDir);
-  const snapshot = (await cached(p)) ?? (await syncBound(p));
+  return listTeamKnowledge(p, query);
+}
+
+export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = false) {
+  const snapshot = refresh ? await syncBound(p) : ((await cached(p)) ?? (await syncBound(p)));
   const entries: { path: string; title: string; body: string }[] = [];
   async function walk(dir: string) {
     for (const child of await readdir(dir, { withFileTypes: true })) {

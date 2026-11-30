@@ -41,7 +41,9 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
   const question = page.getByRole('textbox', { name: '知识库问题' });
   await question.fill('项目约定是什么？');
   await question.press('Enter');
-  await page.getByRole('heading', { name: '知识库问答', level: 1 }).waitFor();
+  const chatHeading = page.getByRole('heading', { name: '知识库问答', level: 1 });
+  await chatHeading.waitFor();
+  if (process.platform === 'darwin') assert.equal((await chatHeading.boundingBox()).y, 30);
   const answer = page.locator('.chat-turn');
   const link = answer.getByRole('link').first();
   await link.waitFor();

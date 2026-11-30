@@ -6,7 +6,7 @@ import { githubUrl } from './github-url.js';
 import { registerDesktopRequests } from './ipc.js';
 import { DraftShares } from './draft-shares.js';
 import { askKnowledge } from './knowledge-answer.js';
-import { app, BrowserWindow, clipboard, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, nativeImage, shell } from 'electron';
 import path from 'node:path';
 import { backgroundTest, dist, pageUrl } from './runtime.js';
 import { randomUUID } from 'node:crypto';
@@ -18,18 +18,24 @@ import {
   requestMemberTask,
   resumeMember,
   startCurator,
+  setCuratorTask,
   curatorStatus,
+  rememberReviewProject,
+  publishReviewSkill,
+  reviewSkillStatus,
   configureCurator,
   controlCurator,
 } from '@superwiki/curator';
 import { activityRefreshMs, type ProjectSelection } from '../shared.js';
-import { hasAssistantTray, keepWindowInTray, refreshTray, updateAssistantTray } from './assistant-tray.js';
+import { assistantTray, keepWindowInTray } from './assistant-tray.js';
 import { findTeam, remember, removeProject, select, workspace } from './settings.js';
+import dockIcon from './superwiki-dock.png?inline';
 
 const storeFile = path.join(app.getPath('userData'), 'workspaces.json');
 let window: BrowserWindow | null = null;
 let guardClose = false;
 let quitAfterSave = false;
+let waitingForSave = false;
 app.on('before-quit', () => {
   quitAfterSave = true;
 });
@@ -37,7 +43,13 @@ const session = createWorkspaceSession(storeFile, () => {
   feed.reset();
   shares.invalidatePreview();
 });
-const { current, activeTeam, persist, checkSession, withSettings } = session;
+const { current, activeTeam, checkSession, withSettings } = session;
+const tray = assistantTray(() => session.settings.teams, openWindow);
+const refreshTray = () => tray.refresh().catch((error) => console.warn('菜单栏状态未更新', String(error)));
+async function persist(next: typeof session.settings) {
+  await session.persist(next);
+  await refreshTray();
+}
 const feed = createActivityFeed(path.dirname(storeFile), session, (activity) => {
   if (window && !window.webContents.isDestroyed())
     window.webContents.send('superwiki:personal-activity', session.id, activity);
@@ -55,6 +67,10 @@ function allowedTeam(input: string) {
   if (team.repo.toLowerCase() !== core.repoSlug(input).toLowerCase())
     throw Error('操作目标与当前已绑定团队知识库不符。');
   return team.repo;
+}
+function reviewScope() {
+  const team = activeTeam();
+  return { repo: team.repo, projectDir: session.settings.active?.dir ?? team.dirs[0] };
 }
 async function teamPrompt(team: { repo: string; prompt?: string }, dir: string | null) {
   if (dir) {
@@ -166,7 +182,6 @@ function register() {
           )
             await configureMember(target.dir, false);
         }
-        if (target?.dir) await updateAssistantTray(target.dir, target.repo, false, openWindow);
         await persist(next);
       },
       project: () => core.getProject(current()),
@@ -206,6 +221,12 @@ function register() {
       startShare: (token) => shares.start(token),
       shares: () => shares.list(),
       dismissShare: (token) => shares.dismiss(token),
+      openKnowledgeFolder: async () => {
+        const { snapshot } = await core.getProject(current());
+        if (!snapshot) throw Error('请先同步知识库。');
+        const error = await shell.openPath(snapshot.root);
+        if (error) throw Error('无法打开知识库目录：' + error);
+      },
       sync: () => core.sync(current()),
       askKnowledge: (question, context) => askKnowledge(current(), question, context),
       knowledge: (query) => core.listKnowledge(current(), query),
@@ -218,16 +239,34 @@ function register() {
       refreshActivity: feed.refresh,
       getBounty: (number) => core.getBounty(current(), number),
       createBounty: (draft) => core.createBounty(current(), draft),
-      start: (repo) => startCurator(allowedTeam(repo)),
+      start: async (repo) => {
+        const state = await startCurator(allowedTeam(repo));
+        await refreshTray();
+        return state;
+      },
+      setCuratorTask: async (repo, kind, enabled) => {
+        const team = allowedTeam(repo);
+        if (kind === 'reviewSkill' && enabled) await rememberReviewProject(reviewScope());
+        const state = await setCuratorTask(team, kind, enabled);
+        await refreshTray();
+        return state;
+      },
       configureCurator: (repo, config) => configureCurator(allowedTeam(repo), config),
-      controlCurator: (repo, command) => controlCurator(allowedTeam(repo), command),
+      controlCurator: async (repo, command, kind) => {
+        const team = allowedTeam(repo);
+        if (command === 'scan' && kind === 'reviewSkill') await rememberReviewProject(reviewScope());
+        if (command === 'scan') await startCurator(team, { once: true, kind });
+        else await controlCurator(team, command);
+        await refreshTray();
+      },
       status: (repo) => curatorStatus(allowedTeam(repo)),
+      reviewSkillStatus: () => reviewSkillStatus(reviewScope()),
+      publishReviewSkill: (id) => publishReviewSkill(reviewScope(), id),
       assistant: () => memberStatus(current()),
       configureAssistant: async (enabled, options) => {
-        const dir = current(),
-          repo = activeTeam().repo;
+        const dir = current();
         const state = await configureMember(dir, enabled, options);
-        await updateAssistantTray(dir, repo, state.config.enabled, openWindow);
+        await refreshTray();
         return state;
       },
       requestAssistant: (task) => requestMemberTask(current(), task),
@@ -251,12 +290,14 @@ function register() {
       enableCloseGuard: () => {
         guardClose = true;
       },
-      closeAfterSave: (saved) => {
-        if (!saved) {
-          quitAfterSave = false;
-          void openWindow();
-          return;
-        }
+      cancelClose: () => {
+        waitingForSave = false;
+        quitAfterSave = false;
+        void openWindow();
+      },
+      closeAfterSave: () => {
+        if (!waitingForSave) return;
+        waitingForSave = false;
         if (keepWindowInTray && !quitAfterSave) {
           window?.hide();
           return;
@@ -299,6 +340,11 @@ async function createWindow() {
     window.webContents.on('console-message', (details) => {
       if (details.level === 'error') console.error('[renderer]', details.message);
     });
+    // A concurrent preload rebuild replaces the document that was asked to flush.
+    // Request a normal close again so the new document can run its own save guard.
+    window.webContents.on('did-finish-load', () => {
+      if (waitingForSave && quitAfterSave) window?.close();
+    });
   }
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, url) => {
@@ -312,6 +358,7 @@ async function createWindow() {
     if (desktopUpdates.status()?.phase === 'installing' || window?.webContents.isCrashed()) return;
     if (guardClose) {
       event.preventDefault();
+      waitingForSave = true;
       window?.webContents.send('superwiki:flush-before-close');
     } else if (keepWindowInTray && !quitAfterSave) {
       event.preventDefault();
@@ -319,6 +366,7 @@ async function createWindow() {
     }
   });
   window.on('closed', () => {
+    waitingForSave = false;
     guardClose = false;
     window = null;
   });
@@ -337,6 +385,7 @@ else {
     .then(async () => {
       if (process.platform === 'win32') Menu.setApplicationMenu(null);
       app.dock?.setBadge('');
+      if (!app.isPackaged) app.dock?.setIcon(nativeImage.createFromDataURL(dockIcon));
       try {
         await session.load();
         if (session.settings.active) {
@@ -361,12 +410,13 @@ else {
             .then(async () => {
               if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
                 await ensureToolPath();
-                const enabled = await resumeMember(dir);
-                await updateAssistantTray(dir, team.repo, enabled, openWindow);
+                await resumeMember(dir);
+                await refreshTray();
               }
             })
             .catch((error) => console.warn('助手未恢复', String(error)));
-      await refreshTray(openWindow);
+      await refreshTray();
+      setInterval(refreshTray, 15000).unref();
       register();
       await createWindow();
       setInterval(() => {
@@ -387,6 +437,6 @@ else {
       app.quit();
     });
   app.on('window-all-closed', () => {
-    if (!hasAssistantTray()) app.quit();
+    if (quitAfterSave || !tray.active()) app.quit();
   });
 }

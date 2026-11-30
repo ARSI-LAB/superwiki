@@ -265,6 +265,9 @@ export function Knowledge() {
       </ul>
     );
   }
+  const syncLabel = snapshot.stale ? '离线快照' : '已同步';
+  const syncBadge = <Status tone={snapshot.stale ? 'warning' : 'success'}>{syncLabel}</Status>;
+  const syncTime = <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>;
   return (
     <>
       <div className="knowledge-header">
@@ -288,11 +291,28 @@ export function Knowledge() {
           </label>
           <div className="knowledge-sync">
             <div className="sync-status meta">
-              <Status tone={snapshot.stale ? 'warning' : 'success'}>
-                {snapshot.stale ? '离线快照' : '已同步'}
-              </Status>
-              <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
+              {syncBadge}
+              {syncTime}
             </div>
+            <button
+              type="button"
+              className="sync-time-trigger"
+              aria-label={syncLabel + '，查看同步时间'}
+              title="查看同步时间"
+              popoverTarget="knowledge-sync-time"
+            >
+              {syncBadge}
+            </button>
+            <div id="knowledge-sync-time" popover="auto">
+              上次同步　{syncTime}
+            </div>
+            <Button icon="folder" action={() => run(() => api.openKnowledgeFolder())}>
+              {navigator.platform.startsWith('Mac')
+                ? '在访达中查看'
+                : navigator.platform.startsWith('Win')
+                  ? '在文件资源管理器中查看'
+                  : '在文件管理器中查看'}
+            </Button>
             <SyncKnowledgeButton afterSync={revalidate} />
           </div>
         </Heading>

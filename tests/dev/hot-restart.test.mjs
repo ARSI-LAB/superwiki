@@ -50,17 +50,18 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
   const endpoints = createInterface({ input: launcher.stderr })[Symbol.asyncIterator]();
   let browser;
   t.after(async () => {
+    // Stop the watcher first so closing a stale fixture cannot launch another Electron.
+    if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill();
     if (browser?.isConnected()) {
       await browser
         .contexts()[0]
         ?.pages()[0]
-        ?.close()
+        ?.evaluate(() => {
+          globalThis.superwiki.onClosing(async () => {});
+          globalThis.close();
+        })
         .catch(() => {});
       await browser.close();
-    }
-    if (launcher.exitCode === null && launcher.signalCode === null) {
-      const exited = await Promise.race([closed.then(() => true), delay(3000, false, { ref: false })]);
-      if (!exited) launcher.kill();
     }
     await closed;
     await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -69,9 +70,30 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
   const entry = path.join(desktop, 'src/main/index.ts');
   for (let round = 0; round < 3; round++) {
     if (round) {
-      await browser.close();
+      const previousPage = browser.contexts()[0].pages()[0];
+      if (round === 2) {
+        // A preload rebuild can replace the document while its old close reply is in flight.
+        await previousPage.evaluate(() => {
+          globalThis.superwiki.onClosing(async () => {
+            globalThis.document.documentElement.dataset.savingOnRestart = 'true';
+            await new Promise(() => {});
+          });
+        });
+      }
       await writeFile(marker, 'export default ' + round + ';\n');
       if (round === 1) await writeFile(entry, "\nimport './restart-marker.js';\n", { flag: 'a' });
+      if (round === 2) {
+        await previousPage.locator('html[data-saving-on-restart]').waitFor({ timeout: 8000 });
+        const restarted = once(browser, 'disconnected');
+        await writeFile(path.join(desktop, 'src/preload/index.ts'), '\n// Reload preload during restart.\n', {
+          flag: 'a',
+        });
+        assert.ok(
+          await Promise.race([restarted.then(() => true), delay(10000, false, { ref: false })]),
+          'preload 刷新后旧主进程仍未退出',
+        );
+      }
+      await browser.close();
     }
     let endpoint;
     const recent = [];

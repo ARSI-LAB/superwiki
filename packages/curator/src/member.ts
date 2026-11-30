@@ -94,7 +94,7 @@ export async function memberReply(
   number: number,
   version: string,
   body: string,
-  action: 'save' | 'send' | 'dismiss',
+  action: 'save' | 'send' | 'dismiss' | 'draft',
 ) {
   return reviewReply(await memberPaths(project), number, version, body, action);
 }

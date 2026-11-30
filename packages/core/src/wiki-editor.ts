@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeGitTree, type TreeEdit } from './git-tree.js';
 import { currentLogin, defaultHead, git, gitBytes, github, repoSlug, repoURL } from './adapters.js';
 import { binding, local, locked, readJson, sha, writeJson } from './local.js';
+import { isMemberInbox } from './wiki-format.js';
 import { mirror } from './knowledge.js';
 
 interface Receipt {
@@ -137,6 +138,8 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
     if (!source && change.kind !== 'save') throw Error('文件不存在。');
     const target = change.kind === 'move' ? change.destination : change.path;
     validPath(target);
+    if ([target, change.path].some(isMemberInbox))
+      throw Error('成员 inbox 保存原始材料，请通过待分享提交补充。');
     if (
       change.kind !== 'remove' &&
       files.some(
@@ -187,6 +190,10 @@ export function publishWikiEdit(projectDir: string, revision: string, title: str
     if (!subject || /[\r\n]/.test(subject)) throw Error('请输入单行 PR 标题。');
     const original = await git(dir, ['rev-parse', s.base + '^{tree}']);
     if (original === s.tree) throw Error('工作区没有改动。');
+    const changed = (await git(dir, ['diff', '--no-renames', '--name-only', '-z', s.base, s.tree])).split(
+      '\0',
+    );
+    if (changed.some(isMemberInbox)) throw Error('普通编辑不能修改归档材料，请通过待分享提交补充。');
     const receipt = await publishTree(
       dir,
       s,

@@ -19,10 +19,11 @@ ipcRenderer.on('superwiki:flush-before-close', async () => {
   try {
     await flushEditor?.();
   } catch {
-    await call('closeAfterSave', false);
+    // The editor displays the save error and stays open.
+    await call('cancelClose');
     return;
   }
-  await call('closeAfterSave', true);
+  await call('closeAfterSave');
 });
 const api: DesktopApi = {
   desktopUpdate: request('desktopUpdate'),
@@ -72,6 +73,7 @@ const api: DesktopApi = {
       ipcRenderer.off('superwiki:shares', update);
     };
   },
+  openKnowledgeFolder: request('openKnowledgeFolder'),
   sync: request('sync'),
   askKnowledge: request('askKnowledge'),
   knowledge: request('knowledge'),
@@ -99,8 +101,11 @@ const api: DesktopApi = {
   },
   start: request('start'),
   configureCurator: request('configureCurator'),
+  setCuratorTask: request('setCuratorTask'),
   controlCurator: request('controlCurator'),
   status: request('status'),
+  reviewSkillStatus: request('reviewSkillStatus'),
+  publishReviewSkill: request('publishReviewSkill'),
   assistant: request('assistant'),
   configureAssistant: request('configureAssistant'),
   requestAssistant: request('requestAssistant'),

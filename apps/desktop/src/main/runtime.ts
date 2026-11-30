@@ -12,7 +12,6 @@ if (devServer && (devServer.protocol !== 'http:' || devServer.hostname !== '127.
   throw Error('开发窗口只允许连接本机 Vite 服务。');
 export const pageUrl = devServer?.href ?? pathToFileURL(page).href;
 const cliRoot = path.join(app.isPackaged ? process.resourcesPath : dist, 'cli');
-process.env.SUPERWIKI_CLI_ROOT ??= cliRoot;
 process.env.SUPERWIKI_ASSETS_DIR ??= path.join(cliRoot, 'dist/assets');
 process.env.SUPERWIKI_CURATOR_ENTRY ??= path.join(cliRoot, 'dist/curator.js');
 if (process.env.SUPERWIKI_DESKTOP_DATA)

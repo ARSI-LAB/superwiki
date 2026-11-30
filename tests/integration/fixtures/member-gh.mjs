@@ -22,6 +22,9 @@ function matching(rows) {
   });
 }
 switch (command) {
+  case 'release view':
+    emit({ assets: state.releaseAssets ?? [] });
+    break;
   case 'repo view':
     emit({
       hasIssuesEnabled: true,

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { officialInstallGuide } from './onboarding.js';
 
 export interface CommandOptions {
   cwd?: string;
@@ -113,23 +114,12 @@ export function assetsRoot() {
   );
 }
 
-export function memberPrompt(repo: string, guide = process.env.SUPERWIKI_INSTALL_URL) {
-  const url = repoURL(repo);
-  if (guide && !/^https:\/\/[^\s]+$/.test(guide)) throw new Error('安装指南需要有效的 HTTPS 地址。');
-  const install = guide ? '按团队安装说明配置 CLI。' : '按团队知识库首页「开始使用」安装 CLI。';
-  return `请将当前代码项目接入团队 Wiki。\n\n${guide ? '官方安装说明：' + guide + '\n' : ''}团队知识库：${url}\n\n${memberPrerequisites(repo)}\n${install}运行 superwiki --version 确认安装。\n\n${memberJoinSteps(url)}`;
-}
-
-export function memberPrerequisites(repo: string) {
-  return `确认本机有 Node.js 24+、npm、Git 和 gh，并用 gh repo view ${repoSlug(repo)} 核实访问权限。`;
-}
-
-export function memberJoinSteps(url: string, legacy = false) {
-  return `在当前代码项目的 Git 根目录执行：
-superwiki ${legacy ? 'join' : 'project join'} ${url} --json
-superwiki ${legacy ? 'sync' : 'wiki sync'} --json
-
-按已安装的成员 Skill 读取同步目录里的 index.md 和 project/index.md，告诉我项目路径和一条查到的团队约定。只做本地接入和查阅，需要登录或写入授权时提示我。`;
+export function memberPrompt(repo: string, guide = officialInstallGuide) {
+  if (!/^https:\/\/[^\s]+$/.test(guide)) throw new Error('安装指南需要有效的 HTTPS 地址。');
+  return `请在当前代码项目中运行以下命令，接入团队 Wiki：
+superwiki project join ${repoURL(repo)} --json
+若本机缺少支持 project join 的 CLI，请先按此指南安装：${guide}
+完成后，用成员 Skill 打开团队知识首页，把本地索引路径发给我。`;
 }
 
 export async function defaultHead(cwd: string, remote = 'origin') {

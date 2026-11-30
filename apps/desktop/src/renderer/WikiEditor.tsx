@@ -17,11 +17,13 @@ function Tool({
   icon,
   action,
   pressed,
+  disabled,
 }: {
   label: string;
   icon: string;
   action: () => void;
   pressed?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -30,6 +32,7 @@ function Tool({
       title={label}
       aria-label={label}
       aria-pressed={pressed}
+      disabled={disabled}
       onClick={action}
     >
       <Icon name={icon} />
@@ -58,7 +61,9 @@ export function WikiEditor() {
   const [action, setAction] = useState<'new' | 'move' | 'remove' | 'review' | null>(null);
   const [destination, setDestination] = useState('');
   const [title, setTitle] = useState('');
-  const [pushRepo, setPushRepo] = useState(workspace.repo);
+  const [submitFromFork, setSubmitFromFork] = useState(false);
+  const [forkRepo, setForkRepo] = useState('');
+  const pushRepo = submitFromFork ? forkRepo.trim() : workspace.repo;
   const [diff, setDiff] = useState('');
   const [reviewRevision, setReviewRevision] = useState('');
   const [tabs, setTabs] = useState(initial.path ? [initial.path] : []);
@@ -289,6 +294,7 @@ export function WikiEditor() {
           <button
             className={'ide-scm' + (reviewOpen ? ' selected' : '')}
             aria-label="查看改动"
+            disabled={busy}
             onClick={review}
           >
             <Icon name="git" />
@@ -357,7 +363,7 @@ export function WikiEditor() {
             )}
           </div>
           <div className="ide-tabtools">
-            {!exploring && <Tool label="查看改动" icon="git" action={review} />}
+            {!exploring && <Tool label="查看改动" icon="git" action={review} disabled={busy} />}
             {path && isMarkdown && !reviewOpen && (
               <Tool
                 label="预览 Markdown"
@@ -412,6 +418,8 @@ export function WikiEditor() {
                         setTabs([]);
                         display('', null);
                         setTitle('');
+                        setSubmitFromFork(false);
+                        setForkRepo('');
                         report('普通 PR 已创建：' + receipt.url);
                       });
                     }}
@@ -420,11 +428,26 @@ export function WikiEditor() {
                       PR 标题
                       <input value={title} onChange={(e) => setTitle(e.target.value)} />
                     </label>
-                    <label>
-                      推送仓库（可填写自己的 fork）
-                      <input value={pushRepo} onChange={(e) => setPushRepo(e.target.value)} />
+                    <label className="checkbox-choice">
+                      <input
+                        type="checkbox"
+                        checked={submitFromFork}
+                        onChange={(e) => setSubmitFromFork(e.target.checked)}
+                      />
+                      从 fork 提交
                     </label>
-                    <button className="primary" disabled={busy || !title.trim() || !pushRepo.trim()}>
+                    {submitFromFork ? (
+                      <label>
+                        Fork 仓库
+                        <input
+                          placeholder="用户名/仓库名"
+                          value={forkRepo}
+                          onChange={(e) => setForkRepo(e.target.value)}
+                          required
+                        />
+                      </label>
+                    ) : null}
+                    <button className="primary" disabled={busy || !title.trim() || !pushRepo}>
                       推送并创建 PR
                     </button>
                   </form>

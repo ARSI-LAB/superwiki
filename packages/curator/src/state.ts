@@ -7,6 +7,7 @@ export { writeJson as storeJson } from '@superwiki/core';
 import type { Mode, PublicConfig } from './config.js';
 
 export type Kind = 'submission' | 'bounty';
+export type Task = Kind | 'reviewSkill' | 'dreaming';
 export interface AssignmentEvent {
   id: number;
   action: 'assigned' | 'unassigned';
@@ -27,16 +28,25 @@ export interface Status {
   repo: string;
   running: boolean;
   stopping?: boolean;
+  scanningOnce?: boolean;
+  tasks: Record<Task, boolean>;
+  intervals: Partial<Record<Task, number>>;
+  lastManualAt?: string;
+  lastEnabledAt?: string;
   pid?: number;
   startedAt?: string;
   config: PublicConfig;
-  activeMode?: Mode;
+  activeMode?: Mode | 'daily' | 'mixed';
+  history?: Partial<
+    Record<Task, { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string }>
+  >;
   /** Effective worker interval, or the interval a new polling worker would use. */
   pollIntervalMs?: number;
   listenPort?: number;
   delivery?: Delivery;
   lastPollAt?: string;
   lastError?: string;
+  dreaming?: import('./dreaming.js').DreamReport;
   recent: Result[];
   logFile: string;
 }
@@ -46,6 +56,7 @@ export interface Delivery {
   at: string;
 }
 export interface Options {
+  kind?: Task;
   stateDir?: string;
   pollIntervalMs?: number;
   once?: boolean;
@@ -78,6 +89,7 @@ export async function readJson<T>(file: string): Promise<T | undefined> {
   }
 }
 interface Owner {
+  once?: boolean;
   configuring?: boolean;
   pid: number;
   token: string;
@@ -102,14 +114,14 @@ export async function owner(file: string) {
   }
 }
 // Exclusive creation also covers simultaneous starts by CLI and Electron.
-export async function acquire(file: string, configuring = false) {
+export async function acquire(file: string, configuring = false, once = false) {
   const token = randomUUID();
   for (let attempt = 0; attempt < 15; attempt++) {
     try {
       const fh = await open(file, 'wx', 0o600);
       try {
         await fh.writeFile(
-          JSON.stringify({ token, configuring, pid: process.pid, startedAt: new Date().toISOString() }),
+          JSON.stringify({ token, configuring, once, pid: process.pid, startedAt: new Date().toISOString() }),
         );
       } finally {
         await fh.close();

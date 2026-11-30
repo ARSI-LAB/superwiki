@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { useLoaderData, useRevalidator, useRouteError } from 'react-router-dom';
 import { api, when, errorText, labels } from './model';
-import { Button, External, Heading, Status, TriggerModes } from './ui';
+import { Button, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
-import './assistant.css';
+import { TaskPanel, ScheduleFields } from './TaskPanel';
 
 type Snapshot = Awaited<ReturnType<typeof api.assistant>>;
 type Reply = Snapshot['replies'][number];
@@ -26,72 +26,22 @@ export function AssistantLoadError() {
   );
 }
 
-function TaskPanel({
-  id,
-  title,
-  icon,
-  enabled,
-  switchLabel,
-  toggle,
-  disabled,
-  lastManualAt,
-  detail,
-  children,
-  actions,
-}: {
-  id: string;
-  title: string;
-  icon: string;
-  enabled: boolean;
-  switchLabel: string;
-  toggle(): void;
-  disabled: boolean;
-  lastManualAt?: string;
-  detail: string;
-  children: ReactNode;
-  actions: ReactNode;
-}) {
-  return (
-    <section className="assistant-task" aria-labelledby={id + '-heading'} data-task={id}>
-      <header className="assistant-task-heading">
-        <span className="assistant-task-icon">
-          <Icon name={icon} />
-        </span>
-        <h2 id={id + '-heading'}>{title}</h2>
-        <button
-          type="button"
-          className="assistant-switch"
-          role="switch"
-          aria-checked={enabled}
-          aria-label={switchLabel}
-          disabled={disabled}
-          onClick={toggle}
-        >
-          <span>{switchLabel}</span>
-          <span className="assistant-switch-track" aria-hidden="true" />
-        </button>
-      </header>
-      <div className="assistant-once">
-        <p>{detail}</p>
-        <div className="actions">{actions}</div>
-        <p>
-          上次手动启动　
-          {lastManualAt ? <time dateTime={lastManualAt}>{when(lastManualAt)}</time> : '尚无记录'}
-        </p>
-      </div>
-      <div className="assistant-task-form">{children}</div>
-    </section>
-  );
-}
-
 function ReplyEditor({ reply, refresh }: { reply: Reply; refresh(): Promise<void> }) {
   const [body, edit] = useState(reply.body);
   const { busy, run, report } = useWorkbench();
-  const act = (action: 'save' | 'send' | 'dismiss') =>
+  const act = (action: 'save' | 'send' | 'dismiss' | 'draft') =>
     run(async () => {
       await api.assistantReply(reply.number, reply.version, body, action);
       await refresh();
-      report(action === 'send' ? '已回复原 Issue' : action === 'save' ? '已保存本地回复' : '已略过这版讨论');
+      report(
+        action === 'draft'
+          ? '已保存到待分享，可在草稿中核对材料'
+          : action === 'send'
+            ? '已回复原 Issue'
+            : action === 'save'
+              ? '已保存本地回复'
+              : '已略过这版讨论',
+      );
     });
   return (
     <article className="assistant-reply">
@@ -111,6 +61,9 @@ function ReplyEditor({ reply, refresh }: { reply: Reply; refresh(): Promise<void
           </Button>
           <Button disabled={busy || !body.trim() || body === reply.body} action={() => act('save')}>
             保存编辑
+          </Button>
+          <Button disabled={busy || !body.trim()} action={() => act('draft')}>
+            存为待分享材料
           </Button>
           <Button disabled={busy} action={() => act('dismiss')}>
             略过此版
@@ -279,7 +232,7 @@ export function Assistant() {
           switchLabel="自动整理经验"
           toggle={() => saveReview(!reviewOn)}
           disabled={busy}
-          lastManualAt={progress.reviewManualAt}
+          lastManualAt={progress.reviewManualAt ?? null}
           detail="从项目记忆和工作记录中提炼经验草稿。"
           actions={
             <>
@@ -297,39 +250,20 @@ export function Assistant() {
             </>
           }
         >
-          <div className="assistant-fields">
-            <TriggerModes
-              label="整理触发方式"
-              value={options.frequency}
-              disabled={busy}
-              choices={[
-                ['daily', '每天'],
-                ['interval', '定时轮询'],
-              ]}
-              change={(frequency) => setReview({ ...review, frequency })}
-            />
-            {options.frequency === 'interval' ? (
-              <label>
-                整理间隔（分钟）
-                <input
-                  type="number"
-                  min={1}
-                  max={10080}
-                  value={options.reviewMinutes || ''}
-                  onChange={(e) => setReview({ ...review, reviewMinutes: Number(e.target.value) })}
-                />
-              </label>
-            ) : (
-              <label>
-                本机时间
-                <input
-                  type="time"
-                  value={options.time}
-                  onChange={(e) => setReview({ ...review, time: e.target.value })}
-                />
-              </label>
-            )}
-          </div>
+          <ScheduleFields
+            label="整理触发方式"
+            intervalLabel="整理间隔（分钟）"
+            webhook={false}
+            disabled={busy}
+            mode={options.frequency === 'interval' ? 'poll' : 'daily'}
+            minutes={options.reviewMinutes || ''}
+            time={options.time}
+            changeMode={(mode) =>
+              setReview({ ...review, frequency: mode === 'daily' ? 'daily' : 'interval' })
+            }
+            changeTime={(time) => setReview({ ...review, time })}
+            changeMinutes={(value) => setReview({ ...review, reviewMinutes: Number(value) })}
+          />
           <div className="assistant-auto-share">
             <label className="checkbox-choice">
               <input
@@ -384,7 +318,7 @@ export function Assistant() {
           switchLabel="自动跟进提问"
           toggle={() => saveBounty(!bountyOn)}
           disabled={busy}
-          lastManualAt={progress.scanManualAt}
+          lastManualAt={progress.scanManualAt ?? null}
           detail="检查分派给你的团队提问，核对依据并准备回复。"
           actions={
             <Button
@@ -397,68 +331,40 @@ export function Assistant() {
             </Button>
           }
         >
-          <div className="assistant-fields">
-            <TriggerModes
-              label="提问触发方式"
-              value={options.bountyMode}
-              disabled={busy}
-              choices={[
-                ['daily', '每天'],
-                ['poll', '定时轮询'],
-                ['webhook', 'GitHub Webhook'],
-              ]}
-              change={(bountyMode) => {
-                setBounty({ bountyMode });
-                setSecret('');
-              }}
-            />
-            {options.bountyMode === 'daily' && (
-              <label>
-                本机时间
-                <input
-                  type="time"
-                  value={options.bountyTime}
-                  onChange={(e) => setBounty({ ...bounty, bountyTime: e.target.value })}
-                />
-              </label>
-            )}
-            {options.bountyMode === 'poll' && (
-              <label>
-                轮询间隔（分钟）
-                <input
-                  type="number"
-                  min={1}
-                  max={10080}
-                  value={options.pollMinutes}
-                  onChange={(e) => setBounty({ ...bounty, pollMinutes: Number(e.target.value) })}
-                />
-              </label>
-            )}
-            {options.bountyMode === 'webhook' && (
-              <>
-                <label>
-                  监听端口
-                  <input
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={options.port}
-                    onChange={(e) => setBounty({ ...bounty, port: Number(e.target.value) })}
-                  />
-                </label>
-                <label>
-                  Webhook 密钥
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder={state.config.hasSecret ? '已设置，留空沿用' : ''}
-                    value={secret}
-                    onChange={(e) => setSecret(e.target.value)}
-                  />
-                </label>
-              </>
-            )}
-          </div>
+          <ScheduleFields
+            label="提问触发方式"
+            mode={options.bountyMode}
+            disabled={busy}
+            time={options.bountyTime}
+            minutes={options.pollMinutes}
+            changeMode={(bountyMode) => {
+              setBounty({ bountyMode });
+              setSecret('');
+            }}
+            changeTime={(bountyTime) => setBounty({ ...bounty, bountyTime })}
+            changeMinutes={(value) => setBounty({ ...bounty, pollMinutes: Number(value) })}
+          >
+            <label>
+              监听端口
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                value={options.port}
+                onChange={(e) => setBounty({ ...bounty, port: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              Webhook 密钥
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={state.config.hasSecret ? '已设置，留空沿用' : ''}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            </label>
+          </ScheduleFields>
           {options.bountyMode === 'webhook' && (
             <p>
               将公网 HTTPS 回调转发至 <code>http://127.0.0.1:{options.port}/github</code>。在团队 Wiki 仓库

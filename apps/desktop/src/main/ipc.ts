@@ -40,7 +40,12 @@ export function registerDesktopRequests(project: ProjectSession, handlers: Deskt
       'superwiki:' + channel,
       async (event, expected: unknown, ...args: Parameters<DesktopRequests[K]>) => {
         checkSender(event);
-        if (channel !== 'home' && channel !== 'enableCloseGuard' && channel !== 'closeAfterSave')
+        if (
+          channel !== 'home' &&
+          channel !== 'enableCloseGuard' &&
+          channel !== 'closeAfterSave' &&
+          channel !== 'cancelClose'
+        )
           await ensureToolPath();
         const invoke = () => {
           project.checkSession(expected);

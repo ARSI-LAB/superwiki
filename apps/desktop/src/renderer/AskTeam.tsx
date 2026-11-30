@@ -98,10 +98,7 @@ export function AskTeam({
                 {home.team?.repo} #{receipt.url.split('/').at(-1)}
               </span>
               <h3>{receipt.title}</h3>
-              <p>
-                在「团队问答 →
-                我发起的」查看分派和回复。所有当前负责人在本次分派后回复，团队助手就会关闭问题。
-              </p>
+              <p>在「团队问答 → 我发起的」查看分派和回复。提问者或维护者确认解决后可关闭问题。</p>
             </div>
           ) : (
             <form

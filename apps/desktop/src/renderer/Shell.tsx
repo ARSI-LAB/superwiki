@@ -102,9 +102,10 @@ export function Shell() {
         try {
           await save.current?.();
         } catch (err) {
-          setClosing(false);
           setError(errorText(err));
           throw err;
+        } finally {
+          setClosing(false);
         }
       }),
     [],

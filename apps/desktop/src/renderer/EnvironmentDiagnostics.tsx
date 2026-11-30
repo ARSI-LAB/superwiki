@@ -19,28 +19,32 @@ export function EnvironmentDiagnostics() {
     }
   }
   return (
-    <section className="environment-diagnostics" aria-label="本机环境">
-      <Button kind="link" pending={pending} action={check}>
-        {pending ? '正在检查…' : '检查本机环境'}
-      </Button>
-      {error && <p role="alert">{error}</p>}
+    <section className="environment-diagnostics local-setting" aria-label="本机环境">
+      <header className="local-setting-header">
+        <h2>本机环境</h2>
+        <Button icon="refresh" pending={pending} action={check}>
+          {pending ? '正在检查…' : '检查本机环境'}
+        </Button>
+      </header>
+      {error && (
+        <p className="local-setting-note error" role="alert">
+          {error}
+        </p>
+      )}
       {tools.length > 0 && (
-        <dl className="settings-facts" aria-live="polite">
+        <dl className="environment-tools" aria-live="polite">
           {tools.map((item) => (
             <div key={item.tool}>
               <dt>
-                {item.tool} · {item.tool === 'codex' ? '问答和助手' : '项目接入'}
+                <strong>{item.tool}</strong>
+                <span>{item.tool === 'codex' ? '问答和助手' : '项目接入'}</span>
               </dt>
               <dd>
-                <span>
-                  {[item.version, item.login, item.detail].filter(Boolean).join(' · ')}
-                  {item.path && (
-                    <>
-                      <br />
-                      <code>{item.path}</code>
-                    </>
-                  )}
-                </span>
+                {(item.version || item.login) && (
+                  <span>{[item.version, item.login].filter(Boolean).join(' · ')}</span>
+                )}
+                {item.detail && <span className="environment-tool-detail">{item.detail}</span>}
+                {item.path && <code>{item.path}</code>}
               </dd>
             </div>
           ))}

@@ -94,7 +94,7 @@ export async function exerciseDesktop(action, opts) {
       assert.ok(output.prompt.includes(opts.repo));
       if (opts.start) {
         await openCurator();
-        await button('在本机启动团队助手').click();
+        await button('开启团队助手').click();
         await page.getByText('正在运行', { exact: true }).waitFor({ timeout: 120_000 });
       }
       await shoot('admin-ready');
@@ -123,7 +123,7 @@ export async function exerciseDesktop(action, opts) {
       if (opts.project) await checkProject();
       if (action === 'start') {
         await openCurator();
-        if (await button('在本机启动团队助手').isVisible()) await button('在本机启动团队助手').click();
+        if (await button('开启团队助手').isVisible()) await button('开启团队助手').click();
         await page.getByText('正在运行', { exact: true }).waitFor();
         await shoot('curator-running');
       } else if (action === 'edit-publish') {

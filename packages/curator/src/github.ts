@@ -7,13 +7,6 @@ export interface Comment {
   body: string;
   updated_at: string;
 }
-export interface ReviewFeedback {
-  source: string;
-  author: string;
-  body: string;
-  at?: string;
-  path?: string;
-}
 export interface Issue {
   number: number;
   title: string;
@@ -50,11 +43,8 @@ export interface Host {
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
-  reviewFeedback(n: number): Promise<ReviewFeedback[]>;
-  isCollaborator(login: string): Promise<boolean>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   timeline(n: number): Promise<IssueTimelineEvent[]>;
-  closeIssue(n: number): Promise<Issue>;
   openBounties(): Promise<Issue[]>;
   otherBounties(title: string): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
@@ -100,46 +90,6 @@ export function makeHost(repo: string): Host {
     pull: (n) => get<Pull>('/pulls/' + n),
     issue: (n) => get<Issue>('/issues/' + n),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
-    reviewFeedback: async (n) => {
-      type Review = {
-        id: number;
-        user: { login: string } | null;
-        body: string | null;
-        state?: string;
-        path?: string;
-        submitted_at?: string;
-        updated_at?: string;
-      };
-      const [reviews, inline] = await Promise.all([
-        list<Review>('/pulls/' + n + '/reviews?per_page=100'),
-        list<Review>('/pulls/' + n + '/comments?per_page=100'),
-      ]);
-      const url = 'https://github.com/' + repo + '/pull/' + n;
-      const entries = (items: Review[], fragment: string) =>
-        items.flatMap((item) =>
-          item.user && item.body?.trim() && !['DISMISSED', 'PENDING'].includes(item.state ?? '')
-            ? [
-                {
-                  source: url + fragment + item.id,
-                  author: item.user.login,
-                  body: item.body,
-                  path: item.path,
-                  at: item.updated_at ?? item.submitted_at,
-                },
-              ]
-            : [],
-        );
-      return [...entries(reviews, '#pullrequestreview-'), ...entries(inline, '#discussion_r')];
-    },
-    isCollaborator: async (login) => {
-      try {
-        await github(repo, ['api', '--silent', endpoint + '/collaborators/' + encodeURIComponent(login)]);
-        return true;
-      } catch (error) {
-        if (/\bHTTP 404\b/.test(String(error))) return false;
-        throw error;
-      }
-    },
     assignmentEvents: async (n) => {
       const events = await list<{
         id: number;
@@ -155,7 +105,6 @@ export function makeHost(repo: string): Host {
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
     timeline: (n) => issueTimeline(repo, n),
-    closeIssue: (n) => mutate<Issue>('PATCH', '/issues/' + n, { state: 'closed' }),
     openBounties: () => bounties('open'),
     otherBounties: async (title) => {
       const recent = await get<Issue[]>(

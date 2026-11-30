@@ -8,14 +8,19 @@ import { useWorkbench } from './workbench';
 export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
   const { home, go, run, busy } = useWorkbench();
   const [unavailable, setUnavailable] = useState<ProjectSelection | null>(null);
+  const names = new Set<string>();
+  const duplicateNames = new Set<string>();
+  for (const { dirs } of home.teams) {
+    for (const dir of dirs) {
+      const name = base(dir);
+      if (names.has(name)) duplicateNames.add(name);
+      names.add(name);
+    }
+  }
   return (
     <>
       {home.teams.map(({ repo, dirs }) => (
         <section key={repo} aria-label={repo}>
-          <h2>
-            {dismiss && '团队 Wiki · '}
-            {repo}
-          </h2>
           <div className="choices">
             {(dirs.length ? dirs : [null]).map((dir) => {
               const current = home.team?.repo === repo && (home.project?.dir ?? null) === dir;
@@ -50,8 +55,9 @@ export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
                 >
                   <Icon name={dir ? 'folder' : 'book'} />
                   <span>
-                    <strong>{dir ? base(dir) : '管理团队知识库'}</strong>
-                    {dir && <small>{dismiss ? home.parentLabels[dir] : dir}</small>}
+                    <strong>{dir ? base(dir) : repo}</strong>
+                    <small>{dir ? '团队 Wiki · ' + repo : '尚未接入本地项目'}</small>
+                    {dir && duplicateNames.has(base(dir)) && <small>{home.parentLabels[dir]}</small>}
                   </span>
                   {current &&
                     (dismiss ? <Icon name="check" /> : <small className="current-project">当前</small>)}

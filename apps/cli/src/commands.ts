@@ -49,7 +49,7 @@ export const flagHelp: Record<Flag, string> = {
   json: '输出 JSON，错误写入 stderr',
   help: '显示帮助',
   version: '显示版本',
-  'update-cli': '更新团队固定的 CLI 安装包',
+  'update-cli': '将旧版接入说明迁移到正式发行版并移除团队安装包',
   'read-only': '仅安装 Skill 并同步知识',
   issue: '<编号>',
   revision: '<讨论版本>',
@@ -107,6 +107,37 @@ async function repo({ project, values }: Context) {
 }
 export const commands: Command[] = [
   {
+    name: 'review-skill enable',
+    description: '为当前团队启用自我改进检视Skill',
+    run: ({ project }) => workers.configureReviewSkill(project, true),
+  },
+  {
+    name: 'review-skill disable',
+    description: '关闭自我改进检视Skill',
+    run: ({ project }) => workers.configureReviewSkill(project, false),
+  },
+  {
+    name: 'review-skill sources',
+    description: '列出可用于检视 Skill 的 Wiki 条目',
+    run: ({ project }) => workers.reviewSkillSources(project),
+  },
+  {
+    name: 'review-skill generate',
+    description: '结合 Wiki 条目与历史代码 PR 生成候选，评测通过后向项目主仓提 PR',
+    run: ({ project }) => workers.generateReviewSkill(project),
+  },
+  {
+    name: 'review-skill status',
+    description: '查看评测进度、候选变更和发布正文',
+    run: ({ project }) => workers.reviewSkillStatus(project),
+  },
+  {
+    name: 'review-skill publish',
+    argument: '<候选编号>',
+    description: '重试向项目主仓提交已通过评测的候选',
+    run: ({ project, argument }) => workers.publishReviewSkill(project, argument),
+  },
+  {
     name: 'project join',
     argument: '<owner/repo>',
     flags: ['read-only'],
@@ -122,7 +153,7 @@ export const commands: Command[] = [
     name: 'wiki init',
     argument: '<owner/repo>',
     flags: ['update-cli'],
-    description: '初始化已有团队仓库或更新安装包',
+    description: '初始化团队仓库或迁移旧版接入说明',
     run: ({ argument, values }) => core.init(argument, values['update-cli']),
   },
   { name: 'wiki sync', description: '同步正式知识快照', run: ({ project }) => core.sync(project) },
@@ -234,6 +265,18 @@ export const commands: Command[] = [
         'send',
       );
       return { replied: number };
+    },
+  },
+  {
+    name: 'curator dream',
+    flags: ['repo'],
+    description: '运行一次 Dreaming，整理默认分支的知识库并查看运行结果',
+    async run(ctx) {
+      const repository = await repo(ctx);
+      const status = await workers.runCurator(repository, { once: true, kind: 'dreaming' });
+      if (status.running) return { repo: repository, requested: 'dreaming' };
+      if (status.lastError) throw Error(status.lastError);
+      return status;
     },
   },
   {

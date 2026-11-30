@@ -30,7 +30,6 @@ import {
   type Project,
 } from './local.js';
 
-import { installerFile, installerPrompt, writeInstaller } from './installer.js';
 import { desktopPrompt, onboardingOptions } from './onboarding.js';
 import { prepareMember } from './member-profile.js';
 
@@ -59,29 +58,23 @@ function onboardingBlock(readme: string) {
   return { prompt: second[1]!, start: start + from, length: fence.lastIndex - from };
 }
 
-export function memberPromptFromCache(repo: string, block = '', archiveBlob?: string) {
-  const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1];
+export function memberPromptFromCache(repo: string, block = '') {
+  const target =
+    /^superwiki project join (\S+) --json\r?$/m.exec(block)?.[1] ??
+    /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1];
   if (target?.toLowerCase() === repoURL(repo).toLowerCase()) {
-    const version = /^CLI 版本：(\S+)\s*$/m.exec(block)?.[1];
-    const blob = archiveBlob ?? /^安装包 Git blob：([a-f0-9]{40,64})\s*$/m.exec(block)?.[1];
-    if (version && blob) return installerPrompt(repo, version, blob);
-    const guide = /^官方安装说明：[ \t]*(https:\/\/\S+)\s*$/m.exec(block)?.[1];
-    if (guide) return memberPrompt(repo, guide);
+    const guide =
+      /^(?:若本机缺少支持 project join 的 CLI，请先按此指南安装：|官方安装说明：[ \t]*)(https:\/\/\S+)\s*$/m.exec(
+        block,
+      )?.[1];
+    return memberPrompt(repo, guide);
   }
   return memberPrompt(repo);
 }
 
 async function promptAtCommit(repo: string, checkout: string, commit: string): Promise<string> {
-  try {
-    const block = onboardingBlock(await git(checkout, ['show', commit + ':README.md']))?.prompt ?? '';
-    const blob = /^CLI 版本：/m.test(block)
-      ? await git(checkout, ['rev-parse', commit + ':' + installerFile])
-      : undefined;
-    return memberPromptFromCache(repo, block, blob);
-  } catch {
-    /* The team can edit its README or replace the onboarding section. */
-  }
-  return memberPrompt(repo);
+  const readme = await git(checkout, ['show', commit + ':README.md']).catch(() => '');
+  return memberPromptFromCache(repo, onboardingBlock(readme)?.prompt);
 }
 
 export async function projectPrompt(projectDir: string): Promise<string> {
@@ -123,36 +116,45 @@ export async function init(input: string, updateCli = false) {
       await git(dir, ['fetch', '--depth=1', 'origin', 'refs/heads/' + name]);
       await checkFormat(dir, 'FETCH_HEAD');
       await git(dir, ['cat-file', '-e', 'FETCH_HEAD:wiki/index.md']);
-      const published = await promptAtCommit(repo, dir, 'FETCH_HEAD');
-      if (!updateCli) return { branch: name, prompt: published };
+      if (!updateCli) return { branch: name, prompt: await promptAtCommit(repo, dir, 'FETCH_HEAD') };
       const readme = (
         await gitBytes(dir, ['show', 'FETCH_HEAD:README.md']).catch(() => Buffer.alloc(0))
       ).toString();
       const block = onboardingBlock(readme);
-      const pinned = /^安装包 Git blob：([a-f0-9]{40,64})$/m.exec(block?.prompt ?? '')?.[1];
-      if (!block || !pinned || !published.includes('安装包 Git blob：' + pinned))
+      const prompt = memberPrompt(repo);
+      if (block?.prompt.replaceAll('\r\n', '\n') === prompt) return { branch: name, prompt };
+      const pinned = /^安装包 Git blob：([a-f0-9]{40,64})\r?$/m.exec(block?.prompt ?? '')?.[1];
+      const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block?.prompt ?? '')?.[1];
+      if (!block || !pinned || target?.toLowerCase() !== url.toLowerCase())
         throw new Error('首页使用自定义安装说明，请维护者核对后更新。');
+      const installerFile = 'superwiki-cli.tgz';
       const previous = await git(dir, ['ls-tree', 'FETCH_HEAD', '--', installerFile]);
-      if (previous && previous !== '100644 blob ' + pinned + '\t' + installerFile)
+      if (previous !== '100644 blob ' + pinned + '\t' + installerFile)
         throw new Error('现有安装包与首页记录不一致，请维护者核对 ' + installerFile);
-      const prompt = await writeInstaller(dir, repo);
+      const release = await github('FangchengDou/superwiki', ['release', 'view', '--json', 'assets']);
+      const assets: { name: string; state: string }[] = JSON.parse(release).assets;
+      if (
+        !assets.some(
+          (asset) => /^superwiki-\d+\.\d+\.\d+\.tgz$/.test(asset.name) && asset.state === 'uploaded',
+        )
+      )
+        throw new Error('最新正式版尚无 CLI 安装包，已保留团队安装包和首页。');
       const eol = readme.includes('\r\n') ? '\r\n' : '\n';
       const updated =
         readme.slice(0, block.start) +
         onboardingOptions(prompt).replaceAll('\n', eol) +
         readme.slice(block.start + block.length);
-      if (updated === readme) return { branch: name, prompt };
       await git(dir, ['read-tree', 'FETCH_HEAD']);
       await git(dir, ['update-ref', 'HEAD', 'FETCH_HEAD']);
       await atomicWrite(pathJoin(dir, 'README.md'), updated);
-      await git(dir, ['add', '--force', '--', 'README.md', installerFile]);
+      await git(dir, ['update-index', '--force-remove', '--', installerFile]);
+      await git(dir, ['add', '--force', '--', 'README.md']);
       await commitIdentity(dir, await currentLogin());
-      await git(dir, ['commit', '-m', '更新成员 CLI 安装说明和团队安装包']);
+      await git(dir, ['commit', '-m', '迁移成员接入说明至官方发行版']);
       await git(dir, ['push', 'origin', 'HEAD:refs/heads/' + name]);
       return { branch: name, prompt };
     }
-    const customGuide = process.env.SUPERWIKI_INSTALL_URL;
-    const prompt = customGuide ? memberPrompt(repo, customGuide) : await writeInstaller(dir, repo);
+    const prompt = memberPrompt(repo, process.env.SUPERWIKI_INSTALL_URL || undefined);
     const name: string = details.defaultBranchRef?.name || 'main';
     await git(dir, ['check-ref-format', 'refs/heads/' + name]);
     await git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/' + name]);
@@ -164,17 +166,7 @@ export async function init(input: string, updateCli = false) {
         '\n',
     );
     await commitIdentity(dir, await currentLogin());
-    await git(dir, [
-      'add',
-      '--',
-      '.github',
-      'wiki',
-      'curator',
-      'templates',
-      'superwiki.json',
-      'README.md',
-      ...(customGuide ? [] : [installerFile]),
-    ]);
+    await git(dir, ['add', '--', '.github', 'wiki', 'curator', 'templates', 'superwiki.json', 'README.md']);
     await git(dir, ['commit', '-m', '初始化团队 Wiki']);
     await git(dir, ['push', 'origin', 'HEAD:refs/heads/' + name]);
     return { branch: name, prompt };

@@ -1,0 +1,13 @@
+type: object
+additionalProperties: false
+required: [parent, selected, selectedMeasurement, lastMeasurement, decision, feedback, round, accepted]
+properties:
+  organizerStatus: {enum: [null, created, no-change]}
+  parent: {type: string}
+  selected: {type: string}
+  selectedMeasurement: {type: [string, 'null']}
+  lastMeasurement: {type: [string, 'null']}
+  decision: {type: [string, 'null']}
+  feedback: {type: string}
+  round: {type: integer, minimum: 0}
+  accepted: {type: boolean}

@@ -2,7 +2,9 @@ import { macUpdates } from './mac-updates.js';
 import { app } from 'electron';
 import updaterPackage from 'electron-updater';
 import type { AppUpdater } from 'electron-updater';
-import type { DesktopUpdate } from '../shared.js';
+import type { DesktopUpdate, DesktopUpdateStatus } from '../shared.js';
+
+declare const SUPERWIKI_RELEASE_REPO: string;
 
 let updater: AppUpdater | undefined;
 let state: DesktopUpdate = { version: app.getVersion(), phase: 'idle' };
@@ -62,8 +64,19 @@ const windowsUpdates = {
   },
 };
 
+const platformUpdates = process.platform === 'darwin' ? macUpdates : windowsUpdates;
 export const desktopUpdates = {
-  ...(process.platform === 'darwin' ? macUpdates : windowsUpdates),
+  ...platformUpdates,
+  status(): DesktopUpdateStatus {
+    return (
+      platformUpdates.status() ?? {
+        version: app.getVersion(),
+        phase: 'unavailable',
+        reason: app.isPackaged ? '当前平台请手动更新' : '源码运行 · 请在安装版中检查更新',
+        releasesUrl: `https://github.com/${SUPERWIKI_RELEASE_REPO}/releases`,
+      }
+    );
+  },
   install: windowsUpdates.install,
   reveal: macUpdates.reveal,
 };

@@ -1,18 +1,20 @@
 import { basename } from 'node:path';
-import { app, dialog, Menu, nativeImage, Tray } from 'electron';
-import { configureMember } from '@superwiki/curator';
+import { app, dialog, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
+import { ensureToolPath } from './environment.js';
+import { findBinding } from '@superwiki/core';
+import {
+  configureMember,
+  configureReviewSkill,
+  memberStatus,
+  curatorStatus,
+  startCurator,
+  controlCurator,
+  setCuratorTask,
+} from '@superwiki/curator';
 import trayIcon from './superwiki-tray.png?inline';
 import trayIconRetina from './superwiki-tray@2x.png?inline';
 
-const active = new Map<string, string>();
-let tray: Tray | undefined;
-let menu: Menu;
-let pending = Promise.resolve();
 export const keepWindowInTray = process.platform === 'win32' || process.platform === 'darwin';
-
-export function hasAssistantTray() {
-  return Boolean(tray);
-}
 
 async function assistantTrayImage() {
   if (process.platform === 'win32') return app.getFileIcon(process.execPath, { size: 'small' });
@@ -23,59 +25,146 @@ async function assistantTrayImage() {
   return image;
 }
 
-export function updateAssistantTray(dir: string, repo: string, enabled: boolean, open: () => Promise<void>) {
-  if (enabled) active.set(dir, repo);
-  else active.delete(dir);
-  return refreshTray(open);
-}
+type Team = { repo: string; dirs: string[] };
 
-export function refreshTray(open: () => Promise<void>) {
-  pending = pending
-    .catch(() => {})
-    .then(async () => {
-      if (!keepWindowInTray && !active.size) {
-        tray?.destroy();
-        tray = undefined;
-        return;
+export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
+  let tray: Tray | undefined;
+  let contextMenu: Menu;
+  let signature = '';
+  let refreshing: Promise<void> | undefined;
+  let again = false;
+  let active = false;
+
+  function action(team: Team, fn: () => Promise<unknown>) {
+    return async () => {
+      try {
+        if (!teams().some((t) => t.repo === team.repo)) throw Error('该 Wiki 已从工作台移除');
+        await ensureToolPath();
+        await fn();
+      } catch (error) {
+        signature = '';
+        dialog.showErrorBox('助手操作失败', String(error));
+      } finally {
+        await refresh();
       }
-      if (!tray) {
-        tray = new Tray(await assistantTrayImage());
-        tray.setToolTip('SuperWiki');
-        tray.on('click', () => void open());
-        if (process.platform === 'darwin') {
-          // A permanently attached macOS menu consumes the primary click.
-          tray.on('right-click', () => tray?.popUpContextMenu(menu));
-        }
-      }
-      const projects = Array.from(active, ([dir, repo]) => ({ dir, repo, folder: basename(dir) }));
-      menu = Menu.buildFromTemplate([
-        { label: '打开 SuperWiki', click: () => void open() },
-        ...(projects.length ? [{ type: 'separator' as const }] : []),
-        ...projects.map((project) => {
-          const sameRepo = projects.filter(({ repo }) => repo === project.repo);
-          const sameFolder = sameRepo.filter(({ folder }) => folder === project.folder);
-          let name = project.repo;
-          if (sameRepo.length > 1) {
-            name += ' · ' + (sameFolder.length > 1 ? project.dir : project.folder);
-          }
-          return {
-            label: '关闭个人助手 · ' + name,
-            toolTip: project.dir,
-            click: async () => {
+    };
+  }
+  async function update() {
+    const rows = await Promise.all(
+      teams().map(async (team) => {
+        const state = await curatorStatus(team.repo);
+        const members = (
+          await Promise.all(
+            team.dirs.map(async (dir) => {
               try {
-                await configureMember(project.dir, false);
-                await updateAssistantTray(project.dir, project.repo, false, open);
-                if (!keepWindowInTray && !active.size) await open();
-              } catch (e) {
-                dialog.showErrorBox('助手未关闭', String(e));
+                const binding = await findBinding(dir);
+                if (!binding?.memberLogin || binding.repo !== team.repo) return;
+                return { dir, enabled: (await memberStatus(dir)).config.enabled };
+              } catch {
+                return;
               }
-            },
-          };
-        }),
-        { type: 'separator' },
-        { label: '退出', click: () => app.quit() },
-      ]);
-      if (process.platform !== 'darwin') tray.setContextMenu(menu);
+            }),
+          )
+        ).filter((member) => member !== undefined);
+        return {
+          team,
+          members,
+          running: state.running,
+          stopping: Boolean(state.stopping),
+          once: Boolean(state.scanningOnce),
+          tasks: state.tasks,
+        };
+      }),
+    );
+    active = rows.some((row) => row.running || row.members.some((member) => member.enabled));
+    const next = JSON.stringify(rows);
+    if (next === signature) return;
+    if (!keepWindowInTray && !rows.length) {
+      tray?.destroy();
+      tray = undefined;
+      signature = next;
+      return;
+    }
+    if (!tray) {
+      tray = new Tray(await assistantTrayImage());
+      tray.on('click', () => void open());
+      if (process.platform === 'darwin') tray.on('right-click', () => tray?.popUpContextMenu(contextMenu));
+    }
+    tray.setToolTip('SuperWiki 助手');
+    const menu: MenuItemConstructorOptions[] = [{ label: '打开 SuperWiki', click: () => void open() }];
+    for (const { team, members, running, stopping, once, tasks } of rows) {
+      menu.push({ type: 'separator' }, { label: team.repo, enabled: false });
+      for (const { dir, enabled } of members) {
+        const folder = basename(dir);
+        const suffix =
+          members.length > 1
+            ? ' · ' + (members.filter((m) => basename(m.dir) === folder).length > 1 ? dir : folder)
+            : '';
+        menu.push({
+          label: '个人助手' + suffix,
+          type: 'checkbox',
+          checked: enabled,
+          toolTip: dir,
+          click: action(team, async () => {
+            if (
+              !teams()
+                .find((t) => t.repo === team.repo)
+                ?.dirs.includes(dir) ||
+              (await findBinding(dir))?.repo !== team.repo
+            )
+              throw Error('本地目录的绑定已更改');
+            await configureMember(dir, !enabled);
+          }),
+        });
+      }
+      menu.push({
+        label: '团队助手 · ' + (stopping ? '正在停止' : running ? '运行中' : '已关闭'),
+        submenu: [
+          {
+            label: running ? '关闭团队助手' : '开启团队助手',
+            enabled: !stopping && !once && (running || Object.values(tasks).some(Boolean)),
+            click: action(team, async () => {
+              if (running) await controlCurator(team.repo, 'stop');
+              else await startCurator(team.repo);
+            }),
+          },
+          { type: 'separator' },
+          ...(['submission', 'dreaming', 'bounty', 'reviewSkill'] as const).map((kind) => ({
+            type: 'checkbox' as const,
+            label:
+              kind === 'reviewSkill'
+                ? '自动自我改进检视Skill'
+                : kind === 'submission'
+                  ? '自动归档投稿'
+                  : kind === 'dreaming'
+                    ? '自动整理 Wiki'
+                    : '自动跟进提问',
+            checked: tasks[kind],
+            click: action(team, async () => {
+              if (kind === 'reviewSkill')
+                await configureReviewSkill({ repo: team.repo, projectDir: team.dirs[0] }, !tasks[kind]);
+              else await setCuratorTask(team.repo, kind, !tasks[kind]);
+            }),
+          })),
+        ],
+      });
+    }
+    menu.push({ type: 'separator' }, { label: '退出', click: () => app.quit() });
+    contextMenu = Menu.buildFromTemplate(menu);
+    if (process.platform !== 'darwin') tray.setContextMenu(contextMenu);
+    signature = next;
+  }
+  function refresh(): Promise<void> {
+    again = true;
+    refreshing ??= (async () => {
+      do {
+        again = false;
+        await update();
+      } while (again);
+    })().finally(() => {
+      refreshing = undefined;
     });
-  return pending;
+    return refreshing;
+  }
+  return { refresh, active: () => active };
 }

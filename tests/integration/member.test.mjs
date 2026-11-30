@@ -153,7 +153,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     delete env.SUPERWIKI_INSTALL_URL;
     assert.equal((await call(a, 'wiki', 'init', repo)).prompt, initialized.prompt);
   });
-  await t.test('默认首页固定实际安装包，重复更新幂等', async () => {
+  await t.test('默认首页复用 CLI，旧 Wiki 显式迁移后移除匹配的安装包', async () => {
     const slug = 'example/installer';
     const remote = path.join(work, 'installer.git');
     await git(work, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -166,11 +166,10 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       'https://github.com/' + slug + '.git',
     );
     const created = await call(a, 'wiki', 'init', slug);
-    const blob = await git(remote, 'rev-parse', 'main:superwiki-cli.tgz');
     const head = await git(remote, 'rev-parse', 'main');
-    assert.ok(created.prompt.includes('/git/blobs/' + blob));
-    const version = await cmd(a, process.execPath, [cli, '--version']);
-    assert.ok(created.prompt.includes('CLI 版本：' + version));
+    assert.equal(await git(remote, 'ls-tree', 'main', '--', 'superwiki-cli.tgz'), '');
+    assert.doesNotMatch(created.prompt, /CLI 版本|Git blob|wiki sync/);
+    assert.match(created.prompt, /FangchengDou\/superwiki#安装/);
     assert.match(created.prompt, /^superwiki project join /m);
     assert.equal((await call(a, 'wiki', 'init', slug, '--update-cli')).prompt, created.prompt);
     assert.equal(await git(remote, 'rev-parse', 'main'), head);
@@ -179,7 +178,15 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.doesNotMatch(created.prompt, /桌面客户端/);
     const old = path.join(work, 'old-wiki');
     await git(work, 'clone', '-q', remote, old);
-    const oldBlock = created.prompt.replace('CLI 版本：' + version, 'CLI 版本：0.2.1');
+    await writeFile(path.join(old, 'superwiki-cli.tgz'), 'previous installer');
+    await git(old, 'add', '-f', '--', 'superwiki-cli.tgz');
+    const blob = await git(old, 'hash-object', 'superwiki-cli.tgz');
+    const oldBlock = [
+      '请将当前代码项目接入团队 Wiki。',
+      '团队知识库：https://github.com/' + slug,
+      'CLI 版本：0.2.1',
+      '安装包 Git blob：' + blob,
+    ].join('\n');
     await writeFile(
       path.join(old, 'README.md'),
       ['## 开始使用', '', '```text', oldBlock, '```', '', '## 团队备注', '保留此段'].join('\n'),
@@ -196,12 +203,22 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     );
     await git(old, 'push', '-q', 'origin', 'HEAD');
     const legacy = await call(a, 'wiki', 'init', slug);
-    for (const prompt of [legacy.prompt, legacy.desktopPrompt]) {
-      assert.match(prompt, /^superwiki join /m);
-      assert.match(prompt, /superwiki sync --json/);
-      assert.ok(prompt.includes(blob));
-    }
+    assert.equal(legacy.prompt, created.prompt);
+    assert.equal(await git(remote, 'rev-parse', 'main:superwiki-cli.tgz'), blob);
+    await assert.rejects(call(a, 'wiki', 'init', slug, '--update-cli'), /尚无 CLI 安装包/);
+    assert.ok((await git(remote, 'show', 'main:README.md')).includes(blob));
+    await writeFile(
+      env.GH_STATE,
+      JSON.stringify({
+        ...JSON.parse(await readFile(env.GH_STATE, 'utf8')),
+        releaseAssets: [{ name: 'superwiki-0.3.0.tgz', state: 'uploaded' }],
+      }),
+    );
     await call(a, 'wiki', 'init', slug, '--update-cli');
+    const migratedHead = await git(remote, 'rev-parse', 'main');
+    assert.equal(await git(remote, 'ls-tree', 'main', '--', 'superwiki-cli.tgz'), '');
+    await call(a, 'wiki', 'init', slug, '--update-cli');
+    assert.equal(await git(remote, 'rev-parse', 'main'), migratedHead);
     const migrated = await git(remote, 'show', 'main:README.md');
     assert.ok(migrated.includes(created.desktopPrompt));
     assert.ok(migrated.endsWith('## 团队备注\n保留此段'));

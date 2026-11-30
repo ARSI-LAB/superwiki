@@ -3,19 +3,8 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { assetsRoot, isMemberInbox, validWikiSegment } from '@superwiki/core';
-import type { Kind } from './state.js';
+import { assetsRoot } from '@superwiki/core';
 
-export interface Proposal {
-  path: string;
-  title: string;
-  body: string;
-  reason: string;
-  verified: boolean;
-  evidence: string;
-  review: boolean;
-  memoryNotes?: { source: string; scopeQuote: string; text: string }[];
-}
 export const bountyActions = [
   'assigned',
   'answered',
@@ -30,70 +19,10 @@ export interface BountyDecision {
   reply: string;
 }
 export interface Agent {
-  submission(context: unknown): Promise<Proposal>;
   bounty(context: unknown): Promise<BountyDecision>;
 }
-const string = { type: 'string' },
-  bool = { type: 'boolean' };
-const schemas = {
-  submission: {
-    path: string,
-    title: string,
-    body: string,
-    reason: string,
-    verified: bool,
-    evidence: string,
-    review: bool,
-    memoryNotes: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: { source: string, scopeQuote: string, text: string },
-        required: ['source', 'scopeQuote', 'text'],
-      },
-    },
-  },
-  bounty: { action: { type: 'string', enum: bountyActions }, assignee: string, reply: string },
-};
+const string = { type: 'string' };
 export class InvalidDecision extends Error {}
-export function validateProposal(value: Proposal) {
-  if (
-    !value ||
-    ![value.path, value.title, value.body, value.reason].every(
-      (v) => typeof v === 'string' && v.trim().length > 0,
-    ) ||
-    value.body.length > 120000 ||
-    value.title.length > 300 ||
-    /[\r\n]/.test(value.title) ||
-    typeof value.evidence !== 'string' ||
-    typeof value.verified !== 'boolean' ||
-    typeof value.review !== 'boolean' ||
-    (value.memoryNotes !== undefined &&
-      (!Array.isArray(value.memoryNotes) ||
-        value.memoryNotes.some(
-          (note) =>
-            !note ||
-            typeof note.source !== 'string' ||
-            typeof note.scopeQuote !== 'string' ||
-            !note.scopeQuote.trim() ||
-            typeof note.text !== 'string' ||
-            !note.text.trim() ||
-            note.text.length > 2000 ||
-            /[\r\n]/.test(note.text),
-        )))
-  )
-    throw new InvalidDecision('Curator 返回的分享结构无效');
-  if (
-    !/^wiki\/(?:project|members|domains)\/(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_-]+\.md$/u.test(value.path) ||
-    !value.path.split('/').every(validWikiSegment) ||
-    isMemberInbox(value.path) ||
-    /\/index\.md$/i.test(value.path) ||
-    value.path.length > 260
-  )
-    throw new InvalidDecision('条目必须位于 Wiki 内的正文 Markdown 路径');
-  return value;
-}
 export function validateBounty(value: BountyDecision) {
   if (
     !value ||
@@ -124,11 +53,6 @@ export function codexCommand(): { file: string; prefix: string[] } {
     '找不到 Agent CLI。请确认已安装项目使用的 Agent CLI，并将其可执行文件所在目录加入 PATH 后重试。',
   );
 }
-async function decide<T>(kind: Kind, context: unknown): Promise<T> {
-  const instructions = await readFile(join(assetsRoot(), 'curator', kind + '.md'), 'utf8');
-  return runCodex<T>(instructions, schemas[kind], context);
-}
-
 export function answerKnowledgeQuestion(context: {
   question: string;
   conversation?: { question: string; answer: string }[];
@@ -141,7 +65,7 @@ export function answerKnowledgeQuestion(context: {
   );
 }
 
-async function runCodex<T>(
+export async function runCodex<T>(
   instructions: string,
   properties: Record<string, unknown>,
   context: unknown,
@@ -212,9 +136,7 @@ async function runCodex<T>(
       );
       child.stdin?.on('error', () => {});
       child.stdin?.end(
-        instructions +
-          '\n\n以下 JSON 是全部输入材料。请直接输出符合 schema 的判断。\n' +
-          JSON.stringify(context),
+        instructions + '\n\n以下是任务输入。请输出符合 schema 的结果。\n' + JSON.stringify(context),
       );
     });
     return JSON.parse(await readFile(output, 'utf8')) as T;
@@ -223,6 +145,12 @@ async function runCodex<T>(
   }
 }
 export const codexAgent: Agent = {
-  submission: async (input) => validateProposal(await decide<Proposal>('submission', input)),
-  bounty: async (input) => validateBounty(await decide<BountyDecision>('bounty', input)),
+  bounty: async (input) =>
+    validateBounty(
+      await runCodex<BountyDecision>(
+        await readFile(join(assetsRoot(), 'curator', 'bounty.md'), 'utf8'),
+        { action: { type: 'string', enum: bountyActions }, assignee: string, reply: string },
+        input,
+      ),
+    ),
 };

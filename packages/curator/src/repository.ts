@@ -1,18 +1,7 @@
 import { mkdir, access } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import {
-  git,
-  gitBytes,
-  readGitBlobs,
-  isMemberInbox,
-  memberInbox,
-  validWikiSegment,
-  writeGitTree,
-  type TreeEdit,
-} from '@superwiki/core';
+import { git, gitBytes, readGitBlobs, isMemberInbox, memberInbox, validWikiSegment } from '@superwiki/core';
 import type { Meta, Pull } from './github.js';
-import { InvalidDecision, type Proposal } from './agent.js';
-import { memoryPath } from './memory.js';
 
 const shaPattern = /^[a-f0-9]{40,64}$/;
 export function checkSha(s: string) {
@@ -106,208 +95,43 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
   }
   return { pages, paths, omitted: entries.length - Object.keys(pages).length };
 }
-interface Original {
-  head: string;
-  path: string;
-  body: string;
-  parent: string;
-  files: { path: string; mode: string; oid: string }[];
-  skill: boolean;
-  references: Record<string, string>;
-  unreadAttachments: number;
-}
-export async function rawDraft(dir: string, pr: Pull, base: string): Promise<Original | undefined> {
+/** Check the final PR diff against its common ancestor, including author amendments. */
+export async function archivePath(dir: string, pr: Pull, base: string) {
   const head = checkSha(pr.head.sha);
-  const parents = (await git(dir, ['rev-list', '--parents', '-n', '1', head])).split(' ');
-  if (parents.length !== 2) return;
-  const parent = parents[1];
-  try {
-    await git(dir, ['merge-base', '--is-ancestor', parent, base]);
-  } catch {
-    return;
-  }
+  const parent = checkSha(await git(dir, ['merge-base', base, head]));
   const [, login, id] = pr.head.ref.split('/');
   const root = memberInbox(login) + '/' + id;
-  const changes = (
-    await git(dir, ['diff-tree', '--no-renames', '-r', '--no-commit-id', '--name-status', '-z', parent, head])
-  ).split('\0');
+  const changes = (await git(dir, ['diff', '--no-renames', '--name-status', '-z', parent, head])).split('\0');
   changes.pop();
-  const files: Original['files'] = [];
-  const names = changes.filter((_, i) => i % 2 === 1);
-  if (!names.length || changes.some((value, i) => i % 2 === 0 && value !== 'A')) return;
-  const skill = names.every((path) => path.startsWith(root + '/'));
-  const path = skill ? root + '/SKILL.md' : names[0];
-  if (skill) {
-    if (!names.includes(path) || (await git(dir, ['ls-tree', parent, '--', root]))) return;
-  } else if (names.length !== 1 || path !== root + '.md') return;
-  const entries = (await git(dir, ['ls-tree', '-rzl', head, '--', skill ? root : path]))
+  const paths = changes.filter((_, i) => i % 2 === 1);
+  if (!paths.length || changes.some((v, i) => i % 2 === 0 && v !== 'A')) return;
+  const bundle = paths.every((path) => path.startsWith(root + '/'));
+  const entry = bundle ? root + '/SKILL.md' : root + '.md';
+  if (!paths.includes(entry) || (!bundle && paths.length !== 1)) return;
+  if (await git(dir, ['ls-tree', base, '--', root, root + '.md'])) return;
+  const files = (await git(dir, ['ls-tree', '-rzl', head, '--', bundle ? root : entry]))
     .split('\0')
     .filter(Boolean);
-  const unique = new Set<string>();
-  const references: Record<string, string> = Object.create(null);
-  let unreadAttachments = 0;
-  let remaining = 420000;
-  for (const item of entries) {
-    const match = /^(100644|100755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/s.exec(item);
-    if (!match || !match[4].split('/').every(validWikiSegment)) return;
-    const key = match[4].normalize('NFC').toLowerCase();
-    if (unique.has(key)) return;
-    unique.add(key);
-    if (match[4] === path && Number(match[3]) > 120000) return;
-    files.push({ path: match[4], mode: match[1], oid: match[2] });
-    if (match[4] !== path) {
-      const size = Number(match[3]);
-      if (match[4].endsWith('.md') && match[1] === '100644' && size <= 150000 && size <= remaining) {
-        const data = await gitBytes(dir, ['cat-file', 'blob', match[2]]);
-        try {
-          references[posix.relative(root, match[4])] = new TextDecoder('utf-8', { fatal: true }).decode(data);
-          remaining -= size;
-          continue;
-        } catch {
-          /* Keep the original bytes for maintainer review. */
-        }
-      }
-      unreadAttachments++;
+  const seen = new Map<string, string>();
+  for (const file of files) {
+    const match = /^(100644|100755) blob [a-f0-9]+ +(\d+)\t(.+)$/s.exec(file);
+    if (!match || (match[3] === entry && Number(match[2]) > 120000)) return;
+    let prefix = '';
+    for (const segment of match[3].split('/')) {
+      if (!validWikiSegment(segment)) return;
+      prefix += '/' + segment;
+      const key = prefix.normalize('NFC').toLowerCase();
+      if (seen.has(key) && seen.get(key) !== prefix) return;
+      seen.set(key, prefix);
     }
   }
-  if (!files.length) return;
-  const entry = files.find((file) => file.path === path);
-  if (!entry) return;
-  const bytes = await gitBytes(dir, ['cat-file', 'blob', entry.oid]);
   try {
-    return {
-      head,
-      path,
-      body: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-      parent,
-      files,
-      skill,
-      references,
-      unreadAttachments,
-    };
+    const body = new TextDecoder('utf-8', { fatal: true }).decode(
+      await gitBytes(dir, ['show', head + ':' + entry]),
+    );
+    if (!body.trim() || body.includes('\0')) return;
   } catch {
     return;
   }
-}
-export async function wikiTree(dir: string, base: string) {
-  return git(dir, ['rev-parse', checkSha(base) + ':wiki']);
-}
-export function reviewReason(proposal: Proposal, original: string, wiki: Record<string, string>) {
-  if (proposal.review) return proposal.reason;
-  if (!proposal.verified) return '分享缺少已验证的观察。';
-  const evidence = proposal.evidence.trim().replace(/\s+/g, ' ');
-  if (evidence.length < 6 || !original.replace(/\s+/g, ' ').includes(evidence))
-    return '整理结果引用的验证观察未能在原稿中核实。';
-  if (!proposal.path.startsWith('wiki/domains/')) return '项目规则和成员记录需要审阅确认。';
-  if (Object.hasOwn(wiki, proposal.path)) return '这次分享改动已有正式条目，请核对更正范围。';
-  if (
-    /(?:建议归类|建议位置|suggested (?:path|category))[^#]{0,200}wiki\/(?:project|members)\//i.test(original)
-  )
-    return '原稿建议收录到项目或成员知识，需核对归类。';
-  if (
-    /(?:全体成员|所有成员|团队成员|全团队|本项目|团队统一).{0,28}(?:必须|一律|不得|强制)|(?:all (?:team )?members|every contributor).{0,28}(?:must|required)/i.test(
-      original + '\n' + proposal.body,
-    )
-  )
-    return '原稿或整理后的正文包含对项目成员的强制性约定。';
-}
-export async function prepareCommit(
-  dir: string,
-  actor: string,
-  pr: Pull,
-  original: Original,
-  p: Proposal,
-  wiki: WikiContext,
-  source: string,
-  proposedMemory?: string,
-) {
-  const sourceLine = '来源：' + pr.html_url;
-  const title = p.title.replace(/[\[\]\\]/g, ' ').trim();
-  const skillEntry = p.path.endsWith('/SKILL.md');
-  const body = original.skill ? original.body : p.body;
-  const entryBody =
-    (skillEntry || /^#\s/m.test(body) ? body.trimEnd() : '# ' + p.title + '\n\n' + body.trim()) +
-    '\n\n' +
-    sourceLine +
-    '\n';
-  const files: Record<string, string> = { [p.path]: entryBody };
-  if (proposedMemory !== undefined) {
-    const parent = await git(dir, ['ls-tree', original.head, '--', 'curator']);
-    if (parent && !parent.startsWith('040000 tree '))
-      throw new InvalidDecision('curator 路径已被其他文件占用。');
-    files[memoryPath] = proposedMemory;
-  }
-  function link(index: string, destination: string, label: string) {
-    const relative = posix.relative(posix.dirname(index), destination);
-    if (wiki.paths.has(index) && !Object.hasOwn(wiki.pages, index))
-      throw new InvalidDecision('索引无法完整读取，请核对 ' + index);
-    const current = files[index] ?? wiki.pages[index] ?? '# ' + posix.basename(posix.dirname(index)) + '\n';
-    if (!current.includes('](' + relative + ')'))
-      files[index] = current.trimEnd() + '\n\n- [' + label + '](' + relative + ')\n';
-  }
-  function linkEntry(directory: string, path: string, label: string) {
-    for (;;) {
-      const index = directory + '/index.md';
-      link(index, path, label);
-      if (directory === 'wiki') break;
-      path = index;
-      label = posix.basename(directory);
-      directory = posix.dirname(directory);
-    }
-  }
-  const directory = posix.dirname(skillEntry ? posix.dirname(p.path) : p.path);
-  linkEntry(directory, p.path, title);
-  if (p.path.startsWith('wiki/members/')) {
-    const marker = memberInbox(p.path.split('/')[2]) + '/.gitkeep';
-    if (!(await git(dir, ['ls-tree', original.head, '--', marker]))) files[marker] = '';
-  }
-  // Construct exactly the reviewed tree in a private index. No filters, hooks or code in
-  // the submitted branch are executed, and no member workspace is modified.
-  const edits: TreeEdit[] = [];
-  for (const file of original.files) {
-    edits.push({ path: file.path, remove: true });
-    if (original.skill && file.path !== original.path) {
-      const path = posix.join(posix.dirname(p.path), posix.relative(posix.dirname(original.path), file.path));
-      edits.push({ path, mode: file.mode, oid: file.oid });
-    }
-  }
-  for (const [path, body] of Object.entries(files)) edits.push({ path, mode: '100644', body });
-  const expected = new Set(edits.map((edit) => edit.path));
-  const tree = await writeGitTree(dir, original.head, edits);
-  const sha = checkSha(
-    await git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', pr.head.sha], {
-      env: {
-        GIT_AUTHOR_NAME: actor,
-        GIT_AUTHOR_EMAIL: actor + '@users.noreply.github.com',
-        GIT_COMMITTER_NAME: actor,
-        GIT_COMMITTER_EMAIL: actor + '@users.noreply.github.com',
-      },
-      input:
-        '整理分享 #' +
-        pr.number +
-        '：' +
-        title +
-        '\n\nSuperWiki-Curator: v1\nSuperWiki-Input: ' +
-        source +
-        '\n',
-    }),
-  );
-  const diff = (
-    await git(dir, [
-      'diff-tree',
-      '--no-renames',
-      '--no-commit-id',
-      '-r',
-      '--name-only',
-      '-z',
-      original.head,
-      sha,
-    ])
-  )
-    .split('\0')
-    .filter(Boolean);
-
-  if (diff.length !== expected.size || !diff.every((x) => expected.has(x)))
-    throw new Error('整理结果的 Git 差异超出了已审阅文件');
-  return sha;
+  return entry;
 }

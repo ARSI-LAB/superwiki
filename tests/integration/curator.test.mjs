@@ -2,17 +2,18 @@ import { installGh } from './fixtures/install-gh.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { devNull, tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { processItem, signed } from '../../packages/curator/dist/index.js';
 
-const slug = 'demo/knowledge';
-// This suite runs in its own test process. All remotes are temporary local repositories.
-process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+// This test process only pushes to temporary bare repositories, including through Curator.
+process.env.GIT_CONFIG_GLOBAL = devNull;
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_ALLOW_PROTOCOL = 'file';
+
+const slug = 'demo/knowledge';
 const handbook = await readFile(
   new URL('../../assets/wiki-template/curator/memory.md', import.meta.url),
   'utf8',
@@ -218,28 +219,12 @@ test('从同一个分享 PR 合并，在合并后、回执前中断也只留一�
     processItem(slug, 'submission', 5, f.opts),
     processItem(slug, 'submission', 5, f.opts),
   ]);
-  assert.equal(f.state.proposalCount, 1);
+  assert.equal(f.state.proposalCount, 0);
   assert.equal(f.comments.length, 1);
   assert.equal(r1.entryUrl, r2.entryUrl);
-  assert.ok(r1.entryUrl.includes(f.state.mergeSha));
-  assert.match(g(f.repo, ['show', head + ':wiki/members/demo/inbox/abc.md']), /原检查点/);
-  assert.equal(g(f.repo, ['ls-tree', 'main', '--', 'wiki/members/demo/inbox/abc.md']), '');
-  assert.match(g(f.repo, ['show', 'main:wiki/domains/experiments/resume-run.md']), /\/pull\/5/);
-  assert.match(g(f.repo, ['show', 'main:wiki/domains/index.md']), /\(experiments\/index.md\)/);
-  assert.match(g(f.repo, ['show', 'main:wiki/domains/experiments/index.md']), /\(resume-run.md\)/);
-});
-test('项目规则必须留在原 PR 等待维护者；重复投递不重复写评论', async (t) => {
-  const f = await fixture(t);
-  const old = f.agent.submission;
-  f.agent.submission = async () => ({ ...(await old()), path: 'wiki/project/rules.md' });
-  const r = await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(r.status, 'review');
-  assert.equal(f.state.merged, false);
-  assert.deepEqual(f.labels, ['superwiki-review']);
-  assert.equal(g(f.repo, ['show', 'main:wiki/project/rules.md']), '# 既有规则');
-  assert.match(g(f.repo, ['show', f.branch + ':wiki/project/rules.md']), /\/pull\/5/);
-  await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(f.comments.length, 1);
+  assert.ok(r1.entryUrl.endsWith(f.state.mergeSha + '/wiki/members/demo/inbox/abc.md'));
+  assert.equal(g(f.repo, ['rev-parse', head + '^{tree}']), g(f.repo, ['rev-parse', 'main^{tree}']));
+  assert.equal((await f.host.pull()).head.sha, head);
 });
 test('额外代码变更、分支路径或分享文件类型会进入人工审阅，不触发 Agent 和合并', async (t) => {
   const f = await fixture(t);
@@ -268,7 +253,7 @@ test('没有匹配负责人时显示未分派，已有负责人时保留人工�
   assert.match(claimed.summary, /负责人：@volunteer/);
   assert.deepEqual(f.assignments, []);
 });
-test('每位当前负责人在最近一次分派后回复才关闭，同账号助手回执不算回复', async (t) => {
+test('回复进度保持可跟进，由提问者或维护者确认关闭', async (t) => {
   const f = await fixture(t);
   const [a, b] = await Promise.all([
     processItem(slug, 'bounty', 6, f.opts),
@@ -293,25 +278,9 @@ test('每位当前负责人在最近一次分派后回复才关闭，同账号�
   f.host.timeline = async () => events;
   assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'assigned');
   events.push({ event: 'commented', user: { login: 'demo' }, body: '收到。' });
-  const closed = await processItem(slug, 'bounty', 6, f.opts);
-  assert.equal(closed.status, 'closed');
-  assert.equal(f.issue.state, 'closed');
-  assert.deepEqual(await processItem(slug, 'bounty', 6, f.opts), closed);
-});
-test('关闭前新增负责人会阻止关闭；移除该负责人后只核对剩余成员', async (t) => {
-  const f = await fixture(t);
-  await f.host.assign(6, 'demo');
-  await f.host.comment(6, '收到');
-  const timeline = f.host.timeline;
-  let reads = 0;
-  f.host.timeline = async () => {
-    const events = await timeline();
-    if (++reads === 2) await f.host.assign(6, 'new-owner');
-    return events;
-  };
-  assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'changed');
+  assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'assigned');
   assert.equal(f.issue.state, 'open');
-  f.issue.assignees = [{ login: 'demo' }];
+  f.issue.state = 'closed';
   assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'closed');
 });
 test('Webhook 用原始 payload 做固定长度签名检查', () => {
@@ -321,22 +290,6 @@ test('Webhook 用原始 payload 做固定长度签名检查', () => {
   assert.equal(signed('key', Buffer.from('{}'), sig), false);
   assert.equal(signed('key', body, 'sha256='), false);
   assert.equal(signed('', body, sig), false);
-});
-test('Agent 审阅期间发生正式知识变更，保留原 PR 并阻止自动合并', async (t) => {
-  const f = await fixture(t);
-  const old = f.agent.submission;
-  f.agent.submission = async () => {
-    g(f.work, ['switch', 'main']);
-    await writeFile(join(f.work, 'wiki', 'project', 'rules.md'), '# 人工添加的新规则\n');
-    g(f.work, ['add', '.']);
-    g(f.work, ['commit', '-m', '更新规则']);
-    g(f.work, ['push', 'origin', 'main']);
-    return old();
-  };
-  const r = await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(r.status, 'review');
-  assert.equal(f.state.merged, false);
-  assert.deepEqual(f.labels, ['superwiki-review']);
 });
 test('GitHub 签收并落库后网络中断，下轮通过远端回执重建结果', async (t) => {
   const f = await fixture(t);
@@ -416,39 +369,6 @@ test('Wiki 内有二进制附件时只检索 Markdown 并保留附件', async (t
   const before = g(f.repo, ['rev-parse', 'main:wiki/chart.png']);
   assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
   assert.equal(g(f.repo, ['rev-parse', 'main:wiki/chart.png']), before);
-});
-test('大条目未能纳入模型上下文时防止自动合并、持久记录人工下一步', async (t) => {
-  const f = await fixture(t, (work) =>
-    writeFile(join(work, 'wiki', 'domains', 'archive.md'), '资料。'.repeat(20000)),
-  );
-  const before = g(f.repo, ['rev-parse', 'main:wiki/domains/archive.md']);
-  const r = await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(r.status, 'review');
-  assert.match(r.summary, /未纳入/);
-  assert.equal(g(f.repo, ['rev-parse', f.branch + ':wiki/domains/archive.md']), before);
-  await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(f.state.proposalCount, 1);
-});
-test('自动整理未看到目标旧正文时不覆盖它，保留作者首个提交', async (t) => {
-  const f = await fixture(t, (work) =>
-    writeFile(join(work, 'wiki', 'domains', 'archive.md'), '旧结论。'.repeat(20000)),
-  );
-  const before = (await f.host.pull()).head.sha;
-  const old = f.agent.submission;
-  f.agent.submission = async () => ({ ...(await old()), path: 'wiki/domains/archive.md' });
-  const r = await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(r.status, 'review');
-  assert.equal((await f.host.pull()).head.sha, before);
-  assert.match(r.summary, /无法完整读取/);
-});
-test('模型声称已经验证但未能引用原稿中的依据，交由维护者确认', async (t) => {
-  const f = await fixture(t);
-  const old = f.agent.submission;
-  f.agent.submission = async () => ({ ...(await old()), evidence: '原稿没有提到的论证' });
-  const r = await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(r.status, 'review');
-  assert.match(r.summary, /验证观察未能在原稿中核实/);
-  assert.equal(f.state.merged, false);
 });
 test('提交来自另一仓库时跳过；GitHub 标记 blocked 的同仓提交也不自动合并', async (t) => {
   const f = await fixture(t);
@@ -532,7 +452,12 @@ test('签名 Webhook 把同仓 Issue 和 PR 交给公共处理入口', async () 
   const { Readable } = await import('node:stream');
   const { webhook } = await import('../../packages/curator/dist/index.js');
   const events = [];
-  const server = webhook(slug, 'test-key', (kind, n) => events.push([kind, n]));
+  let reviewTriggers = 0;
+  const codeRepo = { full_name: 'team/code', default_branch: 'main' };
+  const server = webhook(slug, 'test-key', (kind, n) => events.push([kind, n]), undefined, {
+    target: async () => codeRepo.full_name,
+    trigger: () => reviewTriggers++,
+  });
   const send = async (event, payload, badSignature = false) => {
     const body = Buffer.from(JSON.stringify(payload));
     const req = Readable.from([body]);
@@ -568,96 +493,35 @@ test('签名 Webhook 把同仓 Issue 和 PR 交给公共处理入口', async () 
     404,
   );
   assert.equal(await send('issues', { repository, issue: { number: 6 } }, true), 401);
+  const push = { repository: { ...repository, default_branch: 'main' }, ref: 'refs/heads/main' };
+  const merged = { repository: codeRepo, action: 'closed', pull_request: { number: 8, merged: true } };
+  assert.equal(await send('push', push), 202);
+  assert.equal(await send('pull_request', merged), 202);
+  assert.equal(await send('pull_request', merged, true), 401);
+  await send('push', { ...push, ref: 'refs/heads/topic' });
+  await send('push', { ...push, deleted: true });
+  await send('pull_request', { ...merged, pull_request: { ...merged.pull_request, merged: false } });
+  await send('pull_request', {
+    ...merged,
+    pull_request: { ...merged.pull_request, head: { repo: codeRepo, ref: 'arsi/update-pr-review-skill' } },
+  });
+  const forkPull = {
+    ...merged.pull_request,
+    head: { ref: 'arsi/update-pr-review-skill', repo: { full_name: 'member/renamed' } },
+  };
+  await send('pull_request', {
+    ...merged,
+    pull_request: { ...forkPull, body: '<!-- superwiki:review-skill -->' },
+  });
+  assert.equal(reviewTriggers, 2);
+  await send('pull_request', { ...merged, pull_request: forkPull });
+  assert.equal(reviewTriggers, 3);
   assert.deepEqual(events, [
     ['bounty', 6],
     ['submission', 5],
     ['submission', 5],
     ['submission', 5],
   ]);
-});
-
-test('成员 inbox 的经验收录至个人目录，同时保留其他待整理分享且不索引', async (t) => {
-  const inbox = 'wiki/members/demo/inbox';
-  const f = await fixture(
-    t,
-    async (work) => {
-      await mkdir(join(work, inbox), { recursive: true });
-      await writeFile(join(work, inbox, 'other.md'), '# Pending personal observation');
-    },
-    (work) => writeFile(join(work, inbox, 'abc.md'), '# 恢复实验\n原检查点验证通过。'),
-  );
-  const decide = f.agent.submission;
-  f.agent.submission = async (context) => {
-    assert.equal(context.wiki[inbox + '/other.md'], undefined);
-    assert.equal(context.submittedPath, inbox + '/abc.md');
-    return { ...(await decide()), path: 'wiki/members/demo/environment.md' };
-  };
-  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
-  const show = (file) => g(f.repo, ['show', f.branch + ':' + file]);
-  assert.match(show('wiki/members/index.md'), /demo\/index.md/);
-  assert.match(show('wiki/members/demo/index.md'), /environment.md/);
-  assert.doesNotMatch(show('wiki/members/demo/index.md'), /inbox/);
-  assert.equal(show(inbox + '/other.md'), '# Pending personal observation');
-  assert.equal(g(f.repo, ['ls-tree', f.branch, '--', inbox + '/abc.md']), '');
-});
-
-test('完整 Skill 保存 frontmatter、二进制附件、脚本模式并链接领域入口', async (t) => {
-  const inbox = 'wiki/members/demo/inbox/abc';
-  const skill = 'wiki/domains/experiments/resume-run';
-  const body = '---\nname: resume-run\ndescription: Resume an interrupted run.\n---\n# Resume\n';
-  const f = await fixture(t, undefined, async (work) => {
-    await mkdir(join(work, inbox, 'assets'), { recursive: true });
-    await writeFile(join(work, inbox, 'SKILL.md'), body);
-    await writeFile(join(work, inbox, 'assets/data.bin'), Buffer.from([0, 1, 255]));
-    await writeFile(join(work, inbox, 'check.sh'), 'exit 0\n', { mode: 0o755 });
-  });
-  const original = (await f.host.pull()).head.sha;
-  const decide = f.agent.submission;
-  f.agent.submission = async (ctx) => {
-    assert.equal(ctx.skillFiles.length, 3);
-    return { ...(await decide()), path: skill + '/SKILL.md' };
-  };
-  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
-  assert.ok(g(f.repo, ['show', f.branch + ':' + skill + '/SKILL.md']).startsWith(body));
-  for (const file of ['check.sh', 'assets/data.bin']) {
-    assert.equal(
-      g(f.repo, ['ls-tree', original, '--', inbox + '/' + file]).split('\t')[0],
-      g(f.repo, ['ls-tree', f.branch, '--', skill + '/' + file]).split('\t')[0],
-    );
-  }
-  assert.match(g(f.repo, ['show', f.branch + ':wiki/domains/experiments/index.md']), /resume-run\/SKILL.md/);
-  assert.equal(g(f.repo, ['ls-tree', f.branch, '--', inbox]), '');
-});
-
-test('经验可以整理成可从领域索引发现的 Skill', async (t) => {
-  const f = await fixture(t);
-  const decide = f.agent.submission;
-  const skill = 'wiki/domains/experiments/resume-run/SKILL.md';
-  f.agent.submission = async () => ({
-    ...(await decide()),
-    path: skill,
-    body: '---\nname: resume-run\ndescription: Resume an interrupted run.\n---\n\n# Resume\n\nVerify the checkpoint.',
-  });
-  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
-  assert.match(g(f.repo, ['show', 'main:' + skill]), /^---\nname: resume-run/);
-  assert.match(g(f.repo, ['show', 'main:wiki/domains/experiments/index.md']), /resume-run\/SKILL.md/);
-});
-
-test('Curator 将成员无法同步的正式路径留给维护者，保留分享的原文', async (t) => {
-  for (const path of ['wiki/domains/CON/note.md', 'wiki/domains/Storage/note.md']) {
-    await t.test(path, async (t) => {
-      const f = await fixture(t, async (work) => {
-        await mkdir(join(work, 'wiki/domains/storage'));
-        await writeFile(join(work, 'wiki/domains/storage/other.md'), '# Existing entry');
-      });
-      const original = (await f.host.pull()).head.sha;
-      const decide = f.agent.submission;
-      f.agent.submission = async () => ({ ...(await decide()), path });
-      assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
-      assert.equal(f.state.merged, false);
-      assert.equal((await f.host.pull()).head.sha, original);
-    });
-  }
 });
 
 test('普通 PR 即使采用分享分支名，也须有分享标签才进入 Curator', async (t) => {
@@ -671,223 +535,79 @@ test('普通 PR 即使采用分享分支名，也须有分享标签才进入 Cur
   assert.equal(f.state.merged, false);
 });
 
-test('只读协作者纠正分类后在原 PR 提议记忆，人工修改合并后新 Curator 在其他任务读到最终版本', async (t) => {
-  const f = await fixture(t);
-  // Exercise GitHub's collaborator endpoint with a read-only collaborator and a public visitor.
-  const bin = join(f.temp, 'bin');
-  await mkdir(bin);
-  await installGh(
-    bin,
-    `
-    import assert from 'node:assert/strict';
-    const [command, flag, path] = process.argv.slice(2);
-    assert.equal(command, 'api');
-    assert.equal(flag, '--silent');
-    if (path === 'repos/demo/knowledge/collaborators/visitor') {
-      console.error('gh: Not Found (HTTP 404)');
-      process.exit(1);
-    }
-    assert.equal(path, 'repos/demo/knowledge/collaborators/reader');
-  `,
-  );
-  const previousPath = process.env.PATH;
-  process.env.PATH = bin + delimiter + previousPath;
-  t.after(() => {
-    process.env.PATH = previousPath;
+test('修正后的最终材料可归档；最新 Wiki 的其他修改和完整 Skill 原样保留', async (t) => {
+  const root = 'wiki/members/demo/inbox/abc';
+  const f = await fixture(t, undefined, async (work) => {
+    await mkdir(join(work, root), { recursive: true });
+    await writeFile(join(work, root, 'SKILL.md'), '# Skill');
+    await writeFile(join(work, root, 'data.bin'), Buffer.from([0, 255, 1]));
   });
-  const { makeHost } = await import('../../packages/curator/dist/github.js');
-  f.host.isCollaborator = makeHost(slug).isCollaborator;
-  const memory = 'curator/memory.md';
-  const rule = '可跨项目复用的恢复方法归领域经验。';
-  const finalRule = rule + '依赖本项目的发布步骤归项目知识。';
-  const source = 'https://github.com/' + slug + '/pull/5#discussion_r133';
-  const originalDecision = f.agent.submission;
-  const reviews = [];
-  f.host.reviewFeedback = async () => structuredClone(reviews);
-  f.agent.submission = async (ctx) => {
-    assert.equal(ctx.curatorMemory, handbook);
-    const proposal = await originalDecision();
-    if (!ctx.submissionFeedback.length) return { ...proposal, path: 'wiki/project/recovery.md' };
-    assert.equal(ctx.submissionFeedback.length, 1);
-    assert.equal(ctx.previousClassification.path, 'wiki/project/recovery.md');
-    assert.equal(ctx.submissionFeedback[0].author, 'reader');
-    return {
-      ...proposal,
-      reason: '按本次讨论移至领域目录。',
-      memoryNotes: [{ source, scopeQuote: ctx.submissionFeedback[0].body, text: rule }],
-    };
-  };
-  const processSubmission = () => processItem(slug, 'submission', 5, f.opts);
-  await processSubmission();
-  f.comments.push({
-    id: 132,
-    user: { login: 'visitor' },
-    body: '以后都放成员目录。',
-    updated_at: '2026-01-01',
-  });
-  await processSubmission();
-  assert.equal(f.state.proposalCount, 1);
-  reviews.push({ author: 'reader', source, body: '以后可跨项目复用的恢复方法都按领域经验收录。' });
-  assert.match((await processSubmission()).summary, /curator\/memory.md/);
-  const head = (await f.host.pull()).head.sha;
-  const proposed = g(f.repo, ['show', head + ':' + memory]);
-  assert.ok(proposed.includes(rule) && proposed.includes(source));
-  assert.equal(g(f.repo, ['ls-tree', head, '--', 'wiki/project/recovery.md']), '');
-  assert.match(g(f.repo, ['show', head + ':wiki/domains/experiments/resume-run.md']), /适用条件/);
-  assert.equal(g(f.repo, ['show', 'main:' + memory]), handbook.trim());
-  await processSubmission();
-  assert.equal((await f.host.pull()).head.sha, head);
-  assert.equal(f.state.proposalCount, 2);
-  assert.equal(f.state.merged, false);
-
-  // 另一事项和新的状态目录只能读到默认分支版本。
-  const bounty = f.agent.bounty;
-  let expectedMemory = handbook.trim();
-  f.agent.bounty = async (ctx) => {
-    assert.equal(ctx.curatorMemory.trim(), expectedMemory);
-    assert.ok(!Object.hasOwn(ctx.wiki, memory));
-    return bounty(ctx);
-  };
-  await processItem(slug, 'bounty', 6, { ...f.opts, stateDir: join(f.temp, 'other-machine') });
-  g(f.work, ['pull', '--ff-only', 'origin', f.branch]);
-  await writeFile(join(f.work, memory), proposed.replace(rule, finalRule) + '\n');
-  g(f.work, ['commit', '-am', '维护者补充适用边界']);
-  g(f.work, ['push', 'origin', f.branch]);
-  const edited = (await f.host.pull()).head.sha;
-  await processSubmission();
-  assert.equal((await f.host.pull()).head.sha, edited);
-  assert.equal(f.state.proposalCount, 2);
-  await f.host.merge(5, edited);
-  expectedMemory = g(f.repo, ['show', 'main:' + memory]);
-  assert.ok(expectedMemory.includes(finalRule));
-
-  f.comments.length = 0;
-  await processItem(slug, 'bounty', 7, { ...f.opts, stateDir: join(f.temp, 'fresh') });
-  for (const [n, title, path] of [
-    [8, '跨项目复用的日志检查', 'wiki/domains/experiments/log-check.md'],
-    [9, '本项目的发布步骤', 'wiki/project/release.md'],
-  ]) {
-    const branch = 'submissions/demo/next-' + n;
-    g(f.work, ['switch', '-c', branch, 'main']);
-    await mkdir(join(f.work, 'wiki/members/demo/inbox'), { recursive: true });
-    await writeFile(
-      join(f.work, 'wiki/members/demo/inbox/next-' + n + '.md'),
-      '# ' + title + '\n原检查点验证通过。',
-    );
-    g(f.work, ['add', '.']);
-    g(f.work, ['commit', '-m', title]);
-    g(f.work, ['push', 'origin', branch]);
-    const previous = await f.host.pull();
-    const host = {
-      ...f.host,
-      comments: async () => [],
-      reviewFeedback: async () => [],
-      pull: async () => ({
-        ...previous,
-        number: n,
-        merged: false,
-        state: 'open',
-        html_url: 'https://github.com/' + slug + '/pull/' + n,
-        head: { ...previous.head, ref: branch, sha: g(f.repo, ['rev-parse', branch]) },
-      }),
-    };
-    const agent = {
-      ...f.agent,
-      submission: async (ctx) => {
-        assert.equal(ctx.curatorMemory.trim(), expectedMemory);
-        assert.ok(ctx.original.includes(title));
-        assert.deepEqual(ctx.submissionFeedback, []);
-        return { ...(await originalDecision()), path, reason: finalRule, review: true };
-      },
-    };
-    const result = await processItem(slug, 'submission', n, { stateDir: join(f.temp, 'fresh'), host, agent });
-    assert.ok(result.summary.includes(finalRule));
-    assert.ok(g(f.repo, ['ls-tree', branch, '--', path]));
-  }
+  await writeFile(join(f.work, 'wrong.txt'), '误带文件');
+  g(f.work, ['add', '.']);
+  g(f.work, ['commit', '-m', '误带文件']);
+  g(f.work, ['push', 'origin', 'HEAD:' + f.branch]);
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
+  g(f.work, ['rm', 'wrong.txt']);
+  await writeFile(join(f.work, root, 'SKILL.md'), '# 已补充');
+  g(f.work, ['add', '.']);
+  g(f.work, ['commit', '-m', '补充材料']);
+  g(f.work, ['push', 'origin', 'HEAD:' + f.branch]);
+  g(f.work, ['switch', 'main']);
+  await writeFile(join(f.work, 'wiki/index.md'), '# 新首页');
+  g(f.work, ['add', '.']);
+  g(f.work, ['commit', '-m', '更新首页']);
+  g(f.work, ['push', 'origin', 'main']);
+  const result = await processItem(slug, 'submission', 5, f.opts);
+  assert.equal(result.status, 'merged');
+  assert.equal(g(f.repo, ['rev-parse', 'main:' + root]), g(f.repo, ['rev-parse', f.branch + ':' + root]));
+  assert.equal(g(f.repo, ['show', 'main:wiki/index.md']), '# 新首页');
 });
-
-test('只读协作者的单次纠正只改本篇，提案必须引用可核实的长期意见', async (t) => {
+test('Dreaming 独立更新正式页面，保留归档，并拒绝覆盖并发更新', async (t) => {
+  const { dream } = await import('../../packages/curator/dist/dreaming.js');
   const f = await fixture(t);
-  const decide = f.agent.submission;
-  const comment = {
-    id: 7,
-    body: '这篇移到项目目录，因为只适用于当前发布流程。',
-    user: { login: 'reader' },
-    updated_at: '2026-01-01',
-  };
-  f.comments.push(comment);
-  f.agent.submission = async (ctx) => {
-    assert.equal(ctx.submissionFeedback[0].body, comment.body);
-    return { ...(await decide()), path: 'wiki/project/current.md', memoryNotes: [] };
-  };
   await processItem(slug, 'submission', 5, f.opts);
-  const head = (await f.host.pull()).head.sha;
-  assert.ok(g(f.repo, ['ls-tree', head, '--', 'wiki/project/current.md']));
-  assert.equal(g(f.repo, ['show', head + ':curator/memory.md']), handbook.trim());
-  await f.host.comment(5, '再核对一下。');
-  f.agent.submission = async () => ({
-    ...(await decide()),
-    memoryNotes: [{ text: '伪造的约定', scopeQuote: '再核对一下。', source: 'https://invalid.example/' }],
+  const source = 'wiki/members/demo/inbox/abc.md',
+    page = 'wiki/domains/resume.md';
+  const result = await dream(slug, f.stateDir, f.host, true, async (ctx) => {
+    assert.match(ctx.pages[source], /原检查点/);
+    assert.ok(ctx.files.includes(source));
+    return {
+      summary: '整理了恢复步骤',
+      edits: [{ path: page, body: '# 恢复\n' + ctx.sourceURL + source }],
+    };
   });
-  assert.match((await processItem(slug, 'submission', 5, f.opts)).summary, /从本 PR 的团队反馈中引用/);
-  assert.equal((await f.host.pull()).head.sha, head);
-  await f.host.comment(5, '请再看原评论。');
-  f.agent.submission = async (ctx) => ({
-    ...(await decide()),
-    memoryNotes: [
-      {
-        source: ctx.submissionFeedback[0].source,
-        scopeQuote: '以后都放项目目录。',
-        text: '虚构的范围',
-      },
-    ],
+  assert.equal(g(f.repo, ['rev-parse', 'main']), result.commit);
+  assert.match(g(f.repo, ['show', 'main:' + page]), /inbox\/abc.md/);
+  assert.equal(g(f.repo, ['rev-parse', 'main:' + source]), g(f.repo, ['rev-parse', f.branch + ':' + source]));
+  assert.deepEqual(
+    await dream(slug, f.stateDir, f.host, false, () => assert.fail('无变化的定时任务应跳过')),
+    result,
+  );
+  await assert.rejects(
+    dream(slug, f.stateDir, f.host, true, async () => ({
+      summary: '',
+      edits: [{ path: source, body: '覆盖原材料' }],
+    })),
+    /可编辑/,
+  );
+  await writeFile(join(f.stateDir, 'dreaming.json'), JSON.stringify({ ...result, handoff: '旧版待办' }));
+  await assert.rejects(
+    dream(slug, f.stateDir, f.host, false, async (ctx) => {
+      assert.ok(!('previousHandoff' in ctx));
+      g(f.work, ['pull', '--ff-only', 'origin', 'main']);
+      await writeFile(join(f.work, page), '# 人工版本');
+      g(f.work, ['add', '.']);
+      g(f.work, ['commit', '-m', '人工修订']);
+      g(f.work, ['push', 'origin', 'main']);
+      return { summary: '整理', edits: [{ path: page, body: '# 过期版本' }] };
+    }),
+    /git:/,
+  );
+  const retry = await dream(slug, f.stateDir, f.host, false, async (ctx) => {
+    assert.equal(ctx.pages[page], '# 人工版本');
+    return { summary: '本轮没有更新', edits: [] };
   });
-  assert.match((await processItem(slug, 'submission', 5, f.opts)).summary, /从本 PR 的团队反馈中引用/);
-  assert.equal((await f.host.pull()).head.sha, head);
-});
-
-test('审阅过程中默认分支仅更新记忆时也暂停自动合并', async (t) => {
-  const f = await fixture(t);
-  const decide = f.agent.submission;
-  f.agent.submission = async () => {
-    g(f.work, ['switch', 'main']);
-    await writeFile(join(f.work, 'curator/memory.md'), '# 新约定\n');
-    g(f.work, ['add', 'curator/memory.md']);
-    g(f.work, ['commit', '-m', '更新分类边界']);
-    g(f.work, ['push', 'origin', 'main']);
-    return decide();
-  };
-  assert.match((await processItem(slug, 'submission', 5, f.opts)).summary, /整理记忆已变化/);
-  assert.equal(f.state.merged, false);
-});
-
-test('维护者在整理中撤回反馈时不推送过期记忆', async (t) => {
-  const f = await fixture(t);
-  const head = (await f.host.pull()).head.sha;
-  const comment = await f.host.comment(5, '以后同类方法都放领域目录。');
-  const decide = f.agent.submission;
-  f.agent.submission = async (ctx) => {
-    const proposal = await decide();
-    if (ctx.submissionFeedback.length) {
-      f.comments.splice(
-        f.comments.findIndex((c) => c.id === comment.id),
-        1,
-      );
-      return {
-        ...proposal,
-        memoryNotes: [
-          {
-            source: ctx.submissionFeedback[0].source,
-            scopeQuote: comment.body,
-            text: '同类方法归领域经验。',
-          },
-        ],
-      };
-    }
-    return proposal;
-  };
-  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
-  assert.equal((await f.host.pull()).head.sha, head);
-  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
-  assert.equal(g(f.repo, ['show', 'main:curator/memory.md']), handbook.trim());
+  assert.equal(retry.commit, g(f.repo, ['rev-parse', 'main']));
+  assert.ok(!('handoff' in retry));
+  assert.equal(g(f.repo, ['show', 'main:' + page]), '# 人工版本');
 });

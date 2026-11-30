@@ -36,6 +36,7 @@ export async function desktopFixture(t) {
     SUPERWIKI_TEST_BACKGROUND: process.env.SUPERWIKI_TEST_BACKGROUND ?? '1',
     PATH: bin + path.delimiter + process.env.PATH,
     SUPERWIKI_MEMBER_HOME: path.join(temp, 'assistants'),
+    SUPERWIKI_REVIEW_HOME: path.join(temp, 'review-skill'),
     SUPERWIKI_CURATOR_HOME: path.join(temp, 'curator'),
     SUPERWIKI_CURATOR_INTERVAL_MS: '1000',
     GH_STATE: path.join(temp, 'github.json'),

@@ -196,7 +196,7 @@ export function submissionDescription(draft: Preview, login: string) {
     login,
     title: draft.title.slice(0, 240),
     path,
-    body: '来自成员的草稿 `' + path + '`。请在本 PR 整理并保留来源。',
+    body: '来自成员的草稿 `' + path + '`。请将原始材料归档到此成员的 inbox。',
   };
 }
 

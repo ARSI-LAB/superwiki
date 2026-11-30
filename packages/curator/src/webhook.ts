@@ -12,6 +12,7 @@ export function webhook(
   secret: string,
   deliver: (kind: Kind, number: number) => void,
   received?: (delivery: Delivery) => Promise<void>,
+  review?: { target(): Promise<string | undefined>; trigger(): void },
 ) {
   if (!secret) throw new Error('Webhook 必须配置签名密钥');
   return createServer(async (req, res) => {
@@ -36,7 +37,10 @@ export function webhook(
         return;
       }
       const payload = JSON.parse(raw.toString());
-      if (String(payload.repository?.full_name).toLowerCase() !== repo.toLowerCase()) {
+      const incoming = String(payload.repository?.full_name).toLowerCase();
+      const wiki = incoming === repo.toLowerCase();
+      const code = !!review && incoming === (await review.target())?.toLowerCase();
+      if (!wiki && !code) {
         res.writeHead(404).end();
         return;
       }
@@ -64,7 +68,25 @@ export function webhook(
         res.writeHead(500).end();
         return;
       }
-      if (kind && Number.isSafeInteger(n) && n > 0) deliver(kind, n);
+      const wikiUpdate =
+        wiki &&
+        event === 'push' &&
+        !payload.deleted &&
+        typeof payload.repository.default_branch === 'string' &&
+        payload.ref === 'refs/heads/' + payload.repository.default_branch;
+      const head = payload.pull_request?.head;
+      const ownUpdate =
+        head?.ref === 'arsi/update-pr-review-skill' &&
+        (head.repo?.full_name?.toLowerCase() === incoming ||
+          String(payload.pull_request?.body ?? '').includes('<!-- superwiki:review-skill -->'));
+      const mergedCode =
+        code &&
+        event === 'pull_request' &&
+        payload.action === 'closed' &&
+        payload.pull_request?.merged === true &&
+        !ownUpdate;
+      if (wikiUpdate || mergedCode) review?.trigger();
+      if (wiki && kind && Number.isSafeInteger(n) && n > 0) deliver(kind, n);
       res.writeHead(202).end();
     } catch {
       res.writeHead(400).end();

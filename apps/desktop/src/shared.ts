@@ -2,6 +2,7 @@ import type * as core from '@superwiki/core';
 import type {
   configureMember,
   CuratorConfig,
+  ReviewSkillStatus,
   curatorStatus,
   MemberOptions,
   memberStatus,
@@ -64,8 +65,11 @@ export interface DesktopUpdate {
   percent?: number;
   error?: string;
 }
+export type DesktopUpdateStatus =
+  DesktopUpdate | { version: string; phase: 'unavailable'; reason: string; releasesUrl: string };
+
 export interface DesktopApi {
-  desktopUpdate(): Promise<DesktopUpdate | null>;
+  desktopUpdate(): Promise<DesktopUpdateStatus>;
   checkDesktopUpdate(): Promise<DesktopUpdate>;
   downloadDesktopUpdate(): Promise<DesktopUpdate>;
   revealDesktopUpdate(): Promise<void>;
@@ -94,6 +98,7 @@ export interface DesktopApi {
   startShare(token: string): Promise<void>;
   onShares(listener: (shares: ShareStatus[]) => void): () => void;
   dismissShare(token: string): Promise<void>;
+  openKnowledgeFolder(): Promise<void>;
   sync(): ReturnType<typeof core.sync>;
   knowledge(query?: string): ReturnType<typeof core.listKnowledge>;
   wikiEditor(): ReturnType<typeof core.wikiEditor>;
@@ -108,8 +113,19 @@ export interface DesktopApi {
   createBounty(draft: core.TeamQuestion): Promise<string>;
   start(repo: string): ReturnType<typeof curatorStatus>;
   configureCurator(repo: string, config: CuratorConfig): Promise<void>;
-  controlCurator(repo: string, command: 'scan' | 'stop'): Promise<void>;
+  setCuratorTask(
+    repo: string,
+    kind: 'submission' | 'bounty' | 'reviewSkill' | 'dreaming',
+    enabled: boolean,
+  ): ReturnType<typeof curatorStatus>;
+  controlCurator(
+    repo: string,
+    command: 'scan' | 'stop',
+    kind?: 'submission' | 'bounty' | 'reviewSkill' | 'dreaming',
+  ): Promise<void>;
   status(repo: string): ReturnType<typeof curatorStatus>;
+  reviewSkillStatus(): Promise<ReviewSkillStatus>;
+  publishReviewSkill(id: string): Promise<ReviewSkillStatus>;
   assistant(): ReturnType<typeof memberStatus>;
   configureAssistant(
     control: Parameters<typeof configureMember>[1],
@@ -120,7 +136,7 @@ export interface DesktopApi {
     number: number,
     version: string,
     body: string,
-    action: 'save' | 'send' | 'dismiss',
+    action: 'save' | 'send' | 'dismiss' | 'draft',
   ): Promise<void>;
   memberPrompt(): Promise<string>;
   copyDraftText(body: string): Promise<void>;
@@ -131,7 +147,8 @@ export interface DesktopApi {
 export type DesktopRequests = Omit<DesktopApi, 'onClosing' | 'onPersonalActivity' | 'onShares'> & {
   shares(): Promise<ShareStatus[]>;
   enableCloseGuard(): Promise<void>;
-  closeAfterSave(saved: boolean): Promise<void>;
+  cancelClose(): Promise<void>;
+  closeAfterSave(): Promise<void>;
 };
 export type DesktopHandlers = {
   [K in keyof DesktopRequests]: (

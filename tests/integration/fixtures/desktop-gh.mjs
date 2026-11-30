@@ -1,12 +1,10 @@
 import { appendFileSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
 const command = args.slice(0, 2).join(' ');
 const state = process.env.GH_STATE;
 const repo = 'repos/' + process.env.SUPERWIKI_TEST_REPO;
-const blob = args[3]?.startsWith(repo + '/git/blobs/') ? args[3].split('/').at(-1) : '';
 if (
   ['repo view', 'repo create', 'label create'].includes(command) &&
   !args.join(' ').includes('viewerPermission')
@@ -14,14 +12,19 @@ if (
   appendFileSync(state + '.setup', args.join(' ') + '\n');
 if (args[0] === '--version') {
   console.log('gh version 2.102.0 (test fixture)');
+} else if (command === 'api repos/alice/code' || command === 'api repos/team/upstream') {
+  console.log(
+    JSON.stringify(
+      command.endsWith('alice/code')
+        ? { full_name: 'alice/code', fork: true, parent: { full_name: 'example/code' } }
+        : { full_name: 'team/upstream', fork: false },
+    ),
+  );
+} else if (command === 'api --paginate' && args[2] === 'repos/example/code/forks?per_page=100') {
+  // The authenticated test account has no personal fork.
+  process.stdout.write('');
 } else if (command === 'auth status') {
   console.log('Logged in to github.com as demo');
-} else if (
-  command === 'api -H' &&
-  args[2] === 'Accept: application/vnd.github.raw+json' &&
-  /^[a-f0-9]{40,64}$/.test(blob)
-) {
-  process.stdout.write(execFileSync('git', ['cat-file', 'blob', blob], { cwd: process.env.GH_BARE }));
 } else if (
   command === 'api --paginate' &&
   args[2] === '--slurp' &&
@@ -29,6 +32,7 @@ if (args[0] === '--version') {
     args[3],
   )
 ) {
+  appendFileSync(state + '.scans', args[3] + '\n');
   while (existsSync(state + '.hold-curator-scan')) await delay(50);
   console.log('[[]]');
 } else {

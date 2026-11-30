@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 test('直接转人工的分享能轮询到关闭、重开与合并，并在重启后保留最终状态', { timeout: 45_000 }, async (t) => {
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-curator-lifecycle-'));
@@ -107,7 +107,8 @@ test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
 test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签名投递', { timeout: 20_000 }, async (t) => {
   const { createServer } = await import('node:net');
   const { createHmac } = await import('node:crypto');
-  const { configureCurator, curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const { configureCurator, curatorStatus, setCuratorTask } =
+    await import('../../packages/curator/dist/index.js');
   const probe = createServer();
   probe.listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -193,10 +194,94 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   assert.equal((await send('pull_request', secret, repo)).status, 202);
   const reopened = await waitStatus((s) => s.recent[0]?.status === 'review');
   assert.equal(reopened.lastPollAt, scanned.lastPollAt);
+  await setCuratorTask(repo, 'submission', false, opts);
+
+  await writeFile(phase, 'closed');
+  assert.equal((await send('pull_request', secret, repo)).status, 202);
+  await delay(420);
+  assert.equal((await curatorStatus(repo, opts)).recent[0].status, 'review');
+  await setCuratorTask(repo, 'submission', true, opts);
+  await waitStatus((s) => s.recent[0]?.status === 'closed');
   request('stop');
   assert.equal((await done)[0], 0);
   const stopped = await curatorStatus(repo, opts);
   assert.equal(stopped.running, false);
   assert.equal(stopped.listenPort, undefined);
   assert.equal(stopped.delivery, undefined);
+});
+
+test('每天审阅在本机设定时间只触发一次，提问轮询独立继续', { timeout: 20000 }, async (t) => {
+  const { configureCurator, curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-schedules-'));
+  const opts = { stateDir: path.join(temp, 'state') };
+  const repo = 'demo/wiki';
+  await configureCurator(
+    repo,
+    {
+      mode: 'poll',
+      port: 8787,
+      publicUrl: '',
+      secret: '',
+      schedules: { submission: { mode: 'daily', time: '18:00' }, bounty: { mode: 'poll', time: '09:00' } },
+    },
+    opts,
+  );
+  const clock = path.join(temp, 'clock.mjs');
+  // Start this worker just before the local daily slot while its real timers run normally.
+  await writeFile(
+    clock,
+    `const RealDate=Date;
+    const offset = new RealDate(2030,1,1,17,59,57).getTime()-RealDate.now();
+    globalThis.Date=class extends RealDate {
+      constructor(...args){super(...(args.length?args:[RealDate.now()+offset]));}
+      static now(){return RealDate.now()+offset;}
+    };`,
+  );
+  const log = path.join(temp, 'scans');
+  await writeFile(log, '');
+  await installGh(
+    temp,
+    "import {appendFileSync} from 'node:fs'; appendFileSync(process.env.SCAN_LOG,process.argv.slice(2).join(' ')+'\\n');console.log('[[]]');",
+  );
+  const entry = fileURLToPath(new URL('../../packages/curator/dist/run.js', import.meta.url));
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      pathToFileURL(clock).href,
+      entry,
+      '--repo',
+      repo,
+      '--state-dir',
+      opts.stateDir,
+      '--interval-ms',
+      '200',
+    ],
+    {
+      env: { ...process.env, PATH: temp + path.delimiter + process.env.PATH, SCAN_LOG: log },
+      stdio: 'ignore',
+    },
+  );
+  const done = once(child, 'exit');
+  t.after(async () => {
+    child.kill();
+    await done;
+    await rm(temp, { recursive: true, force: true });
+  });
+  let calls = '';
+  for (let i = 0; i < 140; i++) {
+    calls = await readFile(log, 'utf8');
+    if (
+      calls.includes('/pulls?') &&
+      calls.slice(calls.indexOf('/pulls?')).includes('/issues?') &&
+      (await curatorStatus(repo, opts)).history?.submission?.lastScan
+    )
+      break;
+    await delay(60);
+  }
+  assert.match(calls, /\/issues\?[\s\S]+\/pulls\?[\s\S]+\/issues\?/);
+  assert.equal(calls.split('/pulls?').length - 1, 1);
+  const status = await curatorStatus(repo, opts);
+  assert.equal(new Date(status.history.submission.lastScan).getHours(), 18);
+  assert.equal(new Date(status.history.submission.nextScan).getDate(), 2);
 });

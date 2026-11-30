@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url';
 const jsonOutput = process.argv.slice(2).includes('--json');
 // A CLI consumer can parse the entire error stream as one JSON document.
 if (jsonOutput) process.removeAllListeners('warning');
-process.env.SUPERWIKI_CLI_ROOT ??= fileURLToPath(new URL('../', import.meta.url));
 process.env.SUPERWIKI_ASSETS_DIR ??= fileURLToPath(new URL('./assets/', import.meta.url));
 process.env.SUPERWIKI_CURATOR_ENTRY ??= fileURLToPath(new URL('./curator.js', import.meta.url));
 try {

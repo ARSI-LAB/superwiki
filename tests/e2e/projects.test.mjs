@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
+
+test('项目设置在源码运行和安装版中都显示应用更新', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture, { join: false });
+  const { app, page } = await fixture.openProfile(fixture.data);
+  const { version, packaged } = await app.evaluate(({ app }) => ({
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+  }));
+  const updates = page.getByRole('region', { name: '应用更新', exact: true });
+  await updates.getByText('SuperWiki ' + version, { exact: true }).waitFor();
+  if (packaged && ['darwin', 'win32'].includes(process.platform)) {
+    await updates.getByRole('button', { name: '检查更新', exact: true }).waitFor();
+  } else {
+    const reason = packaged ? '当前平台请手动更新' : '源码运行';
+    await updates.getByText(reason, { exact: packaged }).waitFor();
+    await updates.getByRole('button', { name: '查看发行版', exact: true }).waitFor();
+  }
+});
+
 test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture, { notified: [fixture.repo + '#1'] });
@@ -11,7 +31,7 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   const last = '# 第一个检出的草稿\n';
   await writeFile(draft, last);
   const otherRepo = 'example/second-wiki';
-  const otherDir = path.join(temp, 'second-project');
+  const otherDir = path.join(temp, 'second', path.basename(project));
   await git('init', '-q', otherDir);
 
   const profile = fixture.data;
@@ -47,6 +67,9 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     await switcher.focus();
     await page.keyboard.press('Enter');
     await popup.waitFor();
+    const selected = popup.getByTitle(project, { exact: true });
+    assert.equal(await selected.locator('strong').innerText(), path.basename(project));
+    assert.deepEqual(await selected.locator('small').allTextContents(), ['团队 Wiki · ' + repo]);
     const trigger = await switcher.boundingBox();
     const panel = await popup.boundingBox();
     assert.ok(trigger.x < 24 && trigger.y > 600);
@@ -78,7 +101,15 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   await writeFile(secondDraft, '# 其他进程的修改\n');
   await editor.fill('# 尚未保存');
   await button('切换项目').click();
-  await popup.getByRole('region', { name: repo }).getByTitle(project, { exact: true }).click();
+  const projectChoices = popup.getByRole('region', { name: repo });
+  const { parentLabels } = await page.evaluate(() => window.superwiki.home());
+  for (const dir of [project, otherDir]) {
+    await projectChoices
+      .getByTitle(dir, { exact: true })
+      .getByText(parentLabels[dir], { exact: true })
+      .waitFor();
+  }
+  await projectChoices.getByTitle(project, { exact: true }).click();
   await page.getByText('编辑尚未保存', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await popup.waitFor({ state: 'hidden' });
@@ -162,7 +193,9 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     [otherRepo, thirdDir],
   ]) {
     await button('项目设置').click();
-    assert.match(await page.getByRole('region', { name: '项目连接' }).innerText(), new RegExp(wiki));
+    const connection = page.getByRole('region', { name: '项目连接' });
+    await connection.getByRole('heading', { name: path.basename(dir), exact: true }).waitFor();
+    await connection.getByRole('link', { name: wiki, exact: true }).waitFor();
     await remove.click();
     await confirmation.getByRole('button', { name: '确认移除', exact: true }).click();
     if (dir === project) await pick(repo, otherDir);
@@ -178,7 +211,7 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   const { temp, repo, git, openProfile } = fixture;
 
   const profile = fixture.data;
-  // Simulate a team installer update after the maintainer first registered the Wiki.
+  // Simulate an installation guide update after the maintainer first registered the Wiki.
   const settingsFile = path.join(profile, 'workspaces.json');
   const settings = JSON.parse(await readFile(settingsFile, 'utf8'));
   settings.teams[0].prompt = '旧版团队安装包';
@@ -189,15 +222,10 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   assert.equal(await session.page.getByRole('textbox', { name: '成员接入说明' }).inputValue(), team.prompt);
   const publisher = path.join(temp, 'publisher');
   await git('clone', '-q', fixture.gitdir, publisher);
-  const archive = path.join(publisher, 'superwiki-cli.tgz');
-  const currentBlob = await git('-C', publisher, 'rev-parse', 'HEAD:superwiki-cli.tgz');
-  await writeFile(archive, 'updated test installer');
-  const updatedBlob = (await git('-C', publisher, 'hash-object', 'superwiki-cli.tgz')).stdout.trim();
+  const officialGuide = 'https://github.com/FangchengDou/superwiki#安装';
+  const teamGuide = 'https://github.com/' + repo + '/blob/main/INSTALL.md';
   const readme = path.join(publisher, 'README.md');
-  await writeFile(
-    readme,
-    (await readFile(readme, 'utf8')).replaceAll(currentBlob.stdout.trim(), updatedBlob),
-  );
+  await writeFile(readme, (await readFile(readme, 'utf8')).replaceAll(officialGuide, teamGuide));
   await git(
     '-C',
     publisher,
@@ -207,7 +235,7 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
     'user.email=test@localhost',
     'commit',
     '-qam',
-    '更新测试安装包',
+    '更新团队安装指南',
   );
   await git('-C', publisher, 'push', '-q', 'origin', 'HEAD');
   const dirs = ['concurrent-a', 'concurrent-b'].map((name) => path.join(temp, name));
@@ -225,7 +253,7 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   await session.page.reload();
   assert.equal(
     await session.page.evaluate(() => window.superwiki.memberPrompt()),
-    team.prompt.replaceAll(currentBlob.stdout.trim(), updatedBlob),
+    team.prompt.replace(officialGuide, teamGuide),
   );
   await assert.rejects(stat(path.join(dirs[results.indexOf('rejected')], '.superwiki')), { code: 'ENOENT' });
   await session.app.close();

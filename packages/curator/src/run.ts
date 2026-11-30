@@ -9,6 +9,7 @@ try {
       'member-task': { type: 'string' },
       repo: { type: 'string' },
       once: { type: 'boolean' },
+      task: { type: 'string' },
       'interval-ms': { type: 'string' },
       'state-dir': { type: 'string' },
     },
@@ -19,8 +20,17 @@ try {
     await runMember(values['member-project'], task, values.once);
   } else {
     if (!values.repo) throw new Error('请用 --repo owner/name 指定团队知识库');
+    if (
+      values.task !== undefined &&
+      values.task !== 'submission' &&
+      values.task !== 'bounty' &&
+      values.task !== 'dreaming' &&
+      values.task !== 'reviewSkill'
+    )
+      throw Error('未知任务');
     const status = await runCurator(values.repo, {
       once: values.once,
+      kind: values.task,
       stateDir: values['state-dir'],
       pollIntervalMs: values['interval-ms'] ? Number(values['interval-ms']) : undefined,
     });

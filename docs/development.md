@@ -81,4 +81,6 @@ Curator 默认轮询。桌面「团队知识 → 团队助手」按仓库在本�
 
 配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
 
+发布正式版时，将 `pnpm package:cli` 生成的 `superwiki-<版本>.tgz` 与桌面安装包一起上传到产品仓库的 GitHub Release。先在新的代码检出安装该附件，运行 `superwiki project join` 并打开返回的知识首页，再迁移已有团队 Wiki。
+
 团队分发自建版本时，可在初始化空 Wiki 前设置 `SUPERWIKI_INSTALL_URL`，指向成员可访问的 HTTPS 安装指南。该地址会写入团队仓库首页的接入提示词。

@@ -94,15 +94,32 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
     .map((f) => f.path)
     .filter((p) => p.startsWith('wiki/') && !isMemberInbox(p) && p.endsWith('.md'));
   let state = 'submitted',
-    next = '等待在原 PR 中整理分享。';
+    next = '等待将原始材料归档到成员 inbox。';
   let entryUrl: string | undefined;
   if (pr.state === 'MERGED') {
     state = 'merged';
     next = '同步团队知识后可查阅已合并内容。';
     const entries = files.filter((p) => !p.endsWith('/index.md'));
     const entryPath = receipt?.value.entryPath;
-    const path =
-      entryPath && files.includes(entryPath) ? entryPath : entries.length === 1 ? entries[0] : undefined;
+    const inbox =
+      'wiki/members/' +
+      pr.headRefName.split('/')[1]?.toLowerCase() +
+      '/inbox/' +
+      pr.headRefName.split('/')[2];
+    const raw =
+      pr.files.every((f) => f.path === inbox + '.md' || f.path.startsWith(inbox + '/')) &&
+      pr.files.find((f) => f.path === inbox + '.md' || f.path === inbox + '/SKILL.md');
+    if (raw) {
+      state = 'archived';
+      next = '原始材料已归档，Dreaming 会结合当前 Wiki 整理。';
+    }
+    const path = raw
+      ? raw.path
+      : entryPath && files.includes(entryPath)
+        ? entryPath
+        : entries.length === 1
+          ? entries[0]
+          : undefined;
     if (path && pr.mergeCommit && /^[a-f0-9]{40,64}$/.test(pr.mergeCommit.oid)) {
       entryUrl =
         repoURL(repo) +
@@ -160,7 +177,7 @@ function bounty(issue: Issue, login?: string, replied = false): ActivityItem {
         ? '可在 GitHub 为问题指定负责人。'
         : replied
           ? '你已回复本次分派。'
-          : '当前每位负责人都回复后，团队助手会自动关闭问题。';
+          : '请提问者或维护者核对回复，确认解决后关闭问题。';
   const latestComment = issue.comments.findLast((comment) => !commentReceipt(comment, 'bounty'));
   return {
     kind: 'bounty',
@@ -297,22 +314,25 @@ export async function listBounties(projectDir: string) {
 
 export async function listReviews(repo: string) {
   const prs: PR[] = JSON.parse(
-    await github(repo, [
-      'pr',
-      'list',
-      '--state',
-      'open',
-      '--label',
-      'superwiki-review',
-      '--limit',
-      String(listLimit),
-      '--json',
-      prFields,
-    ]),
+    await github(repo, ['pr', 'list', '--state', 'open', '--limit', String(listLimit), '--json', prFields]),
   );
   const items = prs
-    .filter((pr) => isSubmission(pr) && pr.labels.some((label) => label.name === 'superwiki-submission'))
-    .map((pr) => submission(repo, pr))
+    .filter(
+      (pr) =>
+        pr.headRefName.startsWith('wiki-edit/') ||
+        (isSubmission(pr) &&
+          ['superwiki-review', 'superwiki-submission'].every((name) =>
+            pr.labels.some((label) => label.name === name),
+          )),
+    )
+    .map((pr) => {
+      const item = submission(repo, pr);
+      if (pr.headRefName.startsWith('wiki-edit/')) {
+        item.state = 'review';
+        item.next = '请维护者在 GitHub 审阅 Wiki 修改并合并。';
+      }
+      return item;
+    })
     .sort(byUpdated);
   return { items, limited: prs.length === listLimit };
 }

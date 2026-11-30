@@ -180,8 +180,20 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   assert.ok(!diff.includes('wiki/domains/编辑验收.md'));
   const revision = await page.evaluate(async () => (await window.superwiki.wikiEditor()).revision);
   await page.getByLabel('PR 标题').fill('更新交接文件');
+  const fromFork = page.getByRole('checkbox', { name: '从 fork 提交' });
+  const forkRepo = page.getByRole('textbox', { name: 'Fork 仓库' });
+  const publish = button('推送并创建 PR');
+  assert.equal(await fromFork.isChecked(), false);
+  assert.equal(await forkRepo.count(), 0);
+  await fromFork.check();
+  assert.equal(await forkRepo.isVisible(), true);
+  assert.equal(await publish.isEnabled(), false);
+  await forkRepo.fill('contributor/wiki');
+  assert.equal(await publish.isEnabled(), true);
+  await fromFork.uncheck();
+  assert.equal(await forkRepo.count(), 0);
   await writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(originalHost), failNextCreate: true }));
-  await button('推送并创建 PR').click();
+  await publish.click();
   await page
     .getByRole('alert')
     .filter({ hasText: /PR 暂时无法创建/ })
@@ -190,7 +202,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
     await git('--git-dir', gitdir, 'for-each-ref', '--format=%(objectname)', 'refs/heads/wiki-edit')
   ).stdout.trim();
   assert.match(pushed, /^[a-f0-9]{40}$/);
-  await button('推送并创建 PR').click();
+  await publish.click();
   await button('在 GitHub 查看 PR').waitFor();
   const host = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
   const [branch, pr] = Object.entries(host.pulls)[0];

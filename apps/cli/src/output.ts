@@ -91,10 +91,11 @@ export function human(command: string, value: unknown): string {
       return '团队问题已创建 · ' + result.url;
     case 'curator':
       if (result.requested)
-        return `已请求本机 Curator ${result.requested === 'stop' ? '停止' : '补扫'} · ${result.repo}`;
+        return `已请求本机 Curator ${result.requested === 'stop' ? '停止' : result.requested === 'dreaming' ? '整理 Wiki' : '补扫'} · ${result.repo}`;
       return [
         `Curator · ${result.repo ?? ''}`,
         result.running ? `运行中 · PID ${result.pid}` : '本轮已结束或进程未启动',
+        (result.dreaming as Result | undefined)?.summary,
         result.lastError,
         result.logFile,
       ]

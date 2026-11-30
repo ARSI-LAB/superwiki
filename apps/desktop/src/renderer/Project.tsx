@@ -1,13 +1,15 @@
 import { desktopPrompt } from '@superwiki/core/onboarding';
+import { TeamTaskCard } from './TeamTaskCard';
 import { DesktopUpdater } from './DesktopUpdater';
 import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { ProjectChoices } from './ProjectSwitcher';
-import type { settingsLoader, curatorLoader } from './loaders';
+import { useCuratorStatus } from './useCuratorStatus';
+import type { settingsLoader } from './loaders';
 import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
-import { api, curatorOwnerHint, errorText, labels, states, when } from './model';
-import { Button, SyncKnowledgeButton, CopyPrompt, Heading, Modal, Status, TriggerModes } from './ui';
+import { api, base, curatorOwnerHint, errorText, labels, when } from './model';
+import { Button, SyncKnowledgeButton, CopyPrompt, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
 
 export function Projects() {
@@ -68,8 +70,10 @@ export function Welcome() {
           {choice('/create', 'create', '创建团队知识库', '为团队准备 GitHub 仓库和接入说明')}
           {choice('/join', 'join', '加入已有知识库', '将本地项目连接到团队仓库')}
         </div>
-        <EnvironmentDiagnostics />
-        <DesktopUpdater />
+        <div className="local-settings">
+          <EnvironmentDiagnostics />
+          <DesktopUpdater />
+        </div>
         {home.teams.length > 0 && (
           <Button kind="link" action={() => go('/projects')}>
             返回项目列表
@@ -319,27 +323,26 @@ export function Settings() {
   return (
     <div className="project-settings">
       <Heading title="项目设置" />
-      <EnvironmentDiagnostics />
-      <DesktopUpdater />
       <section className="settings-connection" aria-label="项目连接">
         <header className="settings-repository">
-          <span className="settings-book">
-            <Icon name="book" />
-          </span>
-          <div>
-            <h2>GitHub 知识库</h2>
-            <a
-              href={url}
-              onClick={(event) => {
-                event.preventDefault();
-                run(() => api.open(url));
-              }}
-            >
-              {team} <Icon name="external" />
-            </a>
-          </div>
+          <Icon name={project ? 'folder' : 'book'} />
+          <h2>{project ? base(project.dir) : '团队知识库'}</h2>
         </header>
         <dl className="settings-facts">
+          <div>
+            <dt>团队 Wiki</dt>
+            <dd>
+              <a
+                href={url}
+                onClick={(event) => {
+                  event.preventDefault();
+                  run(() => api.open(url));
+                }}
+              >
+                {team} <Icon name="external" />
+              </a>
+            </dd>
+          </div>
           <div>
             <dt>本地代码目录</dt>
             <dd>
@@ -386,7 +389,7 @@ export function Settings() {
                 </dd>
               </div>
               <div>
-                <dt>知识快照</dt>
+                <dt>知识同步</dt>
                 <dd>
                   <div className="settings-snapshot">
                     {snapshot ? (
@@ -394,9 +397,11 @@ export function Settings() {
                         <Status tone={snapshot.stale ? 'warning' : 'success'}>
                           {snapshot.stale ? '离线快照' : '已同步'}
                         </Status>
-                        <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
                         <span>
                           最近同步 <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
+                        </span>
+                        <span>
+                          版本 <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
                         </span>
                       </>
                     ) : info.status === 'rejected' ? (
@@ -415,6 +420,10 @@ export function Settings() {
         </dl>
       </section>
 
+      <div className="local-settings">
+        <EnvironmentDiagnostics />
+        <DesktopUpdater />
+      </div>
       <section className="settings-members" aria-labelledby="onboarding-heading">
         <header className="settings-action-row">
           <div>
@@ -489,290 +498,105 @@ export function Settings() {
   );
 }
 
-const curatorStatusRefreshMs = 2_000;
-
 export function Curator() {
-  const initial = useLoaderData<typeof curatorLoader>();
-  const [status, setStatus] = useState(initial);
-  const { run, report } = useWorkbench();
-  const { repo, config } = status;
-  const [mode, setMode] = useState(config.mode);
-  const [port, setPort] = useState(String(config.port));
-  const [publicUrl, setPublicUrl] = useState(config.publicUrl);
-  const [secret, setSecret] = useState('');
-  const [readError, setReadError] = useState('');
+  const { status, setStatus, readError } = useCuratorStatus();
+  const { busy, run, report, home } = useWorkbench();
+  const { repo } = status;
   const [starting, setStarting] = useState(false);
   const [stopPid, setStopPid] = useState<number>();
   const stopping = status.running && (status.stopping || (stopPid !== undefined && status.pid === stopPid));
 
-  useEffect(() => {
-    setStatus(initial);
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const next = await api.status(initial.repo);
-        if (active) {
-          setStatus(next);
-          setReadError('');
-        }
-      } catch (error) {
-        if (active) setReadError(errorText(error));
-      } finally {
-        if (active) timer = setTimeout(refresh, curatorStatusRefreshMs);
-      }
-    }
-    timer = setTimeout(refresh, curatorStatusRefreshMs);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [initial]);
-
-  const selectedMode = status.running ? (status.activeMode ?? config.mode) : mode;
-  const interval = status.pollIntervalMs === undefined ? null : `${status.pollIntervalMs / 1000} 秒`;
-  const listenPort = status.running ? (status.listenPort ?? config.port) : port;
-
-  function apply(start: boolean) {
+  const hasTasks = Object.values(status.tasks).some(Boolean);
+  function start() {
     run(async () => {
-      setStarting(start);
-      if (start) setStopPid(undefined);
+      setStarting(true);
+      setStopPid(undefined);
       try {
-        await api.configureCurator(repo, { mode, port: Number(port), publicUrl, secret });
-        setSecret('');
-        setStatus(start ? await api.start(repo) : await api.status(repo));
-        report(start ? '本机已启动自动处理' : '触发配置已保存');
+        setStatus(await api.start(repo));
       } finally {
         setStarting(false);
       }
     });
   }
-  function command(value: 'scan' | 'stop') {
+  function stop() {
     run(async () => {
-      if (value === 'stop') setStopPid(status.pid);
+      setStopPid(status.pid);
       try {
-        await api.controlCurator(repo, value);
+        await api.controlCurator(repo, 'stop');
+        setStatus(await api.status(repo));
       } catch (error) {
-        if (value === 'stop') setStopPid(undefined);
+        setStopPid(undefined);
         throw error;
       }
-      report(
-        value === 'scan' ? '已请求补扫，请查看最近成功扫描时间' : '已请求停止，当前处理结束后可修改配置',
-      );
+      report('已请求停止，当前处理结束后可修改配置');
     });
   }
   return (
-    <>
-      <Heading
-        title={labels.curator}
-        desc={`启动后会在 ${repo} 的原 PR 中整理分享，并在团队问题中引用已有答案，或请人查证。`}
-      />
-      <div className="curator-layout">
-        <section className="panel curator-runtime" aria-labelledby="curator-runtime-heading">
-          <div className="curator-panel-header">
-            <div className="actions">
-              <h2 id="curator-runtime-heading">本机运行状态</h2>
-              <span aria-live="polite">
-                <Status tone={status.running ? 'success' : 'neutral'}>
-                  {status.running ? '正在运行' : '尚未运行'}
-                </Status>
-              </span>
-            </div>
-            <Button
-              kind={status.running && !starting ? 'destructive' : 'primary'}
-              pending={starting || stopping}
-              action={() => (status.running ? command('stop') : apply(true))}
-            >
-              {starting
-                ? '正在启动…'
-                : stopping
-                  ? '正在停止…'
-                  : status.running
-                    ? '停止本机自动处理'
-                    : '在本机启动团队助手'}
-            </Button>
-          </div>
-          {(readError || status.lastError) && (
+    <div className="assistant-page">
+      <header className="assistant-header">
+        <div>
+          <h1 tabIndex={-1}>{labels.curator}</h1>
+          <p className="assistant-project">
+            <Icon name="git" />
+            {repo}
+          </p>
+        </div>
+      </header>
+      <div className="assistant-header">
+        <div>
+          <h2>自动化设置</h2>
+          <p className="assistant-project">整理团队分享、跟进提问，按项目经验更新检视 Skill。</p>
+          <p className="assistant-project">
+            上次开启　
+            {status.lastEnabledAt ? (
+              <time dateTime={status.lastEnabledAt}>{when(status.lastEnabledAt)}</time>
+            ) : (
+              '尚无记录'
+            )}
+          </p>
+        </div>
+        <div className="actions">
+          <Status tone={status.running ? 'success' : 'neutral'}>
+            {status.running ? '运行中' : '已关闭'}
+          </Status>
+          <Button
+            pending={Boolean(starting || stopping)}
+            kind={status.running ? 'destructive' : 'primary'}
+            disabled={busy || status.scanningOnce || (!status.running && !hasTasks)}
+            action={() => (status.running ? stop() : start())}
+          >
+            {starting
+              ? '正在启动…'
+              : stopping
+                ? '正在停止…'
+                : status.running
+                  ? '关闭团队助手'
+                  : '开启团队助手'}
+          </Button>
+        </div>
+        <div className="assistant-feedback">
+          {readError || status.lastError ? (
             <p className="message error" role="alert">
               {readError || status.lastError}
             </p>
-          )}
-          <dl className="curator-metrics">
-            {status.running && selectedMode === 'poll' && (
-              <div>
-                <dt>轮询间隔</dt>
-                <dd>{interval ?? '当前进程未报告'}</dd>
-              </div>
-            )}
-            <div>
-              <dt>最近成功扫描</dt>
-              <dd>
-                {status.lastPollAt ? (
-                  <time dateTime={status.lastPollAt}>{when(status.lastPollAt)}</time>
-                ) : (
-                  '尚无记录'
-                )}
-              </dd>
-            </div>
-            {status.running && selectedMode === 'webhook' && (
-              <>
-                <div>
-                  <dt>本机监听</dt>
-                  <dd>{status.listenPort ? <code>127.0.0.1:{status.listenPort}</code> : '尚未监听'}</dd>
-                </div>
-                <div>
-                  <dt>GitHub 投递</dt>
-                  <dd aria-live="polite">
-                    {status.delivery
-                      ? '连接已验证 · ' + status.delivery.event + ' · ' + when(status.delivery.at)
-                      : status.listenPort
-                        ? '等待首次签名投递（含 ping）'
-                        : '尚未验证'}
-                  </dd>
-                </div>
-              </>
-            )}
-          </dl>
-          <div className="curator-runtime-footer">
-            {status.running && (
-              <div className="actions">
-                <Button icon="refresh" kind="primary" disabled={stopping} action={() => command('scan')}>
-                  立即补扫
-                </Button>
-              </div>
-            )}
-            <details className="curator-diagnostics">
-              <summary>诊断信息</summary>
-              <dl className="project-details">
-                {status.delivery?.id && (
-                  <>
-                    <dt>投递 ID</dt>
-                    <dd>
-                      <code>{status.delivery.id}</code>
-                    </dd>
-                  </>
-                )}
-                <dt>日志位置</dt>
-                <dd>
-                  <code>{status.logFile}</code>
-                </dd>
-              </dl>
-            </details>
-          </div>
-        </section>
-        <section className="panel curator-config" aria-labelledby="curator-config-heading">
-          <h2 id="curator-config-heading">触发配置</h2>
-          <TriggerModes<typeof mode>
-            label="触发方式"
-            value={selectedMode}
-            disabled={status.running}
-            describedBy="curator-mode-hint"
-            choices={[
-              ['poll', '定时轮询'],
-              ['webhook', 'GitHub Webhook'],
-            ]}
-            change={setMode}
-          />
-          {selectedMode === 'webhook' && (
-            <fieldset disabled={status.running}>
-              <label>
-                公网 HTTPS 回调地址
-                <input
-                  type="url"
-                  placeholder="https://wiki.example.com/github"
-                  value={status.running ? config.publicUrl : publicUrl}
-                  onChange={(e) => setPublicUrl(e.target.value)}
-                />
-              </label>
-              <label>
-                本机监听端口
-                <input
-                  type="number"
-                  min="1"
-                  max="65535"
-                  value={listenPort}
-                  onChange={(e) => setPort(e.target.value)}
-                />
-              </label>
-              <label>
-                签名密钥
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={secret}
-                  onChange={(e) => setSecret(e.target.value)}
-                  placeholder={config.hasSecret ? '已设置，留空沿用' : '与 GitHub 仓库设置使用相同的密钥'}
-                />
-              </label>
-            </fieldset>
-          )}
-          {selectedMode === 'webhook' ? (
-            <>
-              <p id="curator-mode-hint">
-                启动时补扫一次，之后由 GitHub 事件触发。将公网回调转发至{' '}
-                <code>http://127.0.0.1:{listenPort}/github</code>。
-              </p>
-              <p>
-                在仓库 Webhook 设置中选择 <code>application/json</code>，订阅 Pull requests、Pull request
-                reviews、Pull request review comments、Issues 和 Issue comments。
-              </p>
-              <Button
-                icon="external"
-                action={() => run(() => api.open('https://github.com/' + repo + '/settings/hooks'))}
-              >
-                打开 GitHub Webhook 设置
-              </Button>
-            </>
           ) : (
-            <p id="curator-mode-hint">
-              启动时立即扫描分享和团队提问。
-              {!status.running &&
-                (interval ? (
-                  <>
-                    后续轮询间隔为 <strong>{interval}</strong>。
-                  </>
-                ) : (
-                  '请检查本机配置的轮询间隔。'
-                ))}
+            <p className="assistant-notice">
+              {!hasTasks ? '请先选择需要自动处理的任务。' : curatorOwnerHint}
             </p>
           )}
-          <p>{curatorOwnerHint}</p>
-          {!status.running && (
-            <div className="actions">
-              <Button action={() => apply(false)}>保存配置</Button>
-            </div>
-          )}
-        </section>
-        <section className="panel curator-recent" aria-labelledby="curator-recent-heading">
-          <h2 id="curator-recent-heading">最近处理</h2>
-          {status.recent.length ? (
-            <div className="item-list">
-              {status.recent.map((r) => (
-                <button key={r.url} className="row-action" onClick={() => run(() => api.open(r.url))}>
-                  <span>
-                    <strong>
-                      {r.kind === 'bounty' ? '团队提问' : '分享 PR'} #{r.number}
-                    </strong>
-                    <small>{r.summary}</small>
-                    <small>
-                      {states[r.status] || r.status} · <time dateTime={r.at}>{when(r.at)}</time>
-                    </small>
-                    {r.assignments?.map((event) => (
-                      <small key={event.id}>
-                        {event.action === 'assigned' ? '指派给' : '解除指派'} @{event.login} ·{' '}
-                        <time dateTime={event.at}>{when(event.at)}</time>
-                      </small>
-                    ))}
-                  </span>
-                  <Icon name="external" />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="muted">尚无本机处理记录。</p>
-          )}
-        </section>
+        </div>
       </div>
-    </>
+      <div className="assistant-task-grid">
+        {(['submission', 'dreaming', 'bounty', 'reviewSkill'] as const).map((kind) => (
+          <TeamTaskCard
+            key={repo + kind + (home.project?.dir ?? '')}
+            kind={kind}
+            status={status}
+            update={setStatus}
+            stopping={Boolean(stopping)}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
