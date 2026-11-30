@@ -18,10 +18,11 @@ let flushEditor: (() => Promise<void>) | undefined;
 ipcRenderer.on('superwiki:flush-before-close', async () => {
   try {
     await flushEditor?.();
-    await call('closeAfterSave');
   } catch {
-    /* Renderer presents a save failure and keeps the editor open. */
+    await call('closeAfterSave', false);
+    return;
   }
+  await call('closeAfterSave', true);
 });
 const api: DesktopApi = {
   desktopUpdate: request('desktopUpdate'),

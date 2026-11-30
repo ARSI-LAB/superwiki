@@ -29,6 +29,30 @@ pnpm dev
 
 在 macOS 上，设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 指向已打包的 `SuperWiki.app/Contents/MacOS/SuperWiki`，然后运行 `node --test tests/e2e/macos-notifications.mjs`。此测试通过临时项目发送两条真实通知，核对重复刷新后的通知中心记录，并验证逐项完成待办时对应提醒和 Dock 角标同步减少。首次运行时，如果 macOS 询问是否允许 SuperWiki 发送通知，请选择「允许」。
 
+## WSL 2
+
+在 WSL 终端中使用 Linux 版 Node.js 24 或更高版本，以及根目录指定版本的 pnpm。在 Linux 主目录单独检出源码，让 pnpm 安装 Linux 版 Electron、esbuild 等依赖，也让开发服务器能收到源码变更通知。
+
+```sh
+mkdir -p ~/src
+git clone https://github.com/FangchengDou/superwiki.git ~/src/superwiki
+cd ~/src/superwiki
+node -p "process.platform"  # 应输出 linux
+pnpm install --frozen-lockfile
+pnpm --filter superwiki... run build
+pnpm superwiki --help
+```
+
+CLI 可以在纯终端中使用。接入团队前，在同一发行版内运行 `gh auth status --active --hostname github.com`，确认登录账号。如果 `gh` 无法识别 `--active`，请更新 Linux 版 GitHub CLI。使用知识库问答或助手时，再用 `command -v codex`、`codex --version` 和 `codex login status` 检查 Linux 版 Codex。
+
+桌面工作台需要 WSLg。在有图形会话的 WSL 终端运行 `pnpm dev`，即可在 Windows 桌面看到工作台。打开项目时选择 Linux 路径，例如 `/home/<用户名>/src/my-project`。如果 Electron 提示缺少共享库，可在仓库根目录运行 `ldd apps/desktop/node_modules/electron/dist/electron | grep 'not found'` 查看缺项。本次验证使用的 Ubuntu 26.04 已有 GTK 3，通过以下命令补齐了 NSS、音频库和中文字体：
+
+```sh
+sudo apt install libnss3 libasound2t64 fonts-noto-cjk
+```
+
+运行 `pnpm test` 可验证 CLI、成员和 Curator 的本地流程。在 WSLg 中运行 `pnpm verify` 还会验证桌面交互和开发窗口热重启。
+
 ## 双成员复用实验
 
 成员 A 恢复中断的采样作业后，分享自己验证过的方法。实验检验成员 B 能否在另一个代码检出读取这条经验，恢复自己的作业，并引用实际使用的 Wiki 版本。需要 Python 3、可运行任务的 Agent CLI、已安装的 SuperWiki CLI，以及允许成员分享内容的专用 GitHub Wiki 仓库和正在运行的 Curator。
