@@ -1,17 +1,24 @@
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
 
 const here = import.meta.dirname;
+const { build } = JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8'));
 const root = path.resolve(here, '../..');
 const dist = path.join(here, 'dist');
 const nonce = randomBytes(18).toString('base64');
 
 export default defineConfig({
   main: {
+    define: {
+      SUPERWIKI_RELEASE_REPO: JSON.stringify(build.win.publish.owner + '/' + build.win.publish.repo),
+      SUPERWIKI_APP_ID: JSON.stringify(build.appId),
+      SUPERWIKI_PRODUCT_NAME: JSON.stringify(build.productName),
+    },
     resolve: {
       alias: {
         '@superwiki/core': path.join(root, 'packages/core/src/index.ts'),
@@ -22,6 +29,7 @@ export default defineConfig({
       outDir: path.join(dist, 'main'),
       externalizeDeps: false,
       rollupOptions: {
+        external: ['electron-updater'],
         input: {
           main: path.join(here, 'src/main/index.ts'),
         },

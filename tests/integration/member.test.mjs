@@ -174,6 +174,38 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.match(created.prompt, /^superwiki project join /m);
     assert.equal((await call(a, 'wiki', 'init', slug, '--update-cli')).prompt, created.prompt);
     assert.equal(await git(remote, 'rev-parse', 'main'), head);
+    const readme = await git(remote, 'show', 'main:README.md');
+    assert.ok(readme.includes(created.desktopPrompt));
+    assert.doesNotMatch(created.prompt, /桌面客户端/);
+    const old = path.join(work, 'old-wiki');
+    await git(work, 'clone', '-q', remote, old);
+    const oldBlock = created.prompt.replace('CLI 版本：' + version, 'CLI 版本：0.2.1');
+    await writeFile(
+      path.join(old, 'README.md'),
+      ['## 开始使用', '', '```text', oldBlock, '```', '', '## 团队备注', '保留此段'].join('\n'),
+    );
+    await git(
+      old,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@localhost',
+      'commit',
+      '-qam',
+      '旧版接入入口',
+    );
+    await git(old, 'push', '-q', 'origin', 'HEAD');
+    const legacy = await call(a, 'wiki', 'init', slug);
+    for (const prompt of [legacy.prompt, legacy.desktopPrompt]) {
+      assert.match(prompt, /^superwiki join /m);
+      assert.match(prompt, /superwiki sync --json/);
+      assert.ok(prompt.includes(blob));
+    }
+    await call(a, 'wiki', 'init', slug, '--update-cli');
+    const migrated = await git(remote, 'show', 'main:README.md');
+    assert.ok(migrated.includes(created.desktopPrompt));
+    assert.ok(migrated.endsWith('## 团队备注\n保留此段'));
+    assert.equal(migrated.match(/### 仅使用 CLI 接入/g)?.length, 1);
     await assert.rejects(call(a, 'wiki', 'init', repo, '--update-cli'), /自定义安装说明/);
   });
   assert.equal(await git(bare, 'rev-parse', 'main'), first);

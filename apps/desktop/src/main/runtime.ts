@@ -17,5 +17,7 @@ process.env.SUPERWIKI_ASSETS_DIR ??= path.join(cliRoot, 'dist/assets');
 process.env.SUPERWIKI_CURATOR_ENTRY ??= path.join(cliRoot, 'dist/curator.js');
 if (process.env.SUPERWIKI_DESKTOP_DATA)
   app.setPath('userData', path.resolve(process.env.SUPERWIKI_DESKTOP_DATA));
-app.setName('SuperWiki');
-if (process.platform === 'win32') app.setAppUserModelId('org.superwiki.desktop');
+declare const SUPERWIKI_PRODUCT_NAME: string;
+declare const SUPERWIKI_APP_ID: string;
+app.setName(SUPERWIKI_PRODUCT_NAME);
+if (process.platform === 'win32') app.setAppUserModelId(SUPERWIKI_APP_ID);

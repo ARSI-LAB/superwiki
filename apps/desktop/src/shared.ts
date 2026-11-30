@@ -48,7 +48,28 @@ export interface ToolDiagnostic {
   login?: string;
   detail?: string;
 }
+export interface DesktopUpdate {
+  version: string;
+  phase:
+    | 'idle'
+    | 'checking'
+    | 'current'
+    | 'available'
+    | 'downloading'
+    | 'ready'
+    | 'manual'
+    | 'installing'
+    | 'error';
+  nextVersion?: string;
+  percent?: number;
+  error?: string;
+}
 export interface DesktopApi {
+  desktopUpdate(): Promise<DesktopUpdate | null>;
+  checkDesktopUpdate(): Promise<DesktopUpdate>;
+  downloadDesktopUpdate(): Promise<DesktopUpdate>;
+  revealDesktopUpdate(): Promise<void>;
+  installDesktopUpdate(): Promise<void>;
   diagnostics(): Promise<ToolDiagnostic[]>;
   askKnowledge(question: string, context?: { question: string; answer: string }[]): Promise<KnowledgeAnswer>;
   home(): Promise<Workspace>;

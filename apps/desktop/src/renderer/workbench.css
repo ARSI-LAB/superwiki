@@ -768,16 +768,57 @@ main h1[tabindex='-1']:focus-visible {
 .settings-action-row p {
   margin: 3px 0 0;
 }
+.onboarding-snippet {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--canvas);
+}
+.snippet-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 4px 10px 0;
+  background: var(--paper);
+  border-radius: inherit;
+  border-bottom: 1px solid var(--line);
+}
+.snippet-tabs {
+  display: flex;
+  gap: 4px;
+}
+.snippet-tabs button {
+  min-height: 42px;
+  padding: 6px 10px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 14px;
+}
+.snippet-tabs button:hover {
+  background: var(--canvas);
+}
+.snippet-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+  font-weight: 650;
+}
+.snippet-toolbar > .secondary {
+  margin-block-end: 4px;
+  font-size: 13px;
+  min-height: 30px;
+}
 .settings-prompt {
   display: block;
-  margin-top: 16px;
-  padding: 12px;
+  padding: 14px 16px;
   width: 100%;
   min-height: 6em;
   field-sizing: content;
   resize: none;
   overflow-wrap: anywhere;
-  background: var(--canvas);
+  border: 0;
+  background: transparent;
   font: 13px/1.7 var(--mono);
 }
 .settings-removal {

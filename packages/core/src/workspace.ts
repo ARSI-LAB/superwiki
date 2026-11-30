@@ -31,6 +31,7 @@ import {
 } from './local.js';
 
 import { installerFile, installerPrompt, writeInstaller } from './installer.js';
+import { desktopPrompt, onboardingOptions } from './onboarding.js';
 import { prepareMember } from './member-profile.js';
 
 const labels = [
@@ -40,26 +41,43 @@ const labels = [
 ];
 
 function onboardingBlock(readme: string) {
-  const section = readme.split(/^## 开始使用[ \t]*\r?$/m)[1]?.split(/^## /m)[0] ?? '';
-  return /^`{3}text\r?\n([\s\S]*?)\r?\n`{3}(?:\r?$)/m.exec(section)?.[1] ?? '';
+  const heading = /^## 开始使用[ \t]*\r?$/m.exec(readme);
+  if (!heading) return null;
+  const start = heading.index + heading[0].length;
+  const section = readme.slice(start).split(/^## /m, 1)[0]!;
+  const fence = /^`{3}text\r?\n([\s\S]*?)\r?\n`{3}(?=\r?$)/gm;
+  const first = fence.exec(section);
+  if (!first) return null;
+  const desktopHeading = '### 安装桌面客户端并接入';
+  const before = section.slice(0, first.index).trimEnd();
+  if (!before.endsWith(desktopHeading))
+    return { prompt: first[1]!, start: start + first.index, length: first[0].length };
+  const second = fence.exec(section);
+  if (!second || section.slice(first.index + first[0].length, second.index).trim() !== '### 仅使用 CLI 接入')
+    return null;
+  const from = before.length - desktopHeading.length;
+  return { prompt: second[1]!, start: start + from, length: fence.lastIndex - from };
+}
+
+export function memberPromptFromCache(repo: string, block = '', archiveBlob?: string) {
+  const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1];
+  if (target?.toLowerCase() === repoURL(repo).toLowerCase()) {
+    const version = /^CLI 版本：(\S+)\s*$/m.exec(block)?.[1];
+    const blob = archiveBlob ?? /^安装包 Git blob：([a-f0-9]{40,64})\s*$/m.exec(block)?.[1];
+    if (version && blob) return installerPrompt(repo, version, blob);
+    const guide = /^官方安装说明：[ \t]*(https:\/\/\S+)\s*$/m.exec(block)?.[1];
+    if (guide) return memberPrompt(repo, guide);
+  }
+  return memberPrompt(repo);
 }
 
 async function promptAtCommit(repo: string, checkout: string, commit: string): Promise<string> {
   try {
-    const block = onboardingBlock(await git(checkout, ['show', commit + ':README.md']));
-    const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1] ?? '';
-    const guide = /^官方安装说明：[ \t]*(https:\/\/\S+)\s*$/m.exec(block)?.[1];
-    const version = /^CLI 版本：(\S+)\s*$/m.exec(block)?.[1];
-    if (version && repoSlug(target).toLowerCase() === repo.toLowerCase()) {
-      const blob = await git(checkout, ['rev-parse', commit + ':' + installerFile]);
-      return installerPrompt(repo, version, blob);
-    }
-    if (
-      guide &&
-      new URL(guide).protocol === 'https:' &&
-      repoSlug(target).toLowerCase() === repo.toLowerCase()
-    )
-      return memberPrompt(repo, guide);
+    const block = onboardingBlock(await git(checkout, ['show', commit + ':README.md']))?.prompt ?? '';
+    const blob = /^CLI 版本：/m.test(block)
+      ? await git(checkout, ['rev-parse', commit + ':' + installerFile])
+      : undefined;
+    return memberPromptFromCache(repo, block, blob);
   } catch {
     /* The team can edit its README or replace the onboarding section. */
   }
@@ -111,20 +129,22 @@ export async function init(input: string, updateCli = false) {
         await gitBytes(dir, ['show', 'FETCH_HEAD:README.md']).catch(() => Buffer.alloc(0))
       ).toString();
       const block = onboardingBlock(readme);
-      const pinned = /^安装包 Git blob：([a-f0-9]{40,64})$/m.exec(block)?.[1];
-      if (!pinned || !published.includes('安装包 Git blob：' + pinned))
+      const pinned = /^安装包 Git blob：([a-f0-9]{40,64})$/m.exec(block?.prompt ?? '')?.[1];
+      if (!block || !pinned || !published.includes('安装包 Git blob：' + pinned))
         throw new Error('首页使用自定义安装说明，请维护者核对后更新。');
       const previous = await git(dir, ['ls-tree', 'FETCH_HEAD', '--', installerFile]);
       if (previous && previous !== '100644 blob ' + pinned + '\t' + installerFile)
         throw new Error('现有安装包与首页记录不一致，请维护者核对 ' + installerFile);
       const prompt = await writeInstaller(dir, repo);
-      if (block.replaceAll('\r\n', '\n') === prompt) return { branch: name, prompt };
+      const eol = readme.includes('\r\n') ? '\r\n' : '\n';
+      const updated =
+        readme.slice(0, block.start) +
+        onboardingOptions(prompt).replaceAll('\n', eol) +
+        readme.slice(block.start + block.length);
+      if (updated === readme) return { branch: name, prompt };
       await git(dir, ['read-tree', 'FETCH_HEAD']);
       await git(dir, ['update-ref', 'HEAD', 'FETCH_HEAD']);
-      await atomicWrite(
-        pathJoin(dir, 'README.md'),
-        readme.replace(block, () => prompt),
-      );
+      await atomicWrite(pathJoin(dir, 'README.md'), updated);
       await git(dir, ['add', '--force', '--', 'README.md', installerFile]);
       await commitIdentity(dir, await currentLogin());
       await git(dir, ['commit', '-m', '更新成员 CLI 安装说明和团队安装包']);
@@ -139,9 +159,9 @@ export async function init(input: string, updateCli = false) {
     await cp(pathJoin(assetsRoot(), 'wiki-template'), dir, { recursive: true });
     await atomicWrite(
       pathJoin(dir, 'README.md'),
-      '# 团队知识库\n\n[阅读正式知识](wiki/index.md)\n\n## 开始使用\n\n复制下方提示词到本地代码项目的 Agent 会话，按步骤加入团队知识库。\n\n```text\n' +
-        prompt +
-        '\n```\n',
+      '# 团队知识库\n\n[阅读正式知识](wiki/index.md)\n\n## 开始使用\n\n选择一种接入方式，将对应提示词粘贴到本地代码项目的 Agent 会话。\n\n' +
+        onboardingOptions(prompt) +
+        '\n',
     );
     await commitIdentity(dir, await currentLogin());
     await git(dir, [
@@ -171,7 +191,7 @@ export async function init(input: string, updateCli = false) {
       '--force',
     ]);
   }
-  return { repo, url, branch, prompt };
+  return { repo, url, branch, prompt, desktopPrompt: desktopPrompt(prompt) };
 }
 
 export async function createWiki(name: string, visibility: 'private' | 'public' = 'private') {

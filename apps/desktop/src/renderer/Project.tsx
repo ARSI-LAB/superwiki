@@ -1,3 +1,5 @@
+import { desktopPrompt } from '@superwiki/core/onboarding';
+import { DesktopUpdater } from './DesktopUpdater';
 import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { ProjectChoices } from './ProjectSwitcher';
 import type { settingsLoader, curatorLoader } from './loaders';
@@ -67,6 +69,7 @@ export function Welcome() {
           {choice('/join', 'join', '加入已有知识库', '将本地项目连接到团队仓库')}
         </div>
         <EnvironmentDiagnostics />
+        <DesktopUpdater />
         {home.teams.length > 0 && (
           <Button kind="link" action={() => go('/projects')}>
             返回项目列表
@@ -225,6 +228,69 @@ export function Onboarding() {
   );
 }
 
+const onboardingModes = ['桌面客户端 + CLI', '仅 CLI'] as const;
+
+function OnboardingSnippet({ cliPrompt }: { cliPrompt: string }) {
+  const [active, setActive] = useState(0);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const text = active === 0 ? desktopPrompt(cliPrompt) : cliPrompt;
+  return (
+    <div className="onboarding-snippet">
+      <div className="snippet-toolbar">
+        <div className="snippet-tabs" role="tablist" aria-label="接入方式">
+          {onboardingModes.map((label, index) => (
+            <button
+              key={label}
+              id={'onboarding-tab-' + index}
+              type="button"
+              role="tab"
+              aria-selected={active === index}
+              aria-controls="onboarding-content"
+              tabIndex={active === index ? 0 : -1}
+              ref={(node) => {
+                tabs.current[index] = node;
+              }}
+              onClick={() => setActive(index)}
+              onKeyDown={(event) => {
+                let next;
+                switch (event.key) {
+                  case 'ArrowLeft':
+                  case 'ArrowRight':
+                    next = 1 - index;
+                    break;
+                  case 'Home':
+                    next = 0;
+                    break;
+                  case 'End':
+                    next = 1;
+                    break;
+                  default:
+                    return;
+                }
+                event.preventDefault();
+                setActive(next);
+                tabs.current[next]?.focus();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <CopyPrompt key={text} text={text} kind="secondary" />
+      </div>
+      <div id="onboarding-content" role="tabpanel" aria-labelledby={'onboarding-tab-' + active}>
+        <textarea
+          className="settings-prompt"
+          aria-label="成员接入说明"
+          readOnly
+          spellCheck={false}
+          value={text}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function Settings() {
   const { home, run, report, busy } = useWorkbench();
   const navigate = useNavigate();
@@ -254,6 +320,7 @@ export function Settings() {
     <div className="project-settings">
       <Heading title="项目设置" />
       <EnvironmentDiagnostics />
+      <DesktopUpdater />
       <section className="settings-connection" aria-label="项目连接">
         <header className="settings-repository">
           <span className="settings-book">
@@ -365,16 +432,9 @@ export function Settings() {
             <h2 id="onboarding-heading">成员接入</h2>
             <p>成员可将提示词粘贴到本地代码项目的 Agent 会话，加入团队知识库。</p>
           </div>
-          {prompt.status === 'fulfilled' && <CopyPrompt key={prompt.value} text={prompt.value} />}
         </header>
         {prompt.status === 'fulfilled' ? (
-          <textarea
-            className="settings-prompt"
-            aria-label="成员接入说明"
-            readOnly
-            spellCheck={false}
-            value={prompt.value}
-          />
+          <OnboardingSnippet cliPrompt={prompt.value} />
         ) : (
           <p className="error" role="alert">
             {errorText(prompt.reason)}

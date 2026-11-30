@@ -18,7 +18,7 @@ npm install --global ./artifacts/superwiki-0.3.0.tgz
 
 安装命令中的文件名以本次打包输出为准。运行 `superwiki --help` 查看命令。需要登录 GitHub 时可运行 `gh auth login`。
 
-需要图形界面时，在已安装依赖的源码目录运行 `pnpm dev` 打开桌面工作台。Windows 用户也可以运行团队分发的 NSIS 安装程序，从开始菜单打开 SuperWiki。Windows 和 macOS 的打包步骤见[开发与验证](docs/development.md)。
+桌面用户可从[最新正式版](https://github.com/FangchengDou/superwiki/releases/latest)下载 Windows x64 安装程序或 Apple Silicon Mac ZIP。Windows 运行安装程序；Mac 解压后将 SuperWiki.app 拖入「应用程序」。之后可在欢迎页或「项目设置」检查更新：Windows 支持安装并重启，Mac 下载并校验 ZIP 后手动替换。源码开发可运行 `pnpm dev`，打包步骤见[开发与验证](docs/development.md)。
 
 ## CLI 命令体系
 
@@ -45,7 +45,7 @@ CLI 0.3.0 起统一使用 `superwiki <命令组> <动作>`。升级已有脚本�
 
 ## 加入团队
 
-从**团队知识库的 GitHub 首页**复制「开始使用」中的接入提示词，粘贴到**本地代码项目**的 Agent 会话。提示词会引导 Agent 安装 CLI、加入团队、验证成员 Skill，并说明如何用桌面客户端打开同一个项目。也可以在桌面选择「加入已有知识库」，或在代码项目的 Git 检出中运行：
+打开**团队知识库的 GitHub 首页**，在「开始使用」选择「安装桌面客户端并接入」或「仅使用 CLI 接入」，将对应提示词粘贴到**要接入的本地代码项目**的 Agent 会话。两种方式都会安装团队 CLI、绑定这个项目并验证成员 Skill。选择桌面方式时，Agent 会先安装或复用客户端，最后用它打开同一项目的知识索引。也可以在桌面选择「加入已有知识库」，或在代码项目的 Git 检出中运行：
 
 ```sh
 superwiki project join owner/team-wiki

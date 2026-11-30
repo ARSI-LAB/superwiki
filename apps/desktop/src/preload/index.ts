@@ -24,6 +24,11 @@ ipcRenderer.on('superwiki:flush-before-close', async () => {
   }
 });
 const api: DesktopApi = {
+  desktopUpdate: request('desktopUpdate'),
+  checkDesktopUpdate: request('checkDesktopUpdate'),
+  downloadDesktopUpdate: request('downloadDesktopUpdate'),
+  revealDesktopUpdate: request('revealDesktopUpdate'),
+  installDesktopUpdate: request('installDesktopUpdate'),
   home: request('home'),
   diagnostics: request('diagnostics'),
   login: request('login'),

@@ -10,22 +10,21 @@ export function installerPrompt(repo: string, version: string, blob: string) {
   if (!/^\d+\.\d+\.\d+([+-][\w.-]+)?$/.test(version) || !/^[a-f0-9]{40,64}$/.test(blob))
     throw new Error('CLI 安装包的版本或 Git 对象标识无效。');
   const url = repoURL(repo);
-  return `请帮我将当前代码项目加入 SuperWiki。
+  return `请将当前代码项目接入团队 Wiki。
 
 团队知识库：${url}
 CLI 版本：${version}
 安装包 Git blob：${blob}
 
 ${memberPrerequisites(repo)}
-
-2. 在新的临时目录下载并安装团队固定的构建，即使本机已有同版本。Windows 请用命令提示符（cmd.exe）执行安装和接入命令，以原样保存二进制安装包。
+在临时目录下载团队固定的 CLI 包（Windows 请用 cmd.exe）：
 gh api -H "Accept: application/vnd.github.raw+json" repos/${repoSlug(repo)}/git/blobs/${blob} > ${installerFile}
 git hash-object --no-filters ${installerFile}
-只有下载成功且校验结果与上面的 Git blob 完全一致时，才执行：
+校验值与上面的 Git blob 一致后，安装此包并确认版本：
 npm install --global --offline --ignore-scripts ./${installerFile}
-运行 superwiki --version，确认当前命令来自刚安装的位置，版本为 ${version}。如果命令找不到或命中了旧安装，先检查 npm prefix --global 和 PATH，再继续。
+superwiki --version
 
-${memberJoinSteps(url)}`;
+${memberJoinSteps(url, /^0\.[012]\./.test(version))}`;
 }
 
 // Build the dependency-free npm archive from the running distribution. A member

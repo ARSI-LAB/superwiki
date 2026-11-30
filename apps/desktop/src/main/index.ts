@@ -1,6 +1,7 @@
 import { environmentDiagnostics, ensureGitPath, ensureToolPath } from './environment.js';
 import { createWorkspaceSession } from './workspace-session.js';
 import { createActivityFeed } from './activity-feed.js';
+import { desktopUpdates } from './updates.js';
 import { githubUrl } from './github-url.js';
 import { registerDesktopRequests } from './ipc.js';
 import { DraftShares } from './draft-shares.js';
@@ -60,7 +61,7 @@ async function teamPrompt(team: { repo: string; prompt?: string }, dir: string |
     await verifySelection({ repo: team.repo, dir });
     return core.projectPrompt(dir);
   }
-  return core.publishedPrompt(team.repo).catch(() => team.prompt ?? core.memberPrompt(team.repo));
+  return core.publishedPrompt(team.repo).catch(() => core.memberPromptFromCache(team.repo, team.prompt));
 }
 async function rememberTeam(result: { repo: string; prompt: string; url: string }) {
   await persist(remember(session.settings, result.repo, null, result.prompt));
@@ -87,6 +88,11 @@ function register() {
       withSettings,
     },
     {
+      desktopUpdate: desktopUpdates.status,
+      checkDesktopUpdate: desktopUpdates.check,
+      downloadDesktopUpdate: desktopUpdates.download,
+      revealDesktopUpdate: desktopUpdates.reveal,
+      installDesktopUpdate: desktopUpdates.install,
       diagnostics: environmentDiagnostics,
       home: async () => {
         const home = workspace(session.settings);
@@ -293,7 +299,7 @@ async function createWindow() {
     guardClose = false;
   });
   window.on('close', (event) => {
-    if (guardClose && !window?.webContents.isCrashed()) {
+    if (guardClose && desktopUpdates.status()?.phase !== 'installing' && !window?.webContents.isCrashed()) {
       event.preventDefault();
       window?.webContents.send('superwiki:flush-before-close');
     }

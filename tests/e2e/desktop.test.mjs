@@ -83,7 +83,10 @@ test(
     await button('在本机启动团队助手').waitFor();
     await button('项目设置').click();
     await ready();
-    assert.equal(await onboarding.inputValue(), configured.team.prompt);
+    const desktopInstructions = await onboarding.inputValue();
+    assert.ok(desktopInstructions.includes('https://github.com/FangchengDou/superwiki/releases/latest'));
+    assert.ok(desktopInstructions.includes('打开本地项目'));
+    assert.ok(desktopInstructions.includes(configured.team.prompt));
     assert.equal(await onboarding.isEditable(), false);
     await app.evaluate(({ clipboard }) => {
       clipboard.writeText = (text) => {
@@ -94,7 +97,20 @@ test(
     await onboardingRegion.getByRole('button', { name: '复制提示词' }).click();
     await onboardingRegion.getByRole('button', { name: '已复制提示词' }).waitFor();
     const copiedPrompt = await app.evaluate(() => globalThis.desktopTestClipboard);
-    assert.equal(copiedPrompt, configured.team.prompt);
+    assert.equal(copiedPrompt, desktopInstructions);
+    const modes = onboardingRegion.getByRole('tablist', { name: '接入方式' });
+    const desktopTab = modes.getByRole('tab', { name: '桌面客户端 + CLI' });
+    const cliTab = modes.getByRole('tab', { name: '仅 CLI' });
+    assert.equal(await desktopTab.getAttribute('aria-selected'), 'true');
+    await desktopTab.press('ArrowRight');
+    assert.equal(await cliTab.getAttribute('aria-selected'), 'true');
+    assert.ok(await onboardingRegion.getByRole('tabpanel', { name: '仅 CLI' }).isVisible());
+    assert.equal(await onboarding.inputValue(), configured.team.prompt);
+    assert.doesNotMatch(configured.team.prompt, /桌面客户端/);
+    await onboardingRegion.getByRole('button', { name: '复制提示词' }).click();
+    assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), configured.team.prompt);
+    await desktopTab.click();
+    assert.equal(await onboarding.inputValue(), desktopInstructions);
     assert.ok(await onboarding.evaluate((element) => element.scrollHeight <= element.clientHeight + 1));
     await t.test('复制接入提示词，安装固定的 CLI 和 Skill，再用新桌面客户端打开同一检出', async () => {
       const checkout = path.join(temp, 'member via prompt');

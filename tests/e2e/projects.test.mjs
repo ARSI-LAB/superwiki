@@ -185,6 +185,7 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   await writeFile(settingsFile, JSON.stringify(settings));
   const session = await openProfile(profile);
   await session.page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
+  await session.page.getByRole('tab', { name: '仅 CLI' }).click();
   assert.equal(await session.page.getByRole('textbox', { name: '成员接入说明' }).inputValue(), team.prompt);
   const publisher = path.join(temp, 'publisher');
   await git('clone', '-q', fixture.gitdir, publisher);

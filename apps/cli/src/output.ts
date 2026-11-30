@@ -6,7 +6,7 @@ export function human(command: string, value: unknown): string {
   const result = value as Result;
   switch (command) {
     case 'wiki init':
-      return `团队知识库已初始化 · ${result.repo}\n\n成员接入说明\n${result.prompt}`;
+      return `团队知识库已初始化 · ${result.repo}\n\n安装桌面客户端并接入\n${result.desktopPrompt}\n\n仅使用 CLI 接入\n${result.prompt}`;
     case 'project status': {
       const snapshot = result.snapshot as Result | null;
       return [
