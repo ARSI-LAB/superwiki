@@ -1,5 +1,5 @@
 export function desktopPrompt(cliPrompt: string) {
-  return `请使用 SuperWiki 桌面客户端。若尚未安装，从 https://github.com/FangchengDou/superwiki/releases/latest 下载适合本机系统和架构的正式版。
+  return `请使用 SuperWiki 桌面客户端。Windows 和 macOS 可从 https://github.com/FangchengDou/superwiki/releases/latest 下载适合本机的正式版。在 WSL 2 中，请按 SuperWiki 源码仓库 docs/development.md 的 WSL 2 说明通过 WSLg 启动桌面端，并在同一发行版中完成以下步骤。
 
 ${cliPrompt}
 

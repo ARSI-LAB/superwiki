@@ -13,11 +13,11 @@ export function hasAssistantTray() {
 }
 
 async function assistantTrayImage() {
-  if (process.platform !== 'darwin') return app.getFileIcon(process.execPath, { size: 'small' });
+  if (process.platform === 'win32') return app.getFileIcon(process.execPath, { size: 'small' });
 
   const image = nativeImage.createFromDataURL(trayIcon);
   image.addRepresentation({ scaleFactor: 2, dataURL: trayIconRetina });
-  image.setTemplateImage(true);
+  if (process.platform === 'darwin') image.setTemplateImage(true);
   return image;
 }
 

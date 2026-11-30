@@ -68,7 +68,9 @@
     },
     "nsis": {
       "perMachine": false,
-      "oneClick": true,
+      "oneClick": false,
+      "allowElevation": false,
+      "include": "build/shortcuts.nsh",
       "createStartMenuShortcut": true
     }
   },

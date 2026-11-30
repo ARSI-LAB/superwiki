@@ -9,6 +9,10 @@ import { createHmac } from 'node:crypto';
 import { processItem, signed } from '../../packages/curator/dist/index.js';
 
 const slug = 'demo/knowledge';
+// This suite runs in its own test process. All remotes are temporary local repositories.
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.env.GIT_ALLOW_PROTOCOL = 'file';
 const handbook = await readFile(
   new URL('../../assets/wiki-template/curator/memory.md', import.meta.url),
   'utf8',
