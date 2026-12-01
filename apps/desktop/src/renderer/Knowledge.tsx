@@ -1,3 +1,4 @@
+import { knowledgeSource, wikiCitation, type SnapshotRevision } from '@superwiki/core/wiki-links';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useLoaderData, useNavigate, useRevalidator, useSearchParams } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
@@ -14,20 +15,6 @@ interface Folder {
 const order = new Intl.Collator('zh-CN', { numeric: true });
 const lookupPrompt =
   '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。找到相关条目后，先打开同步快照中的正文，读出适用条件和验证方法，再决定本次任务怎么做。答复中说明采用了哪一步，并附上固定版本的原文链接。没有找到时说明查过哪里、还缺什么依据。';
-function wikiCitation(text: string, repo: string) {
-  const url = URL.parse(text);
-  const prefix = '/' + repo + '/blob/';
-  if (url?.origin !== 'https://github.com' || !url.pathname.toLowerCase().startsWith(prefix.toLowerCase()))
-    return null;
-  const match = /^([a-f0-9]{40}|[a-f0-9]{64})\/wiki\/(.+)$/i.exec(url.pathname.slice(prefix.length));
-  if (!match) return null;
-  try {
-    return { commit: match[1]!.toLowerCase(), path: decodeURIComponent(match[2]!), url: url.href };
-  } catch {
-    return null;
-  }
-}
-
 function buildTree(entries: Article[]) {
   const root: Folder = { folders: new Map(), files: [] };
   for (const entry of entries) {
@@ -46,13 +33,13 @@ function buildTree(entries: Article[]) {
 }
 function ArticleBody({
   article,
-  version,
+  snapshot,
   follow,
   opened,
 }: {
   opened: boolean;
   article: Article;
-  version: string;
+  snapshot: SnapshotRevision;
   follow(href: string): void;
 }) {
   const { go } = useWorkbench();
@@ -66,8 +53,7 @@ function ArticleBody({
     for (const item of outline) item.tabIndex = -1;
     return { title, html: doc.body.innerHTML, outline: outline.map((item) => item.textContent) };
   }, [article.body]);
-  const url =
-    'https://github.com/' + version + '/wiki/' + article.path.split('/').map(encodeURIComponent).join('/');
+  const url = knowledgeSource(snapshot, article).url;
   function link(event: MouseEvent) {
     const anchor = (event.target as Element).closest('a');
     if (anchor) {
@@ -85,7 +71,7 @@ function ArticleBody({
       <div className="article-meta">
         <span className="source knowledge-path">{article.path}</span>
         <span className="snapshot-meta">
-          快照 <code>{version.split('/').at(-1)?.slice(0, 8)}</code>
+          快照 <code>{snapshot.commit.slice(0, 8)}</code>
         </span>
         <Button action={() => go('/editor?file=' + encodeURIComponent('wiki/' + article.path))}>
           编辑此页
@@ -363,7 +349,7 @@ export function Knowledge() {
               key={active.path}
               opened={openedPath === active.path}
               article={active}
-              version={snapshot.repo + '/blob/' + snapshot.commit}
+              snapshot={snapshot}
               follow={follow}
             />
           </section>

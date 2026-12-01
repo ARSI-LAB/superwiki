@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import { app, dialog, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
+import { appIcon } from './app-icon.js';
 import { ensureToolPath } from './environment.js';
 import { findBinding } from '@superwiki/core';
 import {
@@ -16,8 +17,8 @@ import trayIconRetina from './superwiki-tray@2x.png?inline';
 
 export const keepWindowInTray = process.platform === 'win32' || process.platform === 'darwin';
 
-async function assistantTrayImage() {
-  if (process.platform === 'win32') return app.getFileIcon(process.execPath, { size: 'small' });
+function assistantTrayImage() {
+  if (process.platform === 'win32') return appIcon;
 
   const image = nativeImage.createFromDataURL(trayIcon);
   image.addRepresentation({ scaleFactor: 2, dataURL: trayIconRetina });
@@ -86,7 +87,7 @@ export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
       return;
     }
     if (!tray) {
-      tray = new Tray(await assistantTrayImage());
+      tray = new Tray(assistantTrayImage());
       tray.on('click', () => void open());
       if (process.platform === 'darwin') tray.on('right-click', () => tray?.popUpContextMenu(contextMenu));
     }

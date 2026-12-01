@@ -27,6 +27,15 @@ pnpm package:cli
 
 CLI 0.3.0 起统一使用 `superwiki <命令组> <动作>`。升级已有脚本时，将 `superwiki sync` 改为 `superwiki wiki sync`，其余命令按下表更新。`superwiki --help` 列出全部命令，`superwiki draft --help` 查看一组动作，`superwiki assistant configure --help` 查看具体参数。成员命令默认使用当前检出，可用 `--project <目录>` 切换；脚本可加 `--json` 读取结果。
 
+使用 `--json` 时，成功结果写入 stdout，退出码为 0。命令组和帮助返回 `commands`、`globalFlags`，版本返回 `version`。失败时退出码为 1，stderr 输出一个 JSON 对象：`error` 是给人看的说明，脚本可以按 `code` 选择后续动作。
+
+| 错误码 | 调用者可以做什么 |
+| --- | --- |
+| `INVALID_ARGUMENT` | 检查命令、选项或错误消息指出的参数。 |
+| `PROJECT_NOT_JOINED` | 核对 `--project` 指向的检出，或先执行 `project join`。 |
+| `DEPENDENCY_MISSING` | 根据提示安装缺少的命令行工具，并检查 PATH。 |
+| `COMMAND_FAILED` | 查看 `error` 中的执行失败原因。 |
+
 | 命令组 | 动作 | 用途 |
 | --- | --- | --- |
 | `project` | `join`、`status` | 接入团队，核对本地绑定和快照 |

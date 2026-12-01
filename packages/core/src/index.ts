@@ -1,7 +1,9 @@
+export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
+export { SuperWikiError } from './errors.js';
 export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
-export { writeGitTree, type TreeEdit } from './git-tree.js';
+export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
 export { isMemberInbox, memberInbox, validWikiSegment } from './wiki-format.js';
 export {
   assetsRoot,
@@ -22,14 +24,8 @@ export {
   publishedPrompt,
   memberPromptFromCache,
 } from './workspace.js';
-export {
-  sync,
-  listKnowledge,
-  listTeamKnowledge,
-  getProject,
-  readWikiTree,
-  InvalidWikiTree,
-} from './knowledge.js';
+export { sync, listKnowledge, listTeamKnowledge, getProject } from './knowledge.js';
+export { readWikiTree, InvalidWikiTree } from './wiki-tree.js';
 export {
   createAssistantDraft,
   listDrafts,
@@ -53,7 +49,7 @@ export {
 export type { Snapshot } from './knowledge.js';
 export { binding, findBinding, locked, writeJson, type Project } from './local.js';
 export type { Draft, Preview } from './drafts.js';
-export type { Submission } from './submissions.js';
+export type { Submission } from './submission-state.js';
 export type { Activity, ActivityItem } from './activity.js';
 export {
   wikiEditor,

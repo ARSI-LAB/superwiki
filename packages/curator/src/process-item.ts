@@ -2,7 +2,14 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkBountyDecision, discussion } from './bounty.js';
 import { readMemory } from './memory.js';
-import { git, repoSlug, parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from '@superwiki/core';
+import {
+  git,
+  repositoryFileUrl,
+  repoSlug,
+  parseCuratorReceipt,
+  withCuratorReceipt,
+  type CuratorReceipt,
+} from '@superwiki/core';
 import { codexAgent, validateBounty, type Agent, type BountyDecision } from './agent.js';
 import {
   isBounty,
@@ -48,14 +55,7 @@ function stamp(
   };
 }
 function entryLink(repo: string, sha: string, path: string) {
-  return (
-    'https://github.com/' +
-    repo +
-    '/blob/' +
-    checkSha(sha) +
-    '/' +
-    path.split('/').map(encodeURIComponent).join('/')
-  );
+  return repositoryFileUrl(repo, checkSha(sha), path);
 }
 const queues = new Map<string, Promise<unknown>>();
 // Poll, Webhook and public programmatic calls share one serialized repository checkout.
@@ -177,7 +177,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
           ...discussion(comments, (c) => receipt(c)?.kind === 'bounty'),
           related,
           wikiCommit: base,
-          wikiURL: 'https://github.com/' + repo + '/blob/' + base + '/',
+          wikiURL: repositoryFileUrl(repo, base, ''),
           wiki: wiki.pages,
           curatorMemory: (await readMemory(dirs.checkout, base)).body,
           omittedWikiPages: wiki.omitted,
@@ -188,7 +188,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         decision,
         allowed,
         wiki.pages,
-        'https://github.com/' + repo + '/blob/' + base + '/',
+        repositoryFileUrl(repo, base, ''),
         related,
       );
       journal.bounty = { input, decision };

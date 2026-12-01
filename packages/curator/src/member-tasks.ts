@@ -15,7 +15,7 @@ import {
   createAssistantDraft,
 } from '@superwiki/core';
 import { codexCommand } from './agent.js';
-import { digest } from './state.js';
+import { digest } from './runtime-files.js';
 import { configAt, changeReplies, repliesAt, type MemberPaths } from './member-state.js';
 
 const fields = { key: { type: 'string' }, body: { type: 'string' } };

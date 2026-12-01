@@ -48,6 +48,11 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await mkdir(cwd);
     await git(cwd, 'init', '-q', '-b', 'main');
   }
+  await assert.rejects(call(a, 'project', 'status'), (err) => {
+    assert.equal(err.code, 1);
+    assert.equal(JSON.parse(err.stderr).code, 'PROJECT_NOT_JOINED');
+    return true;
+  });
   const initialized = await call(a, 'wiki', 'init', repo);
   assert.match(initialized.prompt, /example\/team-wiki/);
   assert.equal(initialized.repo, repo);
@@ -88,6 +93,8 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
           url: 'https://github.com/' + repo + '/blob/' + first + '/wiki/project/index.md',
         },
       ]);
+      const text = await cmd(reader, process.execPath, [cli, 'wiki', 'search', 'APPROVED PROJECT RULES']);
+      assert.equal(text, `知识快照 · ${repo} @ ${first}\nProject\n  ${hits.entries[0].url}`);
       assert.deepEqual((await call(reader, 'wiki', 'search', 'missing-fixture-term')).entries, []);
       assert.deepEqual((await call(reader, 'draft', 'list')).drafts, [
         { id: 'reader-note', title: '只读接入时的本地笔记', file: draft },
@@ -289,6 +296,38 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   assert.match(await readFile(homepage, 'utf8'), /负责界面和交互/);
   await assert.rejects(access(path.join(aJoin.snapshot.root, 'members/demo/index.md')), { code: 'ENOENT' });
   const { publish, projectPrompt } = await import('../../packages/core/dist/index.js');
+  await t.test('编辑草稿可以分步重组，发布前校验与同步相同的 Wiki 修订', async () => {
+    const { wikiEditor, wikiFile, changeWikiFile, publishWikiEdit } =
+      await import('../../packages/core/dist/index.js');
+    const original = await wikiEditor(a);
+    const home = await wikiFile(a, original.revision, 'wiki/index.md');
+    let state = await changeWikiFile(a, original.revision, { kind: 'remove', path: 'wiki/index.md' });
+    await assert.rejects(publishWikiEdit(a, state.revision, '调整索引', repo), /缺少 wiki\/index.md/);
+    assert.equal((await wikiEditor(a)).revision, state.revision);
+    state = await changeWikiFile(a, state.revision, { kind: 'save', path: 'wiki/index.md', text: home.text });
+    assert.equal(state.revision, original.revision);
+    const manifest = await wikiFile(a, state.revision, 'superwiki.json');
+    state = await changeWikiFile(a, state.revision, {
+      kind: 'save',
+      path: 'superwiki.json',
+      text: '{"formatVersion":999}',
+    });
+    await assert.rejects(publishWikiEdit(a, state.revision, '调整版本', repo), /仅支持版本 1/);
+    state = await changeWikiFile(a, state.revision, {
+      kind: 'save',
+      path: 'superwiki.json',
+      text: manifest.text,
+    });
+    assert.equal(state.changes, 0);
+    assert.equal(await git(bare, 'for-each-ref', '--format=%(refname)', 'refs/heads/wiki-edit'), '');
+  });
+  await t.test('生成 Git 树时拒绝隐式移除未指定的子文件', async () => {
+    const { writeGitTree } = await import('../../packages/core/dist/index.js');
+    await assert.rejects(
+      writeGitTree(bare, 'main', [{ path: 'wiki', mode: '100644', body: '覆盖目录' }]),
+      /覆盖其他文件/,
+    );
+  });
   await t.test('同时保存同一版草稿时保留先写入的编辑，同内容重试可成功', async () => {
     const { saveDraft } = await import('../../packages/core/dist/index.js');
     const draft = await saveDraft(a, 'concurrent-save', '原版');

@@ -1,0 +1,12 @@
+name: 准备 SuperWiki 工作区
+description: 安装 Node.js 和仓库指定的 pnpm，并按锁文件安装依赖
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: 24.x
+    - uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
+    - name: 安装依赖
+      shell: bash
+      run: pnpm install --frozen-lockfile

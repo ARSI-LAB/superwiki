@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   assetsRoot,
+  repositoryFileUrl,
+  commitGitTree,
   git,
   isMemberInbox,
   readGitBlobs,
@@ -73,7 +75,7 @@ export async function dream(
   });
   const context = {
     repo,
-    sourceURL: 'https://github.com/' + repo + '/blob/' + base + '/',
+    sourceURL: repositoryFileUrl(repo, base, ''),
     files: paths,
   };
   const pending =
@@ -127,23 +129,13 @@ export async function dream(
   let commit = base;
   if (edits.length) {
     const tree = await writeGitTree(dir, base, edits);
-    // update-index can implicitly replace a directory or file ancestor. Verify the actual changes.
-    const changes = (await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, tree]))
-      .split('\0')
-      .filter(Boolean);
-    if (changes.some((path) => !names.has(path))) throw Error('Dreaming 的改动会覆盖其他文件。');
     await readWikiTree(dir, tree);
-    if (changes.length) {
-      const actor = await host.login();
-      const email = actor + '@users.noreply.github.com';
-      commit = await git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', base], {
-        input: 'Dreaming：整理团队 Wiki\n',
-        env: {
-          GIT_AUTHOR_NAME: actor,
-          GIT_COMMITTER_NAME: actor,
-          GIT_AUTHOR_EMAIL: email,
-          GIT_COMMITTER_EMAIL: email,
-        },
+    if (tree !== (await git(dir, ['rev-parse', base + '^{tree}']))) {
+      commit = await commitGitTree(dir, {
+        tree,
+        parent: base,
+        title: 'Dreaming：整理团队 Wiki',
+        login: await host.login(),
       });
       const ref = 'refs/heads/' + meta.default_branch;
       // A concurrent update or a rejected push leaves the last successful checkpoint intact.

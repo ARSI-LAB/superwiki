@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rankPassages, resolveAnswer } from '../../apps/desktop/src/main/knowledge-passages.ts';
+import { rankPassages, resolveAnswer } from '../../packages/curator/src/knowledge-passages.ts';
 
 test('问题正文和上一轮问题共同决定排序，返回最多八个非空片段', () => {
   const article = (path, body) => ({ path, title: '', body });

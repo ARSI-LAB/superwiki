@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -101,7 +101,7 @@ test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
   });
   assert.equal((await once(proc, 'close'))[0], 1);
   assert.equal(stdout, '');
-  assert.deepEqual(JSON.parse(stderr), { error: 'gh: offline' });
+  assert.deepEqual(JSON.parse(stderr), { error: 'gh: offline', code: 'COMMAND_FAILED' });
 });
 
 test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签名投递', { timeout: 20_000 }, async (t) => {
@@ -284,4 +284,39 @@ test('每天审阅在本机设定时间只触发一次，提问轮询独立继�
   const status = await curatorStatus(repo, opts);
   assert.equal(new Date(status.history.submission.lastScan).getHours(), 18);
   assert.equal(new Date(status.history.submission.nextScan).getDate(), 2);
+});
+
+test('并发启动接管旧进程锁时只产生一个有效持有者', async (t) => {
+  const { acquire, owner } = await import('../../packages/curator/dist/worker-process.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'superwiki-worker-lease-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'process.lock');
+  const expired = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  await once(expired, 'exit');
+  await writeFile(
+    file,
+    JSON.stringify({ pid: expired.pid, token: 'old', startedAt: new Date(0).toISOString() }),
+  );
+  await utimes(file, new Date(0), new Date(0));
+
+  const acquired = (await Promise.all(Array.from({ length: 12 }, () => acquire(file)))).filter(Boolean);
+  assert.equal(acquired.length, 1);
+  const [first] = acquired;
+  assert.equal((await owner(file)).token, first.token);
+  assert.equal(await acquire(file, 'once'), undefined);
+  await first.release();
+
+  const next = await acquire(file, 'once');
+  assert.ok(next);
+  assert.notEqual(next.token, first.token);
+  await first.release();
+  assert.deepEqual(await owner(file), {
+    token: next.token,
+    startedAt: next.startedAt,
+    once: true,
+    configuring: false,
+    pid: process.pid,
+  });
+  await next.release();
+  assert.equal(await owner(file), undefined);
 });

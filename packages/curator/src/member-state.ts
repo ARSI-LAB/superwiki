@@ -1,8 +1,9 @@
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findBinding, locked, writeJson } from '@superwiki/core';
-import { digest, readJson } from './state.js';
-import { validateWebhook } from './config.js';
+import { digest, readJson } from './runtime-files.js';
+import { dailySlot, validateWebhook } from './config.js';
 
 export interface MemberOptions {
   autoShare: boolean;
@@ -85,8 +86,9 @@ export async function memberPaths(cwd: string) {
 }
 export type MemberPaths = Awaited<ReturnType<typeof memberPaths>>;
 export async function configAt(p: MemberPaths): Promise<MemberConfig> {
-  type StoredConfig = Omit<MemberConfig, 'frequency' | 'bountyMode' | 'reviewMinutes' | 'bountyTime'> &
-    Partial<Pick<MemberConfig, 'reviewMinutes' | 'bountyTime'>> & {
+  type OlderOptions = 'reviewMinutes' | 'bountyTime' | 'reviewEnabled' | 'bountyEnabled';
+  type StoredConfig = Omit<MemberConfig, 'frequency' | 'bountyMode' | OlderOptions> &
+    Partial<Pick<MemberConfig, OlderOptions>> & {
       frequency: MemberOptions['frequency'] | 'weekdays' | 'manual';
       bountyMode: MemberOptions['bountyMode'] | 'off';
     };
@@ -98,9 +100,11 @@ export async function configAt(p: MemberPaths): Promise<MemberConfig> {
         ...stored,
         frequency:
           stored.frequency === 'weekdays' || stored.frequency === 'manual' ? 'daily' : stored.frequency,
-        reviewEnabled: stored.frequency === 'manual' ? false : stored.reviewEnabled,
+        reviewEnabled:
+          stored.frequency === 'manual' ? false : (stored.reviewEnabled ?? memberDefaults.reviewEnabled),
         bountyMode: stored.bountyMode === 'off' ? 'poll' : stored.bountyMode,
-        bountyEnabled: stored.bountyMode === 'off' ? false : stored.bountyEnabled,
+        bountyEnabled:
+          stored.bountyMode === 'off' ? false : (stored.bountyEnabled ?? memberDefaults.bountyEnabled),
       },
       {},
     );
@@ -164,13 +168,6 @@ export function reviewSlot(config: MemberConfig, now: Date, next = false) {
   return dailySlot(config.time, now, next);
 }
 
-export function dailySlot(time: string, now: Date, next = false) {
-  const slot = new Date(now);
-  const [h, m] = time.split(':').map(Number);
-  slot.setHours(h, m, 0, 0);
-  if (next ? slot <= now : slot > now) slot.setDate(slot.getDate() + (next ? 1 : -1));
-  return slot.toISOString();
-}
 export async function repliesAt(p: MemberPaths) {
   return (await readJson<Record<string, Reply>>(p.replies)) ?? {};
 }
@@ -181,4 +178,38 @@ export function changeReplies<T>(p: MemberPaths, fn: (rows: Record<string, Reply
     await writeJson(p.replies, rows);
     return result;
   });
+}
+
+export type MemberTask = 'review' | 'scan';
+export const tasks: MemberTask[] = ['review', 'scan'];
+
+export function workerPaths(p: MemberPaths, task: MemberTask) {
+  const root = join(p.root, 'worker-' + task);
+  return {
+    root,
+    lock: join(root, 'process.lock'),
+    progress: join(root, 'progress.json'),
+    ready: join(root, 'ready.json'),
+    stop: join(root, 'stop'),
+    request: join(p.root, task),
+    manualAt: join(p.root, task + '-manual.json'),
+  };
+}
+export type WorkerPaths = ReturnType<typeof workerPaths>;
+export function active(config: MemberConfig, task: MemberTask) {
+  return config.enabled && (task === 'review' ? config.reviewEnabled : config.bountyEnabled);
+}
+type Progress = MemberProgress & { input?: string };
+export async function taskProgress(p: MemberPaths, task: MemberTask): Promise<Progress> {
+  return (await readJson<Progress>(workerPaths(p, task).progress)) ?? {};
+}
+
+export async function exists(file: string) {
+  return stat(file).then(
+    () => true,
+    (e) => {
+      if (e.code === 'ENOENT') return false;
+      throw e;
+    },
+  );
 }

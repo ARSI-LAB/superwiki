@@ -1,0 +1,142 @@
+name: 发布安装包
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: superwiki-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: 核对 tag 与版本
+        shell: bash
+        run: |
+          for file in package.json apps/{cli,desktop}/package.json; do
+            test "v$(jq -r .version "$file")" = "$GITHUB_REF_NAME"
+          done
+      - run: pnpm package:cli
+      - name: 在空目录安装和验收 CLI
+        shell: bash
+        run: |
+          prefix="$RUNNER_TEMP/release-cli"
+          npm install --global --prefix "$prefix" --offline --ignore-scripts --no-audit --no-fund \
+            "$PWD/artifacts/superwiki-${GITHUB_REF_NAME#v}.tgz"
+          SUPERWIKI_TEST_CLI="$prefix/bin/superwiki" node --test scripts/release-cli-smoke.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-cli
+          path: artifacts/superwiki-*.tgz
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+
+  desktop:
+    name: 安装包 / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: 构建测试所需的 CLI
+        run: pnpm --filter superwiki... run build
+      - run: pnpm package:desktop
+      - name: 解压 Mac ZIP
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          destination="$RUNNER_TEMP/release-mac"
+          ditto -x -k "apps/desktop/release/SuperWiki-${GITHUB_REF_NAME#v}-arm64-mac.zip" "$destination"
+          echo "SUPERWIKI_TEST_DESKTOP_EXECUTABLE=$destination/SuperWiki.app/Contents/MacOS/SuperWiki" >> "$GITHUB_ENV"
+      - name: 安装 Windows NSIS 包
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $installer = Resolve-Path "apps/desktop/release/SuperWiki-Setup-$version-x64.exe"
+          $destination = Join-Path $env:RUNNER_TEMP 'release-windows'
+          $install = Start-Process -FilePath $installer -ArgumentList "/S /D=$destination" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "安装失败，退出码 $($install.ExitCode)" }
+          $executable = (Resolve-Path "$destination/SuperWiki.exe").Path
+          "SUPERWIKI_TEST_DESKTOP_EXECUTABLE=$executable" >> $env:GITHUB_ENV
+      - name: 从安装包启动，验证知识快照和 IPC
+        run: node --test tests/e2e/knowledge-folder.test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ matrix.runner }}
+          path: |
+            apps/desktop/release/SuperWiki-*.zip
+            apps/desktop/release/SuperWiki-*.exe
+            apps/desktop/release/SuperWiki-*.exe.blockmap
+            apps/desktop/release/latest.yml
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+
+  publish:
+    needs: [verify, cli, desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets-to-publish
+      - name: 核对发行附件与 Windows 更新清单
+        run: ruby scripts/release-assets.rb "$GITHUB_REF_NAME" assets-to-publish
+      - name: 上传草稿、验证 GitHub 摘要并公开
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          prerelease=false
+          if [[ "$tag" == *-* ]]; then prerelease=true; fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(git rev-parse HEAD)"
+          cd assets-to-publish
+          for file in *; do
+            printf '%s\tsha256:%s\n' "$file" "$(sha256sum "$file" | cut -d' ' -f1)"
+          done | sort > "$RUNNER_TEMP/verified-assets"
+          verify_uploads() {
+            gh release view "$tag" --json assets --jq '.assets[] | [.name, .digest] | @tsv' | sort > "$RUNNER_TEMP/remote-assets"
+            diff -u "$RUNNER_TEMP/verified-assets" "$RUNNER_TEMP/remote-assets"
+          }
+          if release=$(gh release view "$tag" --json isDraft,isPrerelease); then
+            if [[ "$(jq -r .isDraft <<< "$release")" == false ]]; then
+              test "$(jq -r .isPrerelease <<< "$release")" = "$prerelease"
+              verify_uploads
+              echo "已公开的发行版与验收附件一致。"
+              exit 0
+            fi
+          else
+            gh release create "$tag" --draft --verify-tag --generate-notes --title "$tag" --prerelease="$prerelease"
+          fi
+          gh release upload "$tag" ./* --clobber
+          verify_uploads
+          gh release edit "$tag" --draft=false --prerelease="$prerelease"

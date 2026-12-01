@@ -15,7 +15,7 @@ pnpm dev
 | --- | --- |
 | `pnpm check` | 构建共享包并运行类型、ESLint 和 Prettier 检查。 |
 | `pnpm format` | 按仓库规则整理 TypeScript、JavaScript 测试和桌面样式。 |
-| `pnpm test:unit` | 直接测试知识片段排序、引用核对等纯逻辑，可独立运行。 |
+| `pnpm test:unit` | 测试包和进程的导入边界、知识片段排序、引用核对，可独立运行。 |
 | `pnpm verify` | 本地完整验证。按工作区依赖顺序构建一次，然后运行静态检查、单元、集成和 Electron 测试；需要图形会话。 |
 | `pnpm test` | 构建 CLI 及其依赖，运行单元和集成测试。在临时 Git 仓库中验证成员接入、离线快照、分享和 Curator 处理流程，GitHub 交互使用测试替身。 |
 | `pnpm test:dev` | 在临时源码副本中触发两次主进程热重启，每次检查真实窗口的首页和 IPC。 |
@@ -23,11 +23,32 @@ pnpm dev
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
 | `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。electron-builder 在 Windows 生成当前用户的 NSIS 安装程序，在 macOS 生成包含 SuperWiki.app 的 zip。 |
 
+CLI 和 Electron 构建通过两个共享包的 `exports` 和 `superwiki-source` 条件直接消费源码。新增共享入口时在所属包声明导出；允许渲染进程调用的纯模块同时声明 `browser`。普通 Node 消费者使用 `dist` 导出。桌面与独立 CLI 复用同一构建脚本分发后台工作器和资源。各层职责见[仓库开发约定](../AGENTS.md)。
+
 日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
 
 调试单个桌面场景可在 `pnpm build` 后运行 `node --test tests/e2e/wiki-editor.test.mjs`。问答、知识编辑、项目切换和活动列表各自建立独立的临时 Git 仓库、GitHub 替身和 Electron 配置。设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 为已打包应用的可执行文件绝对路径，可以用同一套测试验收桌面包。Windows 上先运行 NSIS 安装程序，再把这个变量指向安装目录的 `SuperWiki.exe`。安装版与 `win-unpacked` 共用应用标识，同时测试这两个副本时，开始菜单快捷方式可能指向临时目录。
 
 在 macOS 上，设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 指向已打包的 `SuperWiki.app/Contents/MacOS/SuperWiki`，然后运行 `node --test tests/e2e/macos-notifications.mjs`。此测试通过临时项目发送两条真实通知，核对重复刷新后的通知中心记录，并验证逐项完成待办时对应提醒和 Dock 角标同步减少。首次运行时，如果 macOS 询问是否允许 SuperWiki 发送通知，请选择「允许」。
+
+## 持续集成与发布
+
+[CI 工作流](../.github/workflows/ci.yml) 在 PR 以及 `main`、`master` 的推送上运行。macOS 和 Windows 执行 `pnpm verify`，Linux 执行 `pnpm test` 验证 CLI 和共享包。各平台使用相同的[工作区安装步骤](../.github/actions/setup-workspace/action.yml)，从根目录的 `packageManager` 和锁文件确定 pnpm 与依赖版本。
+
+[发布工作流](../.github/workflows/release.yml) 由推送版本标签触发。标签用 `v` 加版本号，例如 `v1.2.3`，须与根目录、CLI 和桌面端三个 `package.json` 的版本一致。有预发布后缀的标签生成 GitHub 预发布版。
+
+发布流程复用 CI，在临时目录安装 CLI 压缩包，通过本地 Git 仓库和 GitHub 测试替身实际运行初始化和接入。桌面端分别解压 Mac ZIP、安装 Windows NSIS 包，再从安装目录启动 Electron 验证 IPC。发布作业收到所有产物后核对附件、Windows 更新清单、安装器长度与摘要，再上传到 GitHub Release 草稿。远端附件摘要全部匹配后才公开发行版。上传中断后可重跑失败作业，继续处理同一标签的草稿。已经公开的版本使用新版本号发布修正。
+
+## Windows 安装与升级验收
+
+在已登录桌面的原生 Windows PowerShell 中，从源码仓库运行以下命令。脚本会以当前源码构建两个版本号不同、测试应用标识相同的 NSIS 包，通过本机 HTTP 更新源验证下载、安装和自动重启。旧版是测试用基线；工作台使用独立的测试数据。
+
+```powershell
+$run = Join-Path $env:TEMP ("superwiki-upgrade-" + [guid]::NewGuid().ToString("N"))
+.\scripts\windows-dist-smoke.ps1 -Root $run -Source (Get-Location).Path
+```
+
+验收也覆盖离线安装的 npm CLI、开始菜单快捷方式和升级后的桌面 IPC。成功后卸载测试应用，压缩包和安装器保存在 `$run\dist`。失败后可在同一路径加 `-Resume` 重试。全量源码回归单独运行 `pnpm verify`。
 
 ## WSL 2
 
@@ -80,7 +101,5 @@ sudo apt install libnss3 libasound2t64 fonts-noto-cjk
 Curator 默认轮询。桌面「团队知识 → 团队助手」按仓库在本机保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
 
 配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
-
-发布正式版时，将 `pnpm package:cli` 生成的 `superwiki-<版本>.tgz` 与桌面安装包一起上传到产品仓库的 GitHub Release。先在新的代码检出安装该附件，运行 `superwiki project join` 并打开返回的知识首页，再迁移已有团队 Wiki。
 
 团队分发自建版本时，可在初始化空 Wiki 前设置 `SUPERWIKI_INSTALL_URL`，指向成员可访问的 HTTPS 安装指南。该地址会写入团队仓库首页的接入提示词。

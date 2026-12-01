@@ -54,7 +54,15 @@ test('个人助手读取旧版频率并保留关闭的任务', async (t) => {
     reviewMinutes: 30,
     bountyTime: '18:00',
   });
-  await writeFile(config, JSON.stringify({ ...old, frequency: 'manual', bountyMode: 'off' }));
+  const beforeSwitches = { ...old };
+  delete beforeSwitches.reviewEnabled;
+  delete beforeSwitches.bountyEnabled;
+  await writeFile(config, JSON.stringify(beforeSwitches));
+  const defaults = await configAt({ config });
+  assert.equal(defaults.reviewEnabled, true);
+  assert.equal(defaults.bountyEnabled, true);
+  assert.equal(defaults.enabled, false);
+  await writeFile(config, JSON.stringify({ ...beforeSwitches, frequency: 'manual', bountyMode: 'off' }));
   const migrated = await configAt({ config });
   assert.equal(migrated.reviewEnabled, false);
   assert.equal(migrated.bountyEnabled, false);

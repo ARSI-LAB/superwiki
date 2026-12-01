@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { KnowledgeAnswer } from '../shared';
+import type { KnowledgeAnswer } from '@superwiki/curator';
 import { AskTeam } from './AskTeam';
 import { QuestionForm } from './HomeQuestion';
 import { Icon } from './Icon';

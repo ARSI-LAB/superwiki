@@ -1,23 +1,14 @@
 // Manual edits have their own Git tree. The mirror's index and the official snapshot are never edited.
 import { randomUUID } from 'node:crypto';
 import { writeGitTree, type TreeEdit } from './git-tree.js';
-import { currentLogin, defaultHead, git, gitBytes, github, repoSlug, repoURL } from './adapters.js';
-import { binding, local, locked, readJson, sha, writeJson } from './local.js';
+import { git, gitBytes } from './adapters.js';
+import { binding, local, locked, readJson, writeJson } from './local.js';
 import { isMemberInbox } from './wiki-format.js';
-import { mirror } from './knowledge.js';
+import { mirror, snapshotState } from './knowledge.js';
+import { publishWikiRevision, type WikiRevision } from './wiki-publish.js';
 
-interface Receipt {
-  url: string;
-  branch: string;
-  tree: string;
-  base: string;
-}
-interface Session {
-  repo: string;
-  id: string;
-  base: string;
-  tree: string;
-  receipt?: Receipt;
+interface Session extends WikiRevision {
+  receipt?: Awaited<ReturnType<typeof publishWikiRevision>>;
 }
 interface EditorFile {
   path: string;
@@ -42,11 +33,8 @@ async function session<T>(
     if (saved && saved.repo !== project.repo) throw Error('编辑工作区与当前知识库不匹配。');
     let s = saved;
     if (!s || refresh) {
-      const snapshot = await readJson<{ commit: string; repo: string }>(
-        await local(project, 'state/current.json'),
-      );
-      if (!snapshot || snapshot.repo !== project.repo || !sha(snapshot.commit))
-        throw Error('请先同步团队知识。');
+      const snapshot = await snapshotState(project);
+      if (!snapshot) throw Error('请先同步团队知识。');
       if (
         !s ||
         (s.base !== snapshot.commit && s.tree === (await git(dir, ['rev-parse', s.base + '^{tree}'])))
@@ -185,129 +173,21 @@ export function publishWikiEdit(projectDir: string, revision: string, title: str
     if (s.receipt && revision === s.receipt.base + ':' + s.receipt.tree && revision !== s.base + ':' + s.tree)
       return s.receipt;
     verify(s, revision);
-    const target = repoSlug(pushRepo);
-    const subject = title.trim();
-    if (!subject || /[\r\n]/.test(subject)) throw Error('请输入单行 PR 标题。');
     const original = await git(dir, ['rev-parse', s.base + '^{tree}']);
     if (original === s.tree) throw Error('工作区没有改动。');
     const changed = (await git(dir, ['diff', '--no-renames', '--name-only', '-z', s.base, s.tree])).split(
       '\0',
     );
     if (changed.some(isMemberInbox)) throw Error('普通编辑不能修改归档材料，请通过待分享提交补充。');
-    const receipt = await publishTree(
-      dir,
-      s,
-      subject,
-      target,
-      await currentLogin(),
-      '通过 SuperWiki 工作台直接编辑知识库。',
-    );
+    const receipt = await publishWikiRevision(dir, s, {
+      title,
+      target: pushRepo,
+      description: '通过 SuperWiki 工作台直接编辑知识库。',
+    });
     s.receipt = receipt;
     s.id = randomUUID();
     s.tree = original;
     await persist();
     return receipt;
   });
-}
-
-// Both personal profiles and manual edits publish an explicitly selected Git tree.
-export async function publishTree(
-  dir: string,
-  s: Session,
-  subject: string,
-  target: string,
-  login: string,
-  description: string,
-) {
-  const branch = 'wiki-edit/' + s.id + '-' + s.tree.slice(0, 12);
-  const ref = 'refs/heads/' + branch;
-  const pushUrl = repoURL(target) + '.git';
-  const base = await defaultHead(dir);
-  const sameRepo = target.toLowerCase() === s.repo.toLowerCase();
-  if (!sameRepo) {
-    const network = async (repo: string) => {
-      const meta = JSON.parse(await github(repo, ['api', 'repos/' + repo]));
-      return (meta.source?.full_name ?? meta.full_name).toLowerCase();
-    };
-    const [source, destination] = await Promise.all([network(s.repo), network(target)]);
-    if (source !== destination) throw Error('推送仓库必须是团队仓库或同一仓库网络中的 fork。');
-  }
-  const head = sameRepo ? branch : target.split('/')[0] + ':' + branch;
-  const lookup = async () => {
-    const rows: {
-      url: string;
-      headRefName: string;
-      isCrossRepository: boolean;
-      headRepositoryOwner?: { login: string };
-      headRepository?: { name: string };
-    }[] = JSON.parse(
-      await github(s.repo, [
-        'pr',
-        'list',
-        '--state',
-        'all',
-        '--head',
-        branch,
-        '--base',
-        base,
-        '--json',
-        'url,headRefName,isCrossRepository,headRepositoryOwner,headRepository',
-      ]),
-    );
-    return rows.find(
-      (p) =>
-        p.headRefName === branch &&
-        (sameRepo
-          ? !p.isCrossRepository
-          : (p.headRepositoryOwner?.login + '/' + p.headRepository?.name).toLowerCase() ===
-            target.toLowerCase()),
-    )?.url;
-  };
-  let url = await lookup();
-  if (!url) {
-    const remote = await git(dir, ['ls-remote', '--refs', pushUrl, ref]);
-    if (remote) {
-      const oid = remote.split('\t')[0];
-      if (!sha(oid)) throw Error('无法校验已有远端分支。');
-      await git(dir, ['fetch', '--no-write-fetch-head', '--no-tags', pushUrl, ref]);
-      if (
-        (await git(dir, ['rev-parse', oid + '^{tree}'])) !== s.tree ||
-        (await git(dir, ['rev-parse', oid + '^'])) !== s.base
-      )
-        throw Error('远端分支已变化，请先在 GitHub 查看该分支。');
-    } else {
-      const email = login + '@users.noreply.github.com';
-      const commit = await git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', s.tree, '-p', s.base], {
-        input: subject + '\n',
-        env: {
-          GIT_AUTHOR_NAME: login,
-          GIT_COMMITTER_NAME: login,
-          GIT_AUTHOR_EMAIL: email,
-          GIT_COMMITTER_EMAIL: email,
-        },
-      });
-      await git(dir, ['push', '--force-with-lease=' + ref + ':', pushUrl, commit + ':' + ref]);
-    }
-    try {
-      url = await github(s.repo, [
-        'pr',
-        'create',
-        '--base',
-        base,
-        '--head',
-        head,
-        '--title',
-        subject,
-        '--body',
-        description,
-      ]);
-    } catch (error) {
-      url = await lookup();
-      if (!url) throw error;
-    }
-  }
-  const prNumber = /\/pull\/(\d+)$/.exec(url)?.[1];
-  if (!prNumber || url.toLowerCase() !== (repoURL(s.repo) + '/pull/' + prNumber).toLowerCase())
-    throw Error('未能确认 PR 地址，请重试。');
-  return { url, branch, base: s.base, tree: s.tree };
 }

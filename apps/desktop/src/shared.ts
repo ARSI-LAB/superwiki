@@ -5,6 +5,7 @@ import type {
   ReviewSkillStatus,
   curatorStatus,
   MemberOptions,
+  KnowledgeAnswer,
   memberStatus,
 } from '@superwiki/curator';
 
@@ -31,16 +32,6 @@ export interface Workspace {
   teams: { repo: string; dirs: string[] }[];
   project: { dir: string; repo: string; personal?: boolean } | null;
   team: { repo: string; prompt?: string } | null;
-}
-interface KnowledgeSource {
-  title: string;
-  path: string;
-  url: string;
-}
-export interface KnowledgeAnswer {
-  answer: string;
-  sources: KnowledgeSource[];
-  checked: KnowledgeSource[];
 }
 export interface ToolDiagnostic {
   tool: 'git' | 'gh' | 'codex';

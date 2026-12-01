@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { officialInstallGuide } from './onboarding.js';
+import { SuperWikiError } from './errors.js';
 
 export interface CommandOptions {
   cwd?: string;
@@ -33,7 +34,8 @@ export function command(file: string, args: string[], opts: CommandOptions = {})
             (file === 'git' && /gh auth git-credential[^\n]*\bgh: (?:command )?not found\b/i.test(reason))
           ) {
             fail(
-              new Error(
+              new SuperWikiError(
+                'DEPENDENCY_MISSING',
                 '无法启动 GitHub CLI（gh）。请安装 GitHub CLI 或将 gh 加入 PATH，确认 gh --version 能正常运行后再试。',
                 { cause: error },
               ),
@@ -52,7 +54,7 @@ export function command(file: string, args: string[], opts: CommandOptions = {})
 }
 
 export function repoSlug(input: string): string {
-  if (typeof input !== 'string') throw new Error('请提供 GitHub 知识库地址。');
+  if (typeof input !== 'string') throw new SuperWikiError('INVALID_ARGUMENT', '请提供 GitHub 知识库地址。');
   const githubPrefix =
     /^(?:https:\/\/github\.com(?::443)?\/|git@github\.com:|ssh:\/\/git@(?:github\.com(?::22)?|ssh\.github\.com:443)\/)/i;
   const value = input
@@ -61,7 +63,7 @@ export function repoSlug(input: string): string {
     .replace(/\/$/, '')
     .replace(/\.git$/i, '');
   if (!/^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(value) || /\/\.{1,2}$/.test(value)) {
-    throw new Error('请输入 GitHub 仓库完整地址或 owner/repo。');
+    throw new SuperWikiError('INVALID_ARGUMENT', '请输入 GitHub 仓库完整地址或 owner/repo。');
   }
   return value;
 }

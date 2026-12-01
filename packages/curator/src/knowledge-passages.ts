@@ -1,4 +1,10 @@
-import type { KnowledgeAnswer } from '../shared.js';
+import type { KnowledgeSource } from '@superwiki/core';
+
+export interface KnowledgeAnswer {
+  answer: string;
+  sources: KnowledgeSource[];
+  checked: KnowledgeSource[];
+}
 
 interface Article {
   path: string;
@@ -37,8 +43,7 @@ export function rankPassages(entries: Article[], question: string, previousQuest
     .slice(0, 8);
 }
 
-type Source = KnowledgeAnswer['sources'][number];
-export function resolveAnswer(result: unknown, sources: Source[]): KnowledgeAnswer {
+export function resolveAnswer(result: unknown, sources: KnowledgeSource[]): KnowledgeAnswer {
   const checked = [...new Map(sources.map((source) => [source.path, source])).values()];
   if (
     result &&

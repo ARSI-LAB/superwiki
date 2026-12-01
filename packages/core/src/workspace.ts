@@ -14,7 +14,8 @@ import {
   repoSlug,
   repoURL,
 } from './adapters.js';
-import { cached, checkFormat, syncBound } from './knowledge.js';
+import { cached, syncBound } from './knowledge.js';
+import { readSnapshotTree } from './wiki-tree.js';
 import {
   atomicWrite,
   binding,
@@ -114,8 +115,7 @@ export async function init(input: string, updateCli = false) {
     if (refs) {
       const name = await defaultHead(dir);
       await git(dir, ['fetch', '--depth=1', 'origin', 'refs/heads/' + name]);
-      await checkFormat(dir, 'FETCH_HEAD');
-      await git(dir, ['cat-file', '-e', 'FETCH_HEAD:wiki/index.md']);
+      await readSnapshotTree(dir, 'FETCH_HEAD');
       if (!updateCli) return { branch: name, prompt: await promptAtCommit(repo, dir, 'FETCH_HEAD') };
       const readme = (
         await gitBytes(dir, ['show', 'FETCH_HEAD:README.md']).catch(() => Buffer.alloc(0))

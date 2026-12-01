@@ -1,10 +1,11 @@
+import { repositoryFileUrl } from './wiki-links.js';
 import { issueTimeline, assignmentReplies } from './issue-replies.js';
-import { readdir } from 'node:fs/promises';
-import { command, currentLogin, github, repoURL } from './adapters.js';
+import { command, currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
 import { isMemberInbox } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
-import type { Submission } from './submissions.js';
+import { readSubmissions, type Submission } from './submission-state.js';
+import { SuperWikiError } from './errors.js';
 
 export interface ActivityItem {
   kind: 'bounty' | 'submission';
@@ -121,12 +122,7 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
           ? entries[0]
           : undefined;
     if (path && pr.mergeCommit && /^[a-f0-9]{40,64}$/.test(pr.mergeCommit.oid)) {
-      entryUrl =
-        repoURL(repo) +
-        '/blob/' +
-        pr.mergeCommit.oid +
-        '/' +
-        path.split('/').map(encodeURIComponent).join('/');
+      entryUrl = repositoryFileUrl(repoSlug(repo), pr.mergeCommit.oid, path);
     }
   } else if (pr.state === 'CLOSED') {
     state = 'closed';
@@ -269,7 +265,8 @@ export async function createBounty(projectDir: string, draft: TeamQuestion) {
 }
 
 export async function getBounty(projectDir: string, number: number) {
-  if (!Number.isSafeInteger(number) || number < 1) throw Error('团队问题编号无效。');
+  if (!Number.isSafeInteger(number) || number < 1)
+    throw new SuperWikiError('INVALID_ARGUMENT', '团队问题编号无效。');
   const { repo } = await binding(projectDir);
   const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
@@ -357,18 +354,7 @@ export async function readCachedActivity(projectDir: string): Promise<Activity |
 export async function listActivity(projectDir: string): Promise<Activity> {
   const p = await binding(projectDir);
   const cache = await local(p, 'state/activity-v2.json');
-  const dir = await local(p, 'state/submissions');
-  let names: string[] = [];
-  try {
-    names = await readdir(dir);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-  }
-  const records: Submission[] = [];
-  for (const name of names.filter((n) => /^(?:inbox\.[a-z\d-]+\.)?[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
-    const record = await readJson<Submission>(await local(p, 'state/submissions', name));
-    if (record?.repo === p.repo) records.push(record);
-  }
+  const records = await readSubmissions(p);
   const memberRecords = (login: string | undefined) =>
     records.filter((r) => isUser(r.branch?.split('/')[1], login ?? ''));
   let login: string | undefined;

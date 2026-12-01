@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
-import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
+import { defaultHead, git, repoSlug, repoURL } from './adapters.js';
 import { readGitBlobs } from './git-blobs.js';
 import {
   binding,
@@ -17,7 +17,8 @@ import {
   type Project,
 } from './local.js';
 
-import { isMemberInbox, markdownTitle, validWikiSegment } from './wiki-format.js';
+import { markdownTitle } from './wiki-format.js';
+import { readSnapshotTree, readWikiTree, type WikiBlob } from './wiki-tree.js';
 
 type WikiLocation = Pick<Project, 'projectDir' | 'repo'>;
 
@@ -28,13 +29,20 @@ export interface Snapshot {
   syncedAt: string;
   stale: boolean;
 }
-async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
+export async function snapshotState(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
-  if (!state || state.repo !== p.repo || !sha(state.commit)) return null;
+  return state?.repo === p.repo && sha(state.commit) ? state : null;
+}
+
+async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
+  const state = await snapshotState(p);
+  if (!state) return null;
   const cache = await local(p, 'cache');
   await mkdir(cache, { recursive: true });
   try {
-    await materialize(await local(p, 'wiki-git'), state.commit, cache);
+    const checkout = await local(p, 'wiki-git');
+    // The immutable commit was already checked for format compatibility before storing current.json.
+    await materialize(checkout, state.commit, cache, await readWikiTree(checkout, state.commit));
   } catch (error) {
     throw new Error(
       '无法校验或修复已缓存的 Wiki 提交 ' +
@@ -77,57 +85,6 @@ export async function mirror(p: WikiLocation) {
   return target;
 }
 
-export async function checkFormat(checkout: string, ref: string) {
-  let version;
-  try {
-    const item = await git(checkout, ['ls-tree', ref, '--', 'superwiki.json']);
-    if (!/^100644 blob /.test(item)) throw new Error();
-    version = JSON.parse(await git(checkout, ['show', ref + ':superwiki.json'])).formatVersion;
-  } catch {
-    throw new Error('Wiki 缺少可读的 superwiki.json，需要 formatVersion 1。');
-  }
-  if (version !== 1)
-    throw new Error('此 Wiki 的 formatVersion 为 ' + String(version) + '，当前客户端仅支持版本 1。');
-}
-
-interface WikiBlob {
-  oid: string;
-  size: number;
-  executable: boolean;
-}
-
-export class InvalidWikiTree extends Error {}
-
-export async function readWikiTree(checkout: string, commit: string) {
-  const files = new Map<string, WikiBlob>();
-  const entries = (await gitBytes(checkout, ['ls-tree', '-rzl', commit, '--', 'wiki']))
-    .toString()
-    .split('\0')
-    .filter(Boolean);
-  const keys = new Map<string, string>();
-  for (const entry of entries) {
-    if (isMemberInbox(entry.slice(entry.indexOf('\t') + 1))) continue;
-    const match = /^100(?:644|755) blob ([a-f0-9]{40,64}) +(\d+)\t(wiki\/.+)$/s.exec(entry);
-    if (!match) throw new InvalidWikiTree('正式知识只支持普通文件。');
-    const name = match[3]!;
-    const parts = name.split('/');
-    for (let i = 0; i < parts.length; i++) {
-      const segment = parts[i]!;
-      if (!validWikiSegment(segment)) throw new InvalidWikiTree('知识库含无效路径：' + name);
-      const prefix = parts.slice(0, i + 1).join('/');
-      const key = prefix.normalize('NFC').toLowerCase();
-      if (keys.has(key) && keys.get(key) !== prefix)
-        throw new InvalidWikiTree(
-          '知识库路径存在大小写或 Unicode 规范化冲突：' + keys.get(key) + ' / ' + prefix,
-        );
-      keys.set(key, prefix);
-    }
-    files.set(name, { oid: match[1]!, size: Number(match[2]), executable: entry.startsWith('100755 ') });
-  }
-  if (!files.has('wiki/index.md')) throw new InvalidWikiTree('知识库缺少 wiki/index.md。');
-  return files;
-}
-
 async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
   let found = 0;
   async function walk(dir: string, prefix: string): Promise<boolean> {
@@ -166,8 +123,7 @@ async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
   }
 }
 
-async function materialize(checkout: string, commit: string, cache: string) {
-  const files = await readWikiTree(checkout, commit);
+async function materialize(checkout: string, commit: string, cache: string, files: Map<string, WikiBlob>) {
   const destination = join(cache, commit);
   if (await matchesTree(destination, files)) return;
   const stage = await mkdtemp(join(cache, '.snapshot-'));
@@ -215,12 +171,11 @@ export async function syncBound(p: WikiLocation) {
       return previous;
     }
     const ref = 'refs/remotes/origin/' + branch;
-    await checkFormat(checkout, ref);
     const commit = await git(checkout, ['rev-parse', ref]);
     if (!sha(commit)) throw new Error('Git 返回了无效提交标识。');
     const cache = await local(p, 'cache');
     await mkdir(cache, { recursive: true });
-    await materialize(checkout, commit, cache);
+    await materialize(checkout, commit, cache, await readSnapshotTree(checkout, commit));
     const snapshot: Snapshot = {
       repo: p.repo,
       commit,

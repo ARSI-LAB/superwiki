@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { defineConfig } from 'electron-vite';
+import { createRequire } from 'node:module';
+import { defineConfig, type UserConfig } from 'electron-vite';
+import { defaultClientConditions, defaultServerConditions } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/vite';
 
@@ -12,19 +14,14 @@ const root = path.resolve(here, '../..');
 const dist = path.join(here, 'dist');
 const nonce = randomBytes(18).toString('base64');
 
-export default defineConfig({
+const config: UserConfig = {
   main: {
     define: {
       SUPERWIKI_RELEASE_REPO: JSON.stringify(build.win.publish.owner + '/' + build.win.publish.repo),
       SUPERWIKI_APP_ID: JSON.stringify(build.appId),
       SUPERWIKI_PRODUCT_NAME: JSON.stringify(build.productName),
     },
-    resolve: {
-      alias: {
-        '@superwiki/core': path.join(root, 'packages/core/src/index.ts'),
-        '@superwiki/curator': path.join(root, 'packages/curator/src/index.ts'),
-      },
-    },
+    ssr: { resolve: { conditions: ['superwiki-source', ...defaultServerConditions] } },
     build: {
       outDir: path.join(dist, 'main'),
       externalizeDeps: false,
@@ -59,6 +56,7 @@ export default defineConfig({
   },
   renderer: {
     root: path.join(here, 'src/renderer'),
+    resolve: { conditions: ['superwiki-source', ...defaultClientConditions] },
     server: { host: '127.0.0.1' },
     build: { outDir: path.join(dist, 'renderer'), emptyOutDir: true, minify: true },
     plugins: [
@@ -77,4 +75,10 @@ export default defineConfig({
       },
     ],
   },
+};
+
+export default defineConfig(({ command }) => {
+  // Electron 45 installs its binary on first use. electron-vite 5 reads path.txt directly.
+  if (command === 'serve') process.env.ELECTRON_EXEC_PATH ??= createRequire(import.meta.url)('electron');
+  return config;
 });

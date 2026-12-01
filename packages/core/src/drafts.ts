@@ -12,7 +12,7 @@ import {
   writeNewFile,
   type Project,
 } from './local.js';
-import type { Submission } from './submissions.js';
+import { submissionStateFile, type Submission } from './submission-state.js';
 import { currentLogin, gitBytes } from './adapters.js';
 import { markdownTitle, memberInbox, validWikiSegment } from './wiki-format.js';
 
@@ -82,8 +82,7 @@ export async function saveDraft(projectDir: string, file: string, body: string, 
   if (typeof body !== 'string') throw new Error('草稿正文必须是文本。');
   const project = await binding(projectDir);
   const target = await draftPath(project, file || randomUUID());
-  const key = submissionKey(target.id, target.inboxLogin);
-  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+  return locked(await submissionStateFile(project, target, 'lock'), async () => {
     if (previous !== undefined) {
       const current = decode(await readFile(target.entry));
       if (current !== previous && current !== body)
@@ -99,9 +98,6 @@ export async function createAssistantDraft(projectDir: string, id: string, body:
   const target = await draftPath(project, id);
   return writeNewFile(target.entry, body);
 }
-export function submissionKey(id: string, inboxLogin?: string) {
-  return inboxLogin ? 'inbox.' + inboxLogin + '.' + id : id;
-}
 export async function listDrafts(projectDir: string) {
   const p = await binding(projectDir);
   const drafts: Draft[] = [];
@@ -115,8 +111,8 @@ export async function listDrafts(projectDir: string) {
         const entry = await checked(dir, id, 'SKILL.md');
         if (!(await existingStat(entry))?.isFile()) continue;
       } else if (!f.isFile() || id === f.name) continue;
-      const key = submissionKey(id, dir === directories[1] ? p.memberLogin : undefined);
-      const record = await readJson<Submission>(await local(p, 'state/submissions', key + '.json'));
+      const draft = { id, inboxLogin: dir === directories[1] ? p.memberLogin : undefined };
+      const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
       if (record?.repo === p.repo && record.number > 0) continue;
       drafts.push(await boundDraft(p, join(dir, f.name)));
     }
@@ -216,11 +212,10 @@ async function boundPreview(project: Project, file: string) {
 export async function previewForPublish(projectDir: string, file: string) {
   const project = await binding(projectDir);
   const path = await draftPath(project, file);
-  const key = submissionKey(path.id, path.inboxLogin);
-  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+  return locked(await submissionStateFile(project, path, 'lock'), async () => {
     const preview = await boundPreview(project, file);
     const { repo, file: selected, hash } = preview;
-    await writeJson(await local(project, 'state/previews', key + '.json'), {
+    await writeJson(await submissionStateFile(project, path, 'preview'), {
       repo,
       file: selected,
       hash,

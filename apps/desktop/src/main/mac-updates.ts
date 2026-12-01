@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { gt, parse } from 'semver';
-import type { DesktopUpdate } from '../shared.js';
+import type { UpdateOffer } from './update-controller.js';
 
 declare const SUPERWIKI_RELEASE_REPO: string;
 type MacAsset = { name: string; digest: string | null; size: number };
@@ -80,47 +80,16 @@ async function downloadZip(update: Update, progress: (percent: number) => void) 
   return destination;
 }
 
-let state: DesktopUpdate = { version: app.getVersion(), phase: 'idle' };
-let pending: Update | undefined;
-let savedFile: string | null = null;
-function fail(error: unknown) {
-  state = {
-    version: state.version,
-    phase: 'error',
-    error: error instanceof Error ? error.message : String(error),
+export async function checkMacUpdate(version: string): Promise<UpdateOffer | undefined> {
+  const update = await findUpdate(version);
+  if (!update) return;
+  if (!/^sha256:[0-9a-f]{64}$/.test(update.asset.digest ?? ''))
+    throw Error('GitHub 安装包缺少 SHA-256 校验值。');
+  return {
+    version: update.version,
+    async download(progress) {
+      const file = await downloadZip(update, progress);
+      return file ? { phase: 'manual', reveal: () => shell.showItemInFolder(file) } : null;
+    },
   };
 }
-export const macUpdates = {
-  status: () => (app.isPackaged ? state : null),
-  async check() {
-    if (!app.isPackaged || !['idle', 'current', 'error'].includes(state.phase)) return state;
-    state = { version: state.version, phase: 'checking' };
-    try {
-      pending = await findUpdate(state.version);
-      if (pending && !/^sha256:[0-9a-f]{64}$/.test(pending.asset.digest ?? ''))
-        throw Error('GitHub 安装包缺少 SHA-256 校验值。');
-      state = pending
-        ? { ...state, phase: 'available', nextVersion: pending.version }
-        : { ...state, phase: 'current' };
-    } catch (error) {
-      fail(error);
-    }
-    return state;
-  },
-  async download() {
-    if (!pending || state.phase !== 'available') return state;
-    state = { ...state, phase: 'downloading', percent: 0 };
-    try {
-      savedFile = await downloadZip(pending, (percent) => {
-        state = { ...state, percent };
-      });
-      state = { ...state, phase: savedFile ? 'manual' : 'available' };
-    } catch (error) {
-      fail(error);
-    }
-    return state;
-  },
-  reveal() {
-    if (state.phase === 'manual' && savedFile) shell.showItemInFolder(savedFile);
-  },
-};

@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
-import { runMember } from './member.js';
-import { runCurator } from './index.js';
+import { runMember } from './member-worker.js';
+import { runCurator } from './curator-worker.js';
 
 try {
   const { values } = parseArgs({

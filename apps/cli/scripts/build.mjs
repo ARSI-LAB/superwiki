@@ -9,11 +9,9 @@ const target = process.argv[2] ? path.resolve(process.argv[2]) : cli;
 const out = path.join(target, 'dist');
 await mkdir(out, { recursive: true });
 await build({
-  entryPoints: { cli: path.join(cli, 'src/cli.ts'), curator: path.join(root, 'packages/curator/src/run.ts') },
-  alias: {
-    '@superwiki/core': path.join(root, 'packages/core/src/index.ts'),
-    '@superwiki/curator': path.join(root, 'packages/curator/src/index.ts'),
-  },
+  absWorkingDir: cli,
+  entryPoints: { cli: './src/cli.ts', curator: '@superwiki/curator/worker' },
+  conditions: ['superwiki-source', 'module'],
   outdir: out,
   platform: 'node',
   target: 'node24',

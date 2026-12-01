@@ -1,8 +1,8 @@
-import { answerKnowledgeQuestion } from '@superwiki/curator';
-import { listKnowledge } from '@superwiki/core';
-import type { KnowledgeAnswer } from '../shared.js';
+import { answerKnowledgeQuestion } from './agent.js';
+import { listKnowledge, knowledgeSource } from '@superwiki/core';
+export type { KnowledgeAnswer } from './knowledge-passages.js';
 
-import { rankPassages, resolveAnswer } from './knowledge-passages.js';
+import { rankPassages, resolveAnswer, type KnowledgeAnswer } from './knowledge-passages.js';
 
 export async function askKnowledge(
   dir: string,
@@ -16,17 +16,7 @@ export async function askKnowledge(
     .slice(-4)
     .map((turn) => ({ question: turn.question.slice(0, 2000), answer: turn.answer.slice(0, 2000) }));
   const passages = rankPassages(entries, question, recent.at(-1)?.question);
-  const sources = passages.map((p) => ({
-    title: p.title,
-    path: p.path,
-    url:
-      'https://github.com/' +
-      snapshot.repo +
-      '/blob/' +
-      snapshot.commit +
-      '/wiki/' +
-      p.path.split('/').map(encodeURIComponent).join('/'),
-  }));
+  const sources = passages.map((passage) => knowledgeSource(snapshot, passage));
   if (!passages.length) return { answer: '', sources: [], checked: [] };
 
   const result = await answerKnowledgeQuestion({

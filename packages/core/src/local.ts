@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { git, repoSlug } from './adapters.js';
+import { SuperWikiError } from './errors.js';
 
 export async function maybeRead(file: string): Promise<Buffer | null> {
   try {
@@ -155,7 +156,11 @@ export async function findBinding(cwd: string): Promise<Project | null> {
 
 export async function binding(cwd: string): Promise<Project> {
   const project = await findBinding(cwd);
-  if (!project) throw new Error('本项目尚未加入团队知识库，请先执行 superwiki project join。');
+  if (!project)
+    throw new SuperWikiError(
+      'PROJECT_NOT_JOINED',
+      '本项目尚未加入团队知识库，请先执行 superwiki project join。',
+    );
   return project;
 }
 

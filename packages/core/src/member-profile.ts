@@ -3,11 +3,11 @@ import { currentLogin, defaultHead, git, gitBytes } from './adapters.js';
 import { binding, local, locked, readJson, sha, writeJson, writeNewFile, type Project } from './local.js';
 import { isMemberInbox, validWikiSegment } from './wiki-format.js';
 import { writeGitTree } from './git-tree.js';
-import { publishTree } from './wiki-editor.js';
+import { publishWikiRevision } from './wiki-publish.js';
 
 interface MemberState {
   base: string;
-  published?: { oid: string; receipt: Awaited<ReturnType<typeof publishTree>> };
+  published?: { oid: string; receipt: Awaited<ReturnType<typeof publishWikiRevision>> };
 }
 const template = 'templates/member';
 
@@ -108,13 +108,15 @@ export async function shareProfile(projectDir: string) {
       [...files].map(([path, body]) => ({ path, mode: '100644', body })),
     );
     if (tree === (await git(dir, ['rev-parse', base + '^{tree}']))) throw Error('个人首页与已收录版本一致。');
-    const receipt = await publishTree(
+    const receipt = await publishWikiRevision(
       dir,
       { repo: p.repo, id: 'profile-' + login + '-' + base.slice(0, 12), base, tree },
-      '更新 @' + login + ' 的个人首页',
-      p.repo,
-      login,
-      '由成员确认分享个人首页和成员索引。',
+      {
+        title: '更新 @' + login + ' 的个人首页',
+        target: p.repo,
+        login,
+        description: '由成员确认分享个人首页和成员索引。',
+      },
     );
     await writeJson(stateFile, { base, published: { oid, receipt } });
     return receipt;
