@@ -197,6 +197,10 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     const freeform = '恢复后需要核对输出：\n\n    示例命令\n\n- 请提供对照记录。\n';
     await body.fill(freeform);
     const dialogHeading = questionDialog.getByRole('heading').first();
+    // Compare the resting layout before and after the error, independent of the opening scale animation.
+    await questionDialog.evaluate((dialog) => {
+      for (const animation of dialog.getAnimations()) animation.finish();
+    });
     const dialogPosition = await position(dialogHeading);
     await writeFile(env.GH_STATE, JSON.stringify({ ...host, offline: true }));
     await button('提交团队问题').click();
