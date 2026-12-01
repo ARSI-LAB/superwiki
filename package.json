@@ -21,7 +21,7 @@
     "test:dev": "node --test tests/dev/hot-restart.test.mjs",
     "test:desktop": "pnpm build && pnpm test:electron",
     "test:electron": "node --test --test-concurrency=1 tests/e2e/*.test.mjs",
-    "verify": "pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:unit && pnpm test:integration && pnpm test:electron && pnpm test:dev",
+    "verify": "pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:unit && pnpm test:integration && pnpm test:dev && pnpm test:electron",
     "package:desktop": "pnpm --filter @superwiki/desktop package",
     "package:cli": "pnpm --filter superwiki... run build && pnpm --filter superwiki pack --pack-destination artifacts",
     "superwiki": "node apps/cli/dist/cli.js"

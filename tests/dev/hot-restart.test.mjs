@@ -3,7 +3,6 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -14,7 +13,10 @@ const source = path.join(root, 'apps/desktop');
 const { chromium } = createRequire(path.join(source, 'package.json'))('playwright-core');
 
 test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { timeout: 90000 }, async (t) => {
-  const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-dev-'));
+  // Keep the fixture and its linked workspace packages inside the same Vite workspace.
+  const artifacts = path.join(root, 'artifacts');
+  await mkdir(artifacts, { recursive: true });
+  const temp = await mkdtemp(path.join(artifacts, 'superwiki-dev-'));
   const desktop = path.join(temp, 'apps/desktop');
   await mkdir(desktop, { recursive: true });
   for (const name of ['package.json', 'electron.vite.config.mts', 'src']) {
@@ -108,7 +110,25 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
     browser = await chromium.connectOverCDP(endpoint);
     const context = browser.contexts()[0];
     const page = context.pages()[0] ?? (await context.waitForEvent('page'));
-    await page.getByRole('button', { name: /打开本地项目/ }).waitFor();
+    const problems = [];
+    page.on('pageerror', (error) => problems.push(error.message));
+    page.on('response', (response) => {
+      if (response.status() >= 400) problems.push(response.status() + ' ' + response.url());
+    });
+    try {
+      await page.getByRole('button', { name: /打开本地项目/ }).waitFor();
+    } catch (error) {
+      const body = await page
+        .locator('body')
+        .innerText({ timeout: 2000 })
+        .catch(() => '');
+      throw new Error(
+        [`第 ${round + 1} 次启动：${page.url()}`, body.slice(0, 800), ...problems.slice(-12)].join('\n'),
+        {
+          cause: error,
+        },
+      );
+    }
     if (round === 0) {
       await writeFile(
         path.join(desktop, 'src/renderer/workbench.ts'),
