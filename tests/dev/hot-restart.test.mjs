@@ -118,6 +118,7 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
       await page.locator('html[data-workbench-hot="ready"]').waitFor();
       await page.getByRole('button', { name: /打开本地项目/ }).waitFor();
     }
-    assert.equal(await page.evaluate(async () => (await globalThis.superwiki.home()).project), null);
+    // A renderer reload can replace the document while the home IPC request is in flight.
+    await page.waitForFunction(async () => (await globalThis.superwiki?.home())?.project === null);
   }
 });
