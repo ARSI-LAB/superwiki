@@ -18,7 +18,12 @@ test(
     fixture.env.CODEX_HOME = path.join(fixture.temp, 'codex-home');
     const bin = path.join(fixture.temp, 'bin');
     const entry = path.join(bin, 'node_modules/@openai/codex/bin');
-    const native = path.join(entry, 'codex.exe');
+    const arch = process.arch;
+    const platformPackage = path.join(entry, '..', 'node_modules', '@openai', 'codex-win32-' + arch);
+    const target = arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+    const native = path.join(platformPackage, 'vendor', target, 'bin', 'codex.exe');
+    await mkdir(path.dirname(native), { recursive: true });
+    await writeFile(path.join(platformPackage, 'package.json'), '{}');
     await mkdir(entry, { recursive: true });
     await writeFile(path.join(bin, 'codex.cmd'), '');
     // The Windows npm launcher spawns the native binary with inherited stdio.
