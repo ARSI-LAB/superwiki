@@ -113,7 +113,7 @@ function assertChild(parent, child) {
   );
 }
 
-async function smoke(root) {
+async function smoke(root, legacy) {
   assert.equal(process.platform, 'win32', '请在 Windows 安装包所在用户会话运行。');
   const dist = await realpath(path.join(root, 'dist'));
   const input = JSON.parse(
@@ -167,33 +167,53 @@ async function smoke(root) {
     const launch = () =>
       electron.launch({
         executablePath: executable,
-        env: { ...process.env, SUPERWIKI_TEST_BACKGROUND: '0' },
+        env: {
+          ...process.env,
+          SUPERWIKI_TEST_BACKGROUND: '0',
+          ...(legacy && { SUPERWIKI_DESKTOP_DATA: data }),
+        },
       });
     app = await launch();
-    const oldPID = app.process().pid;
-    const page = await app.firstWindow({ timeout: 45_000 });
+    let page = await app.firstWindow({ timeout: 45_000 });
     await page.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
     const status = await page.evaluate(() => globalThis.superwiki.desktopUpdate());
     assert.equal(status.version, fromVersion);
-    assert.equal(status.phase, 'idle');
     assert.deepEqual((await page.evaluate(() => globalThis.superwiki.home())).teams, [{ repo, dirs: [] }]);
-    console.log('旧版读取工作台', JSON.stringify({ oldPID, ...status, repo }));
-    const available = await page.evaluate(() => globalThis.superwiki.checkDesktopUpdate());
-    assert.equal(available.phase, 'available', JSON.stringify(available));
-    assert.equal(available.nextVersion, toVersion);
-    const ready = await page.evaluate(() => globalThis.superwiki.downloadDesktopUpdate());
+    console.log('旧版读取工作台', JSON.stringify({ ...status, repo }));
+    const region = () => page.getByRole('region', { name: legacy ? '应用更新' : '新版提示', exact: true });
+    const install = () => region().getByRole('button', { name: '安装并重启', exact: true });
+    if (legacy) {
+      await page.getByRole('button', { name: '添加项目', exact: true }).click();
+      await region().getByRole('button', { name: '检查更新', exact: true }).click();
+      await region().getByRole('button', { name: '下载更新', exact: true }).click();
+    }
+    await install().waitFor({ timeout: 90_000 });
+    const ready = await page.evaluate(() => globalThis.superwiki.desktopUpdate());
     assert.equal(ready.phase, 'ready', JSON.stringify(ready));
+    assert.equal(ready.nextVersion, toVersion);
     assert.ok(
       feed.downloads.has('latest.yml') && feed.downloads.has(installer),
       '须实测从本机源下载候选安装器',
     );
     console.log('候选安装器已下载', JSON.stringify({ ...ready, files: [...feed.downloads] }));
+    if (!legacy) {
+      await region().getByRole('button', { name: '稍后' }).click();
+      await region().waitFor({ state: 'hidden' });
+      await app.close();
+      app = await launch();
+      page = await app.firstWindow({ timeout: 45_000 });
+      await page.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
+      assert.equal((await page.evaluate(() => globalThis.superwiki.desktopUpdate())).version, fromVersion);
+      await install().waitFor({ timeout: 90_000 });
+      console.log('选择稍后并退出后仍为旧版，再次启动自动提示安装。');
+    }
+    const oldPID = app.process().pid;
     const closed = app.waitForEvent('close', { timeout: 100_000 });
     // The IPC response can race with process shutdown. Only accept a lost response if this app closed.
     await Promise.all([
       closed,
-      page
-        .evaluate(() => globalThis.superwiki.installDesktopUpdate())
+      install()
+        .click()
         .catch((error) => {
           if (!page.isClosed()) throw error;
         }),
@@ -244,7 +264,7 @@ async function smoke(root) {
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { root: { type: 'string' } } });
+  const { values } = parseArgs({ options: { root: { type: 'string' }, legacy: { type: 'boolean' } } });
   assert.ok(values.root, 'Usage: node scripts/windows-update-smoke.mjs --root <Root>');
-  await smoke(path.resolve(values.root));
+  await smoke(path.resolve(values.root), values.legacy);
 }

@@ -289,9 +289,9 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   const lastSyncManual = (await status()).progress.syncManualAt;
   assert.ok(Date.parse(lastSyncManual));
   await call('assistant', 'scan');
-  await until((s) => s.progress.scanManualAt && !s.taskBusy.scan);
-  assert.equal((await status()).progress.syncManualAt, lastSyncManual);
-  assert.deepEqual((await status()).workers, { review: false, sync: true, scan: false });
+  const scanned = await until((s) => s.progress.scanManualAt && !s.taskBusy.scan);
+  assert.equal(scanned.progress.syncManualAt, lastSyncManual);
+  assert.deepEqual(scanned.workers, { review: false, sync: true, scan: false });
   const listener = createServer();
   await new Promise((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
   const port = listener.address().port;

@@ -56,9 +56,10 @@ test(
       });
     await button('检查本机环境').click();
     await page.getByText(/gh version .*demo/).waitFor();
-    const diagnostics = await page.evaluate(() => window.superwiki.diagnostics());
-    assert.ok(path.isAbsolute(diagnostics.find((tool) => tool.tool === 'git').path));
-    assert.equal(diagnostics.find((tool) => tool.tool === 'gh').login, 'demo');
+    const gitTool = page
+      .locator('.environment-tools > div')
+      .filter({ has: page.getByText('git', { exact: true }) });
+    assert.ok(path.isAbsolute(await gitTool.locator('code').innerText()));
     // GitHub login is a suggestion; the empty-repo action is available while it loads.
     await writeFile(env.GH_STATE + '.delay-login', '1');
     await page.getByRole('button', { name: /^创建团队知识库/ }).click();

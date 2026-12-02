@@ -41,7 +41,7 @@ CLI 和 Electron 构建通过两个共享包的 `exports` 和 `superwiki-source`
 
 ## Windows 安装与升级验收
 
-在已登录桌面的原生 Windows PowerShell 中，从源码仓库运行以下命令。脚本会以当前源码构建两个版本号不同、测试应用标识相同的 NSIS 包，通过本机 HTTP 更新源验证下载、安装和自动重启。旧版是测试用基线；工作台使用独立的测试数据。
+在已登录桌面的原生 Windows PowerShell 中，从源码仓库运行以下命令。脚本会以当前源码构建两个版本号不同、测试应用标识相同的 NSIS 包，通过本机 HTTP 更新源验证启动后自动下载、选择「稍后」并退出、再次启动后点击「安装并重启」，以及升级后恢复工作区和快捷方式。旧版是测试用基线，工作台使用独立的测试数据。
 
 ```powershell
 $run = Join-Path $env:TEMP ("superwiki-upgrade-" + [guid]::NewGuid().ToString("N"))

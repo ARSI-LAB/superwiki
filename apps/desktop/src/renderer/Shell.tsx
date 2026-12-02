@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router-dom';
-import type { ShareStatus, Workspace } from '../shared';
+import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
+import { DesktopUpdater } from './DesktopUpdater';
 import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
 import { Icon } from './Icon';
@@ -83,6 +84,26 @@ export function Shell() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [shares, setShares] = useState<ShareStatus[]>([]);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateStatus | null>(null);
+  useEffect(() => {
+    let useSnapshot = true;
+    const unsubscribe = api.onDesktopUpdate((update) => {
+      useSnapshot = false;
+      setDesktopUpdate(update);
+    });
+    void api.desktopUpdate().then(
+      (update) => {
+        if (useSnapshot) setDesktopUpdate(update);
+      },
+      (cause) => {
+        if (useSnapshot) setError(errorText(cause));
+      },
+    );
+    return () => {
+      useSnapshot = false;
+      unsubscribe();
+    };
+  }, []);
   useEffect(() => api.onShares(setShares), []);
   const [tasks, setTasks] = useState({ count: 0, stale: false });
   useEffect(() => {
@@ -194,7 +215,19 @@ export function Shell() {
   );
   return (
     <WorkbenchContext.Provider
-      value={{ initialQuestion, home, shares, busy, error, report: setNotice, run, go, reader, save }}
+      value={{
+        initialQuestion,
+        home,
+        shares,
+        desktopUpdate,
+        busy,
+        error,
+        report: setNotice,
+        run,
+        go,
+        reader,
+        save,
+      }}
     >
       {projectPage ? (
         <div className="shell">
@@ -255,6 +288,7 @@ export function Shell() {
         <Outlet />
       )}
       <div className="workbench-feedback">
+        <DesktopUpdater banner />
         <div id="notice" role="status" aria-live="polite" hidden={!error && !notice} data-error={!!error}>
           {error || notice}
         </div>

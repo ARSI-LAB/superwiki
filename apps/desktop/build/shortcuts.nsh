@@ -51,8 +51,18 @@
 !macroend
 
 !macro customInstall
-  ; Silent installs and app updates use electron-builder's shortcut handling.
-  ${If} $menuChoice != ""
+  ${If} ${isUpdated}
+    ; A retained .lnk can still point at a previous installation directory.
+    ; Refresh only entries the user kept, and launch the installed binary directly.
+    StrCpy $launchLink "$appExe"
+    StrCpy $keepShortcuts "false"
+    ${If} ${FileExists} "$newStartMenuLink"
+      !insertmacro addStartMenuLink $keepShortcuts
+    ${EndIf}
+    ${If} ${FileExists} "$newDesktopLink"
+      !insertmacro addDesktopLink $keepShortcuts
+    ${EndIf}
+  ${ElseIf} $menuChoice != ""
     StrCpy $keepShortcuts "false"
     ${If} $menuChoice == ${BST_CHECKED}
       !insertmacro addStartMenuLink $keepShortcuts

@@ -99,8 +99,9 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
     await page.keyboard.insertText(value);
   };
-  const updated =
-    (await git('--git-dir', gitdir, 'show', base + ':wiki/' + name)).stdout + '\n补充交接记录。\n';
+  const original = (await git('--git-dir', gitdir, 'show', base + ':wiki/' + name)).stdout;
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const updated = original + eol + '补充交接记录。' + eol;
   await replaceText(updated);
   await button('新建文件').click();
   await page.getByLabel('仓库相对路径').fill('wiki/domains/编辑验收.md');

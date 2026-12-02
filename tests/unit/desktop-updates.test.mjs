@@ -2,6 +2,36 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createUpdateController } from '../../apps/desktop/src/main/update-controller.ts';
 
+test('后台检查只下载一次，下载完成后等待用户明确安装', async () => {
+  const phases = [];
+  const pending = Promise.withResolvers();
+  let installs = 0;
+  let downloads = 0;
+  const updates = createUpdateController(
+    '1',
+    async () => ({
+      version: '2',
+      download: async () => {
+        downloads++;
+        return pending.promise;
+      },
+    }),
+    { autoDownload: true, changed: (state) => phases.push(state.phase) },
+  );
+  const checking = updates.check();
+  await Promise.resolve();
+  assert.equal((await updates.check()).phase, 'downloading');
+  assert.equal((await updates.download()).phase, 'downloading');
+  pending.resolve({ phase: 'ready', install: () => installs++ });
+  assert.equal((await checking).phase, 'ready');
+  assert.equal((await updates.check()).phase, 'ready');
+  assert.equal(downloads, 1);
+  assert.equal(installs, 0);
+  assert.deepEqual(phases, ['checking', 'downloading', 'ready']);
+  updates.install();
+  assert.equal(installs, 1);
+});
+
 test('重复检查和下载只启动一次；取消后可重新下载并定位已校验的文件', async () => {
   let checks = 0;
   let reveals = 0;

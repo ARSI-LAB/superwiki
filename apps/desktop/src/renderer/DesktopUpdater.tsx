@@ -1,34 +1,12 @@
-import { useEffect, useState } from 'react';
-import type { DesktopUpdateStatus } from '../shared';
+import { useState } from 'react';
 import { api, errorText } from './model';
 import { Button, Status } from './ui';
 import { useWorkbench } from './workbench';
 
-export function DesktopUpdater() {
-  const { run, busy } = useWorkbench();
-  const [state, setState] = useState<DesktopUpdateStatus | null>(null);
-  const [error, setError] = useState('');
+export function DesktopUpdater({ banner = false }: { banner?: boolean }) {
+  const { run, busy, report, desktopUpdate: state } = useWorkbench();
+  const [dismissed, setDismissed] = useState('');
   const phase = state?.phase;
-  useEffect(() => {
-    let mounted = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const update = await api.desktopUpdate();
-        if (!mounted) return;
-        setState(update);
-        if (['checking', 'downloading', 'installing'].includes(update.phase))
-          timer = setTimeout(refresh, 500);
-      } catch (cause) {
-        if (mounted) setError(errorText(cause));
-      }
-    }
-    void refresh();
-    return () => {
-      mounted = false;
-      clearTimeout(timer);
-    };
-  }, [phase]);
   const unavailable = state?.phase === 'unavailable' ? state : null;
   const update = state?.phase === 'unavailable' ? null : state;
   const label = {
@@ -44,7 +22,6 @@ export function DesktopUpdater() {
   };
   async function act() {
     if (!update) return;
-    setError('');
     if (phase === 'manual') {
       run(() => api.revealDesktopUpdate(), false);
       return;
@@ -54,12 +31,33 @@ export function DesktopUpdater() {
       return;
     }
     try {
-      const download = phase === 'available';
-      setState({ ...update, phase: download ? 'downloading' : 'checking' });
-      setState(await (download ? api.downloadDesktopUpdate() : api.checkDesktopUpdate()));
+      const result = await (phase === 'available' ? api.downloadDesktopUpdate() : api.checkDesktopUpdate());
+      if (banner && result.error) report(result.error);
     } catch (cause) {
-      setError(errorText(cause));
+      report(errorText(cause));
     }
+  }
+  const macInstructions = '退出 SuperWiki，解压 ZIP，用新版 SuperWiki.app 替换原应用，再重新打开。';
+  if (banner) {
+    const key = update?.nextVersion + '/' + phase;
+    if (!update || dismissed === key || !(phase === 'ready' || phase === 'manual' || phase === 'available'))
+      return null;
+    return (
+      <section className="update-banner" aria-label="新版提示">
+        <strong role="status">
+          SuperWiki {update.nextVersion} {phase === 'available' ? '可供下载' : '已下载，可以安装'}
+        </strong>
+        {phase === 'manual' && <p>{macInstructions}</p>}
+        <div className="actions">
+          <Button kind="primary" disabled={busy} action={act}>
+            {label[update.phase]}
+          </Button>
+          <Button kind="link" action={() => setDismissed(key)}>
+            稍后
+          </Button>
+        </div>
+      </section>
+    );
   }
   return (
     <section className="local-setting" aria-label="应用更新">
@@ -71,7 +69,7 @@ export function DesktopUpdater() {
             {unavailable && <span>{unavailable.reason}</span>}
             {phase === 'current' && <Status tone="success">已是最新版本</Status>}
             {update?.nextVersion && <span>新版 {update.nextVersion}</span>}
-            {!state && !error && <span>正在读取版本…</span>}
+            {!state && <span>正在读取版本…</span>}
           </div>
         </div>
         {unavailable && (
@@ -92,14 +90,10 @@ export function DesktopUpdater() {
       {phase === 'downloading' && update?.percent !== undefined && (
         <progress className="download-progress" aria-label="更新下载进度" value={update.percent} max={100} />
       )}
-      {phase === 'manual' && (
-        <p className="local-setting-note">
-          已下载并校验。退出 SuperWiki，解压 ZIP，用新版应用替换原来的 .app，再重新打开。
-        </p>
-      )}
-      {(error || update?.error) && (
+      {phase === 'manual' && <p className="local-setting-note">已下载并校验。{macInstructions}</p>}
+      {update?.error && (
         <p className="local-setting-note error" role="alert">
-          {error || update?.error}
+          {update.error}
         </p>
       )}
     </section>

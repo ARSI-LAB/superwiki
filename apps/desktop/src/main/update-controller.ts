@@ -10,48 +10,44 @@ export interface UpdateOffer {
 
 export type FindUpdate = (version: string) => Promise<UpdateOffer | undefined>;
 
-export function createUpdateController(version: string, find?: FindUpdate) {
+export function createUpdateController(
+  version: string,
+  find?: FindUpdate,
+  options: { autoDownload?: boolean; changed?: (update: DesktopUpdate) => void } = {},
+) {
   let state: DesktopUpdate = { version, phase: 'idle' };
   let offer: UpdateOffer | undefined;
   let downloaded: DownloadedUpdate | null = null;
 
+  function publish(next: DesktopUpdate) {
+    state = next;
+    options.changed?.(next);
+  }
+
   function fail(error: unknown) {
-    state = { version, phase: 'error', error: error instanceof Error ? error.message : String(error) };
     offer = undefined;
     downloaded = null;
+    publish({ version, phase: 'error', error: error instanceof Error ? error.message : String(error) });
   }
 
   return {
     status: () => state,
     async check() {
       if (!find || !['idle', 'current', 'error'].includes(state.phase)) return state;
-      state = { version, phase: 'checking' };
+      publish({ version, phase: 'checking' });
       try {
         offer = await find(version);
-        state = offer
-          ? { version, phase: 'available', nextVersion: offer.version }
-          : { version, phase: 'current' };
+        if (offer) {
+          if (options.autoDownload) return downloadOffer(offer);
+          publish({ version, phase: 'available', nextVersion: offer.version });
+        } else publish({ version, phase: 'current' });
       } catch (error) {
         fail(error);
       }
       return state;
     },
     async download() {
-      if (state.phase !== 'available' || !offer) return state;
-      const nextVersion = offer.version;
-      state = { version, nextVersion, phase: 'downloading', percent: 0 };
-      let active = true;
-      try {
-        downloaded = await offer.download((percent) => {
-          if (active) state = { ...state, percent: Math.round(percent) };
-        });
-        state = { version, nextVersion, phase: downloaded?.phase ?? 'available' };
-      } catch (error) {
-        fail(error);
-      } finally {
-        active = false;
-      }
-      return state;
+      return state.phase === 'available' && offer ? downloadOffer(offer) : state;
     },
     reveal() {
       if (downloaded?.phase === 'manual') downloaded.reveal();
@@ -59,7 +55,7 @@ export function createUpdateController(version: string, find?: FindUpdate) {
     install() {
       if (state.phase !== 'ready' || downloaded?.phase !== 'ready') throw Error('请先下载更新。');
       const installer = downloaded;
-      state = { ...state, phase: 'installing' };
+      publish({ ...state, phase: 'installing' });
       try {
         installer.install((error) => {
           if (downloaded === installer && state.phase === 'installing') fail(error);
@@ -70,4 +66,22 @@ export function createUpdateController(version: string, find?: FindUpdate) {
       }
     },
   };
+
+  async function downloadOffer(selected: UpdateOffer) {
+    const nextVersion = selected.version;
+    publish({ version, nextVersion, phase: 'downloading', percent: 0 });
+    let active = true;
+    try {
+      downloaded = await selected.download((progress) => {
+        const percent = Math.round(progress);
+        if (active && percent !== state.percent) publish({ ...state, percent });
+      });
+      publish({ version, nextVersion, phase: downloaded?.phase ?? 'available' });
+    } catch (error) {
+      fail(error);
+    } finally {
+      active = false;
+    }
+    return state;
+  }
 }

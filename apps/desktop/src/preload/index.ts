@@ -27,6 +27,14 @@ ipcRenderer.on('superwiki:flush-before-close', async () => {
 });
 const api: DesktopApi = {
   desktopUpdate: request('desktopUpdate'),
+  onDesktopUpdate(listener) {
+    const receive = (_event: Electron.IpcRendererEvent, update: Parameters<typeof listener>[0]) =>
+      listener(update);
+    ipcRenderer.on('superwiki:desktop-update', receive);
+    return () => {
+      ipcRenderer.off('superwiki:desktop-update', receive);
+    };
+  },
   checkDesktopUpdate: request('checkDesktopUpdate'),
   downloadDesktopUpdate: request('downloadDesktopUpdate'),
   revealDesktopUpdate: request('revealDesktopUpdate'),

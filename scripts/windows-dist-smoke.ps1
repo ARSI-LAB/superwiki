@@ -158,6 +158,13 @@ try {
     Assert-File $shortcut
     $wsh = New-Object -ComObject WScript.Shell
     if ($wsh.CreateShortcut($shortcut).TargetPath -ne $state.executable) { throw 'Baseline shortcut target mismatch' }
+    $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($state.shortcutName + '.lnk')
+    foreach ($linkPath in @($shortcut, $desktopLink)) {
+        Assert-File $linkPath
+        $link = $wsh.CreateShortcut($linkPath)
+        $link.TargetPath = Join-Path $dist ('previous-install\' + $relativeExe)
+        $link.Save()
+    }
 
     Write-Output '[4/5] Check, download, install and relaunch using the loopback update feed'
     $env:SUPERWIKI_DESKTOP_DATA = $null
@@ -168,7 +175,10 @@ try {
     $unpacked = Join-Path $state.candidateDir 'win-unpacked'
     Assert-EqualHash (Join-Path $unpacked $relativeExe) $state.executable
     Assert-EqualHash (Join-Path $unpacked 'resources\app.asar') (Join-Path $state.installDir 'resources\app.asar')
-    if ($wsh.CreateShortcut($shortcut).TargetPath -ne $state.executable) { throw 'Updated shortcut target mismatch' }
+    foreach ($linkPath in @($shortcut, $desktopLink)) {
+        Assert-File $linkPath
+        if ($wsh.CreateShortcut($linkPath).TargetPath -ne $state.executable) { throw "Updated shortcut target mismatch: $linkPath" }
+    }
     $cliDist = Join-Path $prefix 'node_modules\superwiki\dist'
     $desktopCli = Join-Path $state.installDir 'resources\cli\dist'
     foreach ($file in Get-ChildItem -LiteralPath $cliDist -File -Recurse -Force) {
@@ -188,7 +198,6 @@ try {
     $uninstall = Start-Process -FilePath $uninstallers[0].FullName -ArgumentList '/S' -Wait -PassThru
     if ($uninstall.ExitCode -ne 0) { throw "Test product uninstall failed (exit $($uninstall.ExitCode))" }
     $deadline = [datetime]::UtcNow.AddSeconds(45)
-    $desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($state.shortcutName + '.lnk')
     while ((Test-Path -LiteralPath $state.executable) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $desktopLink)) {
         if ([datetime]::UtcNow -gt $deadline) { throw 'Uninstall did not remove the executable or shortcuts' }
         Start-Sleep -Milliseconds 500

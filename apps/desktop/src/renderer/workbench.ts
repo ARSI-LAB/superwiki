@@ -1,9 +1,10 @@
 import { createContext, useContext, type Context, type RefObject } from 'react';
-import type { ShareStatus, Workspace } from '../shared';
+import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
 
 export interface Workbench {
   initialQuestion: RefObject<{ dir?: string; question: string } | null>;
   shares: ShareStatus[];
+  desktopUpdate: DesktopUpdateStatus | null;
   home: Workspace;
   busy: boolean;
   error: string;

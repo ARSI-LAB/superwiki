@@ -175,6 +175,10 @@ else {
       await refreshTray();
       setInterval(refreshTray, 15000).unref();
       register();
+      desktopUpdates.start((update) => {
+        const window = workbench.current();
+        if (window && !window.isDestroyed()) window.webContents.send('superwiki:desktop-update', update);
+      });
       await workbench.create();
       setInterval(() => {
         const dir = session.settings.active?.dir;

@@ -3,6 +3,7 @@ import type { UpdateOffer } from './update-controller.js';
 
 export async function checkWindowsUpdate(): Promise<UpdateOffer | undefined> {
   const updater = updaterPackage.autoUpdater;
+  // The controller starts the download after attaching its progress listener.
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;
   const result = await updater.checkForUpdates();

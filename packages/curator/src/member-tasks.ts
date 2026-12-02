@@ -126,16 +126,16 @@ async function runAgent(p: MemberPaths, prompt: string, shapeSpec: object, signa
           maxBuffer: 8 * 1024 * 1024,
         },
         (error, _stdout, stderr) => {
-          if (error)
+          if (error) {
+            const lines = stderr.trim().split(/\r?\n/);
+            const reason = lines.find((line) => /^error:/i.test(line)) || lines.at(-1);
             reject(
               Error(
                 'Agent 执行失败：' +
-                  (error.code ?? error.message) +
-                  ' ' +
-                  stderr.trim().split('\n').at(-1)?.slice(0, 300),
+                  [error.code ?? error.message, reason?.slice(0, 300)].filter(Boolean).join(' '),
               ),
             );
-          else resolve();
+          } else resolve();
         },
       );
       child.stdin?.on('error', () => {});

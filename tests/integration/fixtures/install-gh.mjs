@@ -3,6 +3,13 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export function compileWindowsFixture(target, source) {
+  const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework/v4.0.30319/csc.exe');
+  execFileSync(compiler, ['/nologo', '/target:exe', '/out:' + target, fileURLToPath(source)], {
+    windowsHide: true,
+  });
+}
+
 // The same ESM fixture handles requests from CLI, Electron and detached workers.
 export async function installGh(bin, source) {
   const windows = process.platform === 'win32';
@@ -11,16 +18,6 @@ export async function installGh(bin, source) {
     mode: 0o755,
   });
   if (windows) {
-    const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework/v4.0.30319/csc.exe');
-    execFileSync(
-      compiler,
-      [
-        '/nologo',
-        '/target:exe',
-        '/out:' + path.join(bin, 'gh.exe'),
-        fileURLToPath(new URL('./GhLauncher.cs', import.meta.url)),
-      ],
-      { windowsHide: true },
-    );
+    compileWindowsFixture(path.join(bin, 'gh.exe'), new URL('./GhLauncher.cs', import.meta.url));
   }
 }

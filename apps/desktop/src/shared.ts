@@ -61,6 +61,7 @@ export type DesktopUpdateStatus =
 
 export interface DesktopApi {
   desktopUpdate(): Promise<DesktopUpdateStatus>;
+  onDesktopUpdate(listener: (update: DesktopUpdate) => void): () => void;
   checkDesktopUpdate(): Promise<DesktopUpdate>;
   downloadDesktopUpdate(): Promise<DesktopUpdate>;
   revealDesktopUpdate(): Promise<void>;
@@ -134,7 +135,10 @@ export interface DesktopApi {
   onClosing(flush: () => Promise<void>): () => void;
 }
 /** Requests travel through the project-session guard. Subscriptions stay in the preload. */
-export type DesktopRequests = Omit<DesktopApi, 'onClosing' | 'onPersonalActivity' | 'onShares'> & {
+export type DesktopRequests = Omit<
+  DesktopApi,
+  'onClosing' | 'onPersonalActivity' | 'onShares' | 'onDesktopUpdate'
+> & {
   shares(): Promise<ShareStatus[]>;
   enableCloseGuard(): Promise<void>;
   cancelClose(): Promise<void>;

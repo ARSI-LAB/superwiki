@@ -15,12 +15,34 @@ test('项目设置在源码运行和安装版中都显示应用更新', async (t
   const updates = page.getByRole('region', { name: '应用更新', exact: true });
   await updates.getByText('SuperWiki ' + version, { exact: true }).waitFor();
   if (packaged && ['darwin', 'win32'].includes(process.platform)) {
-    await updates.getByRole('button', { name: '检查更新', exact: true }).waitFor();
+    await updates.getByRole('button').waitFor();
   } else {
     const reason = packaged ? '当前平台请手动更新' : '源码运行';
     await updates.getByText(reason, { exact: packaged }).waitFor();
     await updates.getByRole('button', { name: '查看发行版', exact: true }).waitFor();
   }
+});
+
+test('Mac 更新在工作台提示下载；校验后提示使用 Finder 安装', async (t) => {
+  const fixture = await desktopFixture(t);
+  const { app, page } = await fixture.openProfile(fixture.data);
+  const banner = page.getByRole('region', { name: '新版提示' });
+  const send = (phase) =>
+    app.evaluate(({ BrowserWindow }, phase) => {
+      BrowserWindow.getAllWindows()[0].webContents.send('superwiki:desktop-update', {
+        version: '1.0.0',
+        nextVersion: '2.0.0',
+        phase,
+      });
+    }, phase);
+  await send('available');
+  await banner.getByRole('button', { name: '下载更新' }).waitFor();
+  await banner.getByRole('button', { name: '稍后' }).click();
+  await banner.waitFor({ state: 'hidden' });
+  await send('manual');
+  await banner.getByRole('button', { name: '在 Finder 中显示' }).waitFor();
+  await banner.getByText(/退出 SuperWiki，解压 ZIP/).waitFor();
+  assert.equal(await banner.getByRole('button', { name: '安装并重启' }).count(), 0);
 });
 
 test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
