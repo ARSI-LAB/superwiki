@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   atomicWrite,
@@ -98,24 +98,33 @@ export async function createAssistantDraft(projectDir: string, id: string, body:
   const target = await draftPath(project, id);
   return writeNewFile(target.entry, body);
 }
-export async function listDrafts(projectDir: string) {
-  const p = await binding(projectDir);
-  const drafts: Draft[] = [];
+async function* draftSources(p: Project, onlyId?: string) {
   const directories = [await local(p, 'drafts')];
   if (p.memberLogin) directories.push(await local(p, 'members', p.memberLogin, 'inbox'));
   for (const dir of directories) {
-    for (const f of await readdir(dir, { withFileTypes: true })) {
+    const files = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const f of files) {
       const id = f.name.replace(/\.md$/i, '');
-      if (!idPattern.test(id)) continue;
+      if (!idPattern.test(id) || (onlyId !== undefined && id !== onlyId)) continue;
       if (f.isDirectory() && id === f.name) {
         const entry = await checked(dir, id, 'SKILL.md');
         if (!(await existingStat(entry))?.isFile()) continue;
       } else if (!f.isFile() || id === f.name) continue;
-      const draft = { id, inboxLogin: dir === directories[1] ? p.memberLogin : undefined };
-      const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
-      if (record?.repo === p.repo && record.number > 0) continue;
-      drafts.push(await boundDraft(p, join(dir, f.name)));
+      yield { id, inboxLogin: dir === directories[1] ? p.memberLogin : undefined, file: join(dir, f.name) };
     }
+  }
+}
+
+export async function listDrafts(projectDir: string) {
+  const p = await binding(projectDir);
+  const drafts: Draft[] = [];
+  for await (const draft of draftSources(p)) {
+    const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
+    if (record?.repo === p.repo && record.number > 0) continue;
+    drafts.push(await boundDraft(p, draft.file));
   }
   return drafts.sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -186,6 +195,31 @@ export async function readSelection(p: Project, input: string) {
 
   return { preview, files };
 }
+// Both local source directories publish into the same per-account branch namespace.
+export async function checkDraftIdentity(p: Project, draft: Preview, login: string) {
+  const account = login.toLowerCase();
+  for await (const other of draftSources(p, draft.id)) {
+    if (other.file !== draft.file && (!other.inboxLogin || other.inboxLogin === account)) {
+      if ((await realpath(other.file)) === (await realpath(draft.file))) continue;
+      throw Error('两份草稿使用同一投稿标识，请先为其中一份改名：' + draft.file + '、' + other.file);
+    }
+  }
+  // The other source may already have been removed after a successful or interrupted publish.
+  if (account === p.memberLogin) {
+    const drafts = await local(p, 'drafts');
+    const other = { id: draft.id, inboxLogin: dirname(draft.file) === drafts ? account : undefined };
+    const intent = await readJson<{ repo: string; login: string }>(
+      await submissionStateFile(p, other, 'intent'),
+    );
+    const record = await readJson<Submission>(await submissionStateFile(p, other, 'receipt'));
+    if (
+      (intent?.repo === p.repo && intent.login.toLowerCase() === account) ||
+      (record?.repo === p.repo && record.branch.split('/')[1]?.toLowerCase() === account)
+    )
+      throw Error('另一来源的草稿已使用投稿标识 ' + draft.id + '，请先为当前草稿改名。');
+  }
+}
+
 export function submissionDescription(draft: Preview, login: string) {
   const path = memberInbox(login) + '/' + draft.id + (draft.files ? '' : '.md');
   return {
@@ -204,7 +238,10 @@ export async function preview(projectDir: string, file: string) {
 async function boundPreview(project: Project, file: string) {
   const { preview } = await readSelection(project, file);
   const login = await currentLogin().catch(() => project.memberLogin);
-  if (login) preview.pr = submissionDescription(preview, login);
+  if (login) {
+    await checkDraftIdentity(project, preview, login);
+    preview.pr = submissionDescription(preview, login);
+  }
   return preview;
 }
 

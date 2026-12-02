@@ -81,6 +81,7 @@ export function Assistant() {
   const [review, setReview] = useState<
     Pick<Options, 'frequency' | 'time' | 'reviewMinutes' | 'autoShare' | 'sensitiveCheck'>
   >({});
+  const [sync, setSync] = useState<Pick<Options, 'syncFrequency' | 'syncTime' | 'syncMinutes'>>({});
   const [bounty, setBounty] = useState<Pick<Options, 'bountyMode' | 'bountyTime' | 'pollMinutes' | 'port'>>(
     {},
   );
@@ -114,16 +115,22 @@ export function Assistant() {
     };
   }, []);
   const { config, progress, workers } = state;
-  const options = { ...config, ...review, ...bounty };
+  const options = { ...config, ...review, ...sync, ...bounty };
   const reviewEdited = Object.entries(review).some(
     ([key, value]) => config[key as keyof typeof review] !== value,
   );
+  const syncEdited = Object.entries(sync).some(([key, value]) => config[key as keyof typeof sync] !== value);
+  const syncOn = config.enabled && config.syncEnabled;
   const bountyEdited =
     Object.entries(bounty).some(([key, value]) => config[key as keyof typeof bounty] !== value) ||
     Boolean(secret);
   const reviewOn = config.enabled && config.reviewEnabled;
   const bountyOn = config.enabled && config.bountyEnabled;
-  const canStart = !reviewEdited && !bountyEdited && (config.reviewEnabled || config.bountyEnabled);
+  const canStart =
+    !reviewEdited &&
+    !syncEdited &&
+    !bountyEdited &&
+    (config.reviewEnabled || config.syncEnabled || config.bountyEnabled);
   const [toggleLabel, setToggleLabel] = useState('');
   const toggle = () =>
     run(async () => {
@@ -135,6 +142,15 @@ export function Assistant() {
       } finally {
         setToggleLabel('');
       }
+    });
+  const saveSync = (enabled?: boolean) =>
+    run(async () => {
+      const control = enabled === undefined ? undefined : { task: 'sync' as const, enabled };
+      setState(await api.configureAssistant(control, enabled === false ? {} : sync));
+      if (enabled !== false) setSync({});
+      report(
+        enabled === undefined ? '已保存同步设置' : enabled ? '已开启自动同步记忆' : '已关闭自动同步记忆',
+      );
     });
   const saveReview = (enabled?: boolean) =>
     run(async () => {
@@ -157,7 +173,7 @@ export function Assistant() {
         enabled === undefined ? '已保存提问设置' : enabled ? '已开启自动跟进提问' : '已关闭自动跟进提问',
       );
     });
-  const task = (kind: 'review' | 'scan') =>
+  const task = (kind: 'review' | 'sync' | 'scan') =>
     run(async () => {
       await api.requestAssistant(kind);
       await refresh();
@@ -177,7 +193,7 @@ export function Assistant() {
       <div className="assistant-header">
         <div>
           <h2>自动化设置</h2>
-          <p className="assistant-project">整理自己的项目经验，并为分派给自己的提问准备回复草稿。</p>
+          <p className="assistant-project">同步个人记忆、整理项目经验，并跟进分派给自己的提问。</p>
           <p className="assistant-project">
             上次开启　
             {config.lastEnabledAt ? (
@@ -201,9 +217,9 @@ export function Assistant() {
           </Button>
         </div>
         <div className="assistant-feedback">
-          {loadError || progress.error ? (
+          {loadError ? (
             <p role="alert" className="message error">
-              {loadError || progress.error}
+              {loadError}
             </p>
           ) : (
             <p className="assistant-notice" role="status">
@@ -215,7 +231,7 @@ export function Assistant() {
               ) : (
                 !config.enabled &&
                 !canStart &&
-                (reviewEdited || bountyEdited
+                (reviewEdited || syncEdited || bountyEdited
                   ? '请先保存或撤销修改。'
                   : '打开下方任一自动化开关，即可启动对应任务。')
               )}
@@ -223,16 +239,71 @@ export function Assistant() {
           )}
         </div>
       </div>
-      <div className="assistant-task-grid">
+      <div className="assistant-task-grid member-tasks">
+        <TaskPanel
+          id="sync"
+          title="同步记忆"
+          icon="book"
+          enabled={syncOn}
+          switchLabel="自动同步记忆"
+          toggle={() => saveSync(!syncOn)}
+          disabled={busy}
+          lastManualAt={progress.syncManualAt ?? null}
+          error={progress.errors.sync}
+          detail="将完整的个人记忆总览及本项目会话摘要同步到团队 Wiki。"
+          actions={
+            <Button
+              kind="secondary"
+              pending={state.taskBusy.sync}
+              disabled={busy}
+              action={() => task('sync')}
+            >
+              {state.taskBusy.sync ? '同步中…' : '立即同步'}
+            </Button>
+          }
+        >
+          <ScheduleFields
+            label="同步触发方式"
+            intervalLabel="同步间隔（分钟）"
+            webhook={false}
+            disabled={busy}
+            mode={options.syncFrequency === 'interval' ? 'poll' : 'daily'}
+            minutes={options.syncMinutes || ''}
+            time={options.syncTime}
+            changeMode={(mode) =>
+              setSync({ ...sync, syncFrequency: mode === 'daily' ? 'daily' : 'interval' })
+            }
+            changeTime={(time) => setSync({ ...sync, syncTime: time })}
+            changeMinutes={(value) => setSync({ ...sync, syncMinutes: Number(value) })}
+          />
+          <div className="assistant-form-actions">
+            <Button
+              kind={syncEdited ? 'primary' : 'secondary'}
+              disabled={busy || !syncEdited}
+              action={() => saveSync()}
+            >
+              保存同步设置
+            </Button>
+            {syncEdited && (
+              <Button kind="link" disabled={busy} action={() => setSync({})}>
+                撤销修改
+              </Button>
+            )}
+          </div>
+          {progress.lastSync && <p>上次同步　{when(progress.lastSync)}</p>}
+          {workers.sync && progress.nextSync && <p>下次同步　{when(progress.nextSync)}</p>}
+          {!progress.errors.sync && progress.syncResult && <p>{progress.syncResult}</p>}
+        </TaskPanel>
         <TaskPanel
           id="review"
-          title="整理经验"
+          title="本地 Dreaming"
           icon="book"
           enabled={reviewOn}
           switchLabel="自动整理经验"
           toggle={() => saveReview(!reviewOn)}
           disabled={busy}
           lastManualAt={progress.reviewManualAt ?? null}
+          error={progress.errors.review}
           detail="从项目记忆和工作记录中提炼经验草稿。"
           actions={
             <>
@@ -245,7 +316,7 @@ export function Assistant() {
                 {state.taskBusy.review ? '整理中…' : '立即整理'}
               </Button>
               <Button kind="link" action={() => go('/drafts')}>
-                预览 PR
+                预览草稿 PR
               </Button>
             </>
           }
@@ -308,7 +379,7 @@ export function Assistant() {
           </div>
           {progress.lastReview && <p>上次整理　{when(progress.lastReview)}</p>}
           {workers.review && progress.nextReview && <p>下次整理　{when(progress.nextReview)}</p>}
-          {progress.result && <p>{progress.result}</p>}
+          {!progress.errors.review && progress.result && <p>{progress.result}</p>}
         </TaskPanel>
         <TaskPanel
           id="bounty"
@@ -319,6 +390,7 @@ export function Assistant() {
           toggle={() => saveBounty(!bountyOn)}
           disabled={busy}
           lastManualAt={progress.scanManualAt ?? null}
+          error={progress.errors.scan}
           detail="检查分派给你的团队提问，核对依据并准备回复。"
           actions={
             <Button

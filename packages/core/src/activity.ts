@@ -1,8 +1,9 @@
 import { repositoryFileUrl } from './wiki-links.js';
+import { hasLabel, isMemorySubmission, isSubmissionPull, submissionBranch } from './github-items.js';
 import { issueTimeline, assignmentReplies } from './issue-replies.js';
 import { command, currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
-import { isMemberInbox } from './wiki-format.js';
+import { codexMemoryEntry, isMemberInbox, memberInbox } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 import { readSubmissions, type Submission } from './submission-state.js';
 import { SuperWikiError } from './errors.js';
@@ -68,7 +69,7 @@ const prFields =
 const issueFields = 'number,url,title,state,updatedAt,labels,comments,author,assignees,body';
 const listLimit = 100;
 const byUpdated = (a: ActivityItem, b: ActivityItem) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
-const isSubmission = (pr: PR) => !pr.isCrossRepository && pr.headRefName.startsWith('submissions/');
+const isSubmission = (pr: PR) => isSubmissionPull(pr, pr.headRefName, !pr.isCrossRepository);
 const isUser = (author: string | undefined, login?: string) =>
   !!login && author?.toLowerCase() === login.toLowerCase();
 
@@ -102,32 +103,39 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
     next = '同步团队知识后可查阅已合并内容。';
     const entries = files.filter((p) => !p.endsWith('/index.md'));
     const entryPath = receipt?.value.entryPath;
-    const inbox =
-      'wiki/members/' +
-      pr.headRefName.split('/')[1]?.toLowerCase() +
-      '/inbox/' +
-      pr.headRefName.split('/')[2];
+    const branch = submissionBranch(pr.headRefName);
+    const inbox = branch && memberInbox(branch.login) + '/' + branch.id;
+    const memory =
+      branch &&
+      isMemorySubmission(branch.id) &&
+      codexMemoryEntry(
+        branch.login,
+        pr.files.map((f) => f.path),
+      );
     const raw =
+      inbox &&
       pr.files.every((f) => f.path === inbox + '.md' || f.path.startsWith(inbox + '/')) &&
       pr.files.find((f) => f.path === inbox + '.md' || f.path === inbox + '/SKILL.md');
-    if (raw) {
+    if (raw || memory) {
       state = 'archived';
       next = '原始材料已归档，Dreaming 会结合当前 Wiki 整理。';
     }
-    const path = raw
-      ? raw.path
-      : entryPath && files.includes(entryPath)
-        ? entryPath
-        : entries.length === 1
-          ? entries[0]
-          : undefined;
+    const path =
+      memory ||
+      (raw
+        ? raw.path
+        : entryPath && files.includes(entryPath)
+          ? entryPath
+          : entries.length === 1
+            ? entries[0]
+            : undefined);
     if (path && pr.mergeCommit && /^[a-f0-9]{40,64}$/.test(pr.mergeCommit.oid)) {
       entryUrl = repositoryFileUrl(repoSlug(repo), pr.mergeCommit.oid, path);
     }
   } else if (pr.state === 'CLOSED') {
     state = 'closed';
     next = '分享已关闭，可打开 PR 查看原因。';
-  } else if (pr.labels.some((x) => x.name === 'superwiki-review') || receipt?.value.status === 'review') {
+  } else if (hasLabel(pr, 'superwiki-review') || receipt?.value.status === 'review') {
     state = 'review';
     next = '可在原 PR 中讨论和审阅。';
   } else if (files.length) {
@@ -270,7 +278,7 @@ export async function getBounty(projectDir: string, number: number) {
   const { repo } = await binding(projectDir);
   const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
-  if (!issue.labels.some((label) => label.name === 'bounty')) throw Error('该 Issue 没有团队问题标签。');
+  if (!hasLabel(issue, 'bounty')) throw Error('该 Issue 没有团队问题标签。');
   return bounty(issue);
 }
 
@@ -281,7 +289,7 @@ export async function assistantBounty(repo: string, number: number, login: strin
     await github(repo, ['issue', 'view', String(number), '--json', issueFields], { signal }),
   );
   const thread = await personalBounty(repo, issue, login, signal);
-  const eligible = Boolean(thread.myAction) && issue.labels.some((l) => l.name.toLowerCase() === 'bounty');
+  const eligible = Boolean(thread.myAction) && hasLabel(issue, 'bounty');
   return { thread, eligible, comments: issue.comments };
 }
 
@@ -316,11 +324,7 @@ export async function listReviews(repo: string) {
   const items = prs
     .filter(
       (pr) =>
-        pr.headRefName.startsWith('wiki-edit/') ||
-        (isSubmission(pr) &&
-          ['superwiki-review', 'superwiki-submission'].every((name) =>
-            pr.labels.some((label) => label.name === name),
-          )),
+        pr.headRefName.startsWith('wiki-edit/') || (isSubmission(pr) && hasLabel(pr, 'superwiki-review')),
     )
     .map((pr) => {
       const item = submission(repo, pr);

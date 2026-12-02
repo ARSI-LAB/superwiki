@@ -10,6 +10,10 @@ const settings = [
   'frequency',
   'time',
   'review-minutes',
+  'sync-enabled',
+  'sync-frequency',
+  'sync-time',
+  'sync-minutes',
   'bounty-enabled',
   'bounty-mode',
   'bounty-time',
@@ -33,6 +37,10 @@ function configure({ project, values }: Context, enabled?: boolean) {
     autoShare: toggle(values['auto-share'], '--auto-share'),
     sensitiveCheck: toggle(values['sensitive-check'], '--sensitive-check'),
     reviewEnabled: toggle(values['review-enabled'], '--review-enabled'),
+    syncEnabled: toggle(values['sync-enabled'], '--sync-enabled'),
+    syncFrequency: choice('--sync-frequency', values['sync-frequency'], ['daily', 'interval']),
+    syncTime: values['sync-time'],
+    syncMinutes: values['sync-minutes'] === undefined ? undefined : Number(values['sync-minutes']),
     bountyEnabled: toggle(values['bounty-enabled'], '--bounty-enabled'),
     frequency: choice('--frequency', values.frequency, ['daily', 'interval']),
     time: values.time,
@@ -65,13 +73,19 @@ export const assistantCommands = [
   defineCommand({
     name: 'assistant configure',
     flags: settings,
-    description: '配置经验整理和提问跟进',
+    description: '配置本地整理、记忆同步和提问跟进',
     run: (ctx) => configure(ctx),
   }),
-  ...(['review', 'scan'] as const).map((task) =>
+  ...(
+    [
+      ['review', 'assistant review', '运行本地 Dreaming，整理项目经验草稿'],
+      ['sync', 'assistant sync-memory', '同步个人记忆'],
+      ['scan', 'assistant scan', '检查分派给我的问题'],
+    ] as const
+  ).map(([task, name, description]) =>
     defineCommand({
-      name: 'assistant ' + task,
-      description: task === 'review' ? '立即整理经验' : '检查分派给我的问题',
+      name,
+      description,
       async run({ project }: Context) {
         await workers.requestMemberTask(project, task);
         return { queued: task };

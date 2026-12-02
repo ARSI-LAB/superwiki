@@ -1,4 +1,11 @@
-import { github, currentLogin, issueTimeline, type IssueTimelineEvent } from '@superwiki/core';
+import {
+  hasLabel,
+  isSubmissionPull,
+  github,
+  currentLogin,
+  issueTimeline,
+  type IssueTimelineEvent,
+} from '@superwiki/core';
 import type { AssignmentEvent } from './state.js';
 
 export interface Comment {
@@ -45,6 +52,7 @@ export interface Host {
   comments(n: number): Promise<Comment[]>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   timeline(n: number): Promise<IssueTimelineEvent[]>;
+  createQuestion(title: string, body: string): Promise<Issue>;
   openBounties(): Promise<Issue[]>;
   otherBounties(title: string): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
@@ -55,14 +63,14 @@ export interface Host {
   merge(n: number, sha: string, method: string): Promise<{ merged: boolean; sha: string; message: string }>;
 }
 export function isBounty(issue: Issue) {
-  return !issue.pull_request && issue.labels.some((x) => x.name.toLowerCase() === 'bounty');
+  return !issue.pull_request && hasLabel(issue, 'bounty');
 }
 export function isSubmission(p: Pull, repo: string) {
-  return (
-    p.labels.some((label) => label.name.toLowerCase() === 'superwiki-submission') &&
+  return isSubmissionPull(
+    p,
+    p.head.ref,
     p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
-    /^submissions\/[A-Za-z\d-]+\/[A-Za-z\d][\w.-]{0,127}$/.test(p.head.ref) &&
-    p.base.repo.full_name.toLowerCase() === repo.toLowerCase()
+      p.base.repo.full_name.toLowerCase() === repo.toLowerCase(),
   );
 }
 export function makeHost(repo: string): Host {
@@ -105,6 +113,7 @@ export function makeHost(repo: string): Host {
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
     timeline: (n) => issueTimeline(repo, n),
+    createQuestion: (title, body) => mutate<Issue>('POST', '/issues', { title, body, labels: ['bounty'] }),
     openBounties: () => bounties('open'),
     otherBounties: async (title) => {
       const recent = await get<Issue[]>(

@@ -14,19 +14,19 @@ import {
   configAt,
   memberDefaults,
   optionsFor,
-  reviewSlot,
+  scheduledSlot,
 } from '../../packages/curator/dist/member-state.js';
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
 test('整理时间使用本地日历，周末也按每天指定时间触发', () => {
   const now = new Date(2026, 10, 28, 12);
-  const previous = new Date(reviewSlot(memberDefaults, now));
-  const next = new Date(reviewSlot(memberDefaults, now, true));
+  const previous = new Date(scheduledSlot(memberDefaults, 'review', now));
+  const next = new Date(scheduledSlot(memberDefaults, 'review', now, true));
   assert.equal(previous.getDate(), 27);
   assert.equal(previous.getHours(), 18);
   assert.equal(next.getDate(), 28);
-  assert.equal(reviewSlot({ ...memberDefaults, reviewEnabled: false }, now), undefined);
+  assert.equal(scheduledSlot({ ...memberDefaults, reviewEnabled: false }, 'review', now), undefined);
   assert.throws(() => optionsFor(memberDefaults, { time: '24:10' }));
   assert.throws(() => optionsFor(memberDefaults, { bountyMode: 'webhook', secret: '' }));
 });
@@ -47,6 +47,7 @@ test('个人助手读取旧版频率并保留关闭的任务', async (t) => {
   };
   await writeFile(config, JSON.stringify(old));
   assert.deepEqual(await configAt({ config }), {
+    ...memberDefaults,
     ...old,
     autoShare: false,
     sensitiveCheck: true,
@@ -77,13 +78,32 @@ test('分钟间隔从开启时间起算，跳过休眠期间错过的重复触�
     reviewMinutes: 7,
   };
   const first = new Date(now.getTime() + 7 * 60_000);
-  assert.equal(reviewSlot(interval, now), undefined);
-  assert.equal(reviewSlot(interval, now, true), first.toISOString());
-  assert.equal(reviewSlot(interval, first), first.toISOString());
-  assert.equal(reviewSlot(interval, first, true), new Date(first.getTime() + 7 * 60_000).toISOString());
+  assert.equal(scheduledSlot(interval, 'review', now), undefined);
+  assert.equal(scheduledSlot(interval, 'review', now, true), first.toISOString());
+  assert.equal(scheduledSlot(interval, 'review', first), first.toISOString());
+  assert.equal(
+    scheduledSlot(interval, 'review', first, true),
+    new Date(first.getTime() + 7 * 60_000).toISOString(),
+  );
   assert.throws(() => optionsFor(memberDefaults, { reviewMinutes: 0 }));
   const afterSleep = new Date(now.getTime() + 30 * 60_000);
-  assert.equal(reviewSlot(interval, afterSleep), new Date(now.getTime() + 28 * 60_000).toISOString());
+  assert.equal(
+    scheduledSlot(interval, 'review', afterSleep),
+    new Date(now.getTime() + 28 * 60_000).toISOString(),
+  );
+  const both = {
+    ...interval,
+    syncEnabled: true,
+    syncFrequency: 'interval',
+    syncMinutes: 3,
+    syncEnabledAt: first.toISOString(),
+  };
+  assert.equal(scheduledSlot(both, 'sync', first), undefined);
+  assert.equal(
+    scheduledSlot(both, 'sync', first, true),
+    new Date(first.getTime() + 3 * 60_000).toISOString(),
+  );
+  assert.equal(scheduledSlot(both, 'review', first), first.toISOString());
 });
 
 test('后台助手整理、分享预览、轮询和签名事件、版本检查及确认回复', { timeout: 100_000 }, async (t) => {
@@ -217,20 +237,43 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   assert.equal((await status()).progress.lastScan, caughtUp.progress.lastScan);
   await call('assistant', 'configure', '--bounty-mode', 'poll', '--poll-minutes', '60');
   const polled = await until((s) => s.replies.length === 1);
-  assert.deepEqual(polled.workers, { review: false, scan: true });
+  assert.deepEqual(polled.workers, { review: false, sync: false, scan: true });
   const first = polled.replies[0];
   assert.equal(polled.progress.scanManualAt, undefined);
   assert.equal((await store()).issues[0].comments.length, 0);
-  await call('assistant', 'review');
-  await until((s) => s.progress.lastReview);
-  const [draft] = await readdir(path.join(project, '.superwiki/drafts'));
-  const preview = await call('draft', 'preview', draft);
-  assert.match(preview.body, /回放/);
-  assert.equal(preview.pr.title, '恢复检查点');
-  assert.equal(Object.keys((await store()).pulls).length, 0);
-  assert.equal((await call('draft', 'publish', draft)).number, 1);
-  assert.equal(Object.values((await store()).pulls)[0].title, preview.pr.title);
-
+  const memory = path.join(env.CODEX_HOME, 'memories_v2');
+  const rollouts = path.join(memory, 'rollout_summaries');
+  await mkdir(rollouts, { recursive: true });
+  const overview = '# 全局记忆\n包含其他项目的个人偏好\n';
+  await writeFile(path.join(memory, 'memory_summary.md'), overview);
+  const summary = (cwd, body) =>
+    'thread_id: example-thread\nupdated_at: 2026-12-01T00:00:00Z\nrollout_path: /private/session.jsonl\ncwd: ' +
+    cwd +
+    '\n\n' +
+    body;
+  await writeFile(path.join(rollouts, 'task.md'), summary(project, '# 恢复检查点'));
+  await writeFile(path.join(rollouts, 'other.md'), summary(temp, '# 其他项目'));
+  await call('assistant', 'sync-memory');
+  await until((s) => s.progress.lastSync && !s.taskBusy.sync);
+  const [memoryPR] = Object.values((await store()).pulls);
+  const remoteFile = async (name) =>
+    (
+      await run('git', [
+        '--git-dir',
+        bare,
+        'show',
+        memoryPR.headRefName + ':wiki/members/demo/inbox/memory/' + name,
+      ])
+    ).stdout;
+  assert.equal(await remoteFile('memory_summary.md'), overview);
+  assert.match(await remoteFile('rollout_summaries/task.md'), /恢复检查点/);
+  assert.doesNotMatch(await remoteFile('rollout_summaries/task.md'), /rollout_path:|cwd:/);
+  await assert.rejects(remoteFile('rollout_summaries/other.md'));
+  await writeFile(
+    path.join(rollouts, 'renamed.md'),
+    summary(project, '# 更新后的摘要').replace('12-01', '12-02'),
+  );
+  await rm(path.join(rollouts, 'task.md'));
   const stateDir = path.join(
     env.SUPERWIKI_MEMBER_HOME,
     (await readdir(env.SUPERWIKI_MEMBER_HOME, { withFileTypes: true })).find((entry) => entry.isDirectory())
@@ -238,17 +281,17 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   );
   const workerToken = async (task) =>
     JSON.parse(await readFile(path.join(stateDir, 'worker-' + task, 'process.lock'), 'utf8')).token;
-  await until((s) => !s.taskBusy.review);
-  await call('assistant', 'configure', '--review-enabled', 'on', '--frequency', 'daily');
-  const originalReview = await workerToken('review');
+  await until((s) => !s.taskBusy.sync);
+  await call('assistant', 'configure', '--sync-enabled', 'on', '--sync-frequency', 'daily');
+  const originalSync = await workerToken('sync');
   await call('assistant', 'configure', '--bounty-enabled', 'off');
-  assert.equal(await workerToken('review'), originalReview);
-  const lastReviewManual = (await status()).progress.reviewManualAt;
-  assert.ok(Date.parse(lastReviewManual));
+  assert.equal(await workerToken('sync'), originalSync);
+  const lastSyncManual = (await status()).progress.syncManualAt;
+  assert.ok(Date.parse(lastSyncManual));
   await call('assistant', 'scan');
   await until((s) => s.progress.scanManualAt && !s.taskBusy.scan);
-  assert.equal((await status()).progress.reviewManualAt, lastReviewManual);
-  assert.deepEqual((await status()).workers, { review: true, scan: false });
+  assert.equal((await status()).progress.syncManualAt, lastSyncManual);
+  assert.deepEqual((await status()).workers, { review: false, sync: true, scan: false });
   const listener = createServer();
   await new Promise((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
   const port = listener.address().port;
@@ -265,7 +308,7 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     ),
     /EADDRINUSE/,
   );
-  assert.equal(await workerToken('review'), originalReview);
+  assert.equal(await workerToken('sync'), originalSync);
   assert.equal((await status()).config.bountyEnabled, false);
   await new Promise((ok) => listener.close(ok));
   await call(
@@ -278,14 +321,21 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     '--port',
     String(port),
   );
-  assert.equal(await workerToken('review'), originalReview);
+  assert.equal(await workerToken('sync'), originalSync);
   const webhookToken = await workerToken('scan');
-  await call('assistant', 'configure', '--review-enabled', 'off');
+  await call('assistant', 'configure', '--sync-enabled', 'off');
   assert.equal(await workerToken('scan'), webhookToken);
-  assert.deepEqual((await status()).workers, { review: false, scan: true });
-  await call('assistant', 'review');
-  await until((s) => s.progress.reviewManualAt > lastReviewManual && !s.taskBusy.review);
-  assert.equal((await status()).config.reviewEnabled, false);
+  assert.deepEqual((await status()).workers, { review: false, sync: false, scan: true });
+  await call('assistant', 'sync-memory');
+  await until((s) => s.progress.syncManualAt > lastSyncManual && !s.taskBusy.sync);
+  assert.equal((await status()).config.syncEnabled, false);
+  assert.match(await remoteFile('rollout_summaries/task.md'), /更新后的摘要/);
+  assert.equal(Object.keys((await store()).pulls).length, 1);
+  await rm(path.join(rollouts, 'renamed.md'));
+  await run('git', ['--git-dir', bare, 'update-ref', 'refs/heads/main', memoryPR.headRefName]);
+  const archived = await store();
+  archived.pulls[memoryPR.headRefName].state = 'MERGED';
+  await save(archived);
   const url = 'http://127.0.0.1:' + port + '/github';
   const delivery = (secret, name = repo) => {
     const body = JSON.stringify({ repository: { full_name: name }, issue: { number: 7 } });
@@ -320,39 +370,40 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   assert.match((await store()).issues[0].comments.at(-1).body, /成员核实后编辑的回复/);
   assert.equal((await status()).replies.length, 0);
   await assert.rejects(reply(second.version), /重新预览/);
-  await call('assistant', 'configure', '--review-enabled', 'off', '--bounty-enabled', 'off');
+  await call('assistant', 'configure', '--sync-enabled', 'off', '--bounty-enabled', 'off');
   assert.equal((await status()).config.enabled, false);
-  assert.deepEqual((await status()).workers, { review: false, scan: false });
+  assert.deepEqual((await status()).workers, { review: false, sync: false, scan: false });
   await assert.rejects(call('assistant', 'enable'), /至少一项任务/);
   await assert.rejects(delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET));
   await call('assistant', 'disable');
   assert.equal((await status()).running, false);
   assert.equal((await store()).issues[0].comments.length, 2);
-  assert.deepEqual((await readFile(env.CALLS, 'utf8')).trim().split(/\s+/).sort(), [
-    'bounty',
-    'bounty',
-    'review',
-    'review',
-  ]);
+  assert.deepEqual((await readFile(env.CALLS, 'utf8')).trim().split(/\s+/).sort(), ['bounty', 'bounty']);
   const beforeOnce = await status();
-  await call('assistant', 'review');
+  await call('assistant', 'sync-memory');
   const afterOnce = await until(
-    (s) => !s.taskBusy.review && s.progress.lastReview > beforeOnce.progress.lastReview,
+    (s) => !s.taskBusy.sync && s.progress.lastSync > beforeOnce.progress.lastSync,
   );
   assert.equal(afterOnce.config.enabled, false);
   assert.equal(afterOnce.running, false);
   assert.equal(afterOnce.progress.scanManualAt, beforeOnce.progress.scanManualAt);
   assert.equal(afterOnce.config.lastEnabledAt, beforeOnce.config.lastEnabledAt);
-  assert.ok(afterOnce.progress.reviewManualAt > beforeOnce.progress.reviewManualAt);
+  assert.ok(afterOnce.progress.syncManualAt > beforeOnce.progress.syncManualAt);
   const stored = await store();
   await save({ ...stored, login: 'other-account' });
   await call('assistant', 'scan');
-  const failedScan = await until((s) => !s.taskBusy.scan && /账号/.test(s.progress.error));
+  const failedScan = await until((s) => !s.taskBusy.scan && /账号/.test(s.progress.errors.scan));
   assert.ok(failedScan.progress.scanManualAt > beforeOnce.progress.scanManualAt);
   assert.equal(failedScan.progress.lastScan, beforeOnce.progress.lastScan);
-  assert.equal(failedScan.progress.reviewManualAt, afterOnce.progress.reviewManualAt);
+  assert.equal(failedScan.progress.syncManualAt, afterOnce.progress.syncManualAt);
   assert.equal(failedScan.config.enabled, false);
   await save(stored);
+  assert.equal((await status()).progress.lastReview, undefined);
+  await call('assistant', 'review');
+  const dreamed = await until((s) => !s.taskBusy.review && s.progress.lastReview);
+  assert.equal(dreamed.progress.lastSync, afterOnce.progress.lastSync);
+  assert.match(dreamed.progress.result, /1 份经验草稿/);
+  assert.equal(Object.keys((await store()).pulls).length, 1);
   // Restore a previously enabled daily schedule after a simulated offline period.
   const configFile = path.join(stateDir, 'config.json');
   const config = JSON.parse(await readFile(configFile, 'utf8'));
@@ -370,18 +421,16 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   );
   const workerProgress = path.join(stateDir, 'worker-review', 'progress.json');
   const progress = JSON.parse(await readFile(workerProgress, 'utf8'));
-  await writeFile(
-    workerProgress,
-    JSON.stringify({ ...progress, lastReview: '2025-01-02T00:00:00Z', input: 'older-checkout' }),
-  );
+  await writeFile(workerProgress, JSON.stringify({ ...progress, lastRun: '2025-01-02T00:00:00Z' }));
   await call('assistant', 'enable');
   await until((s) => s.progress.lastReview > '2025-01-03');
+  assert.match((await status()).progress.result, /资料无变化/);
   assert.equal(
     (await readFile(env.CALLS, 'utf8'))
       .trim()
       .split(/\s+/)
       .filter((x) => x === 'review').length,
-    4,
+    1,
   );
   assert.equal((await readdir(path.join(project, '.superwiki/drafts'))).length, 1);
   await call('assistant', 'disable');
@@ -390,19 +439,24 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   await writeFile(path.join(draftDir, 'allowed.md'), '# 经验证的流程');
   await writeFile(path.join(draftDir, 'held.md'), '# 模拟敏感内容');
   await call('assistant', 'configure', '--auto-share', 'on');
+  const beforeSync = await status();
+  await call('assistant', 'sync-memory');
+  await until((s) => !s.taskBusy.sync && s.progress.lastSync > beforeSync.progress.lastSync);
+  assert.equal(Object.keys((await store()).pulls).length, 1);
+  assert.equal((await call('draft', 'list')).drafts.length, 3);
   await call('assistant', 'review');
   await until((s) => !s.taskBusy.review && s.progress.result.includes('held 未通过'));
-  assert.equal(Object.keys((await store()).pulls).length, 2);
+  assert.equal(Object.keys((await store()).pulls).length, 3);
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   await call('assistant', 'configure', '--sensitive-check', 'off');
   await call('assistant', 'review');
   await until((s) => !s.taskBusy.review && s.progress.result.endsWith('已自动分享 1 份'));
-  assert.equal(Object.keys((await store()).pulls).length, 3);
+  assert.equal(Object.keys((await store()).pulls).length, 4);
   assert.equal(
     (await readFile(env.CALLS, 'utf8'))
       .trim()
       .split(/\s+/)
       .filter((x) => x === 'check').length,
-    2,
+    3,
   );
 });

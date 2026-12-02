@@ -12,6 +12,7 @@ import {
   command,
   currentLogin,
   listTeamKnowledge,
+  isMemberInbox,
   locked,
   repoSlug,
   writeJson,
@@ -158,8 +159,10 @@ async function publicationHead(target: string, viaFork: boolean) {
     throw Error('当前 GitHub 账号无法向该项目的个人 fork 推送更新分支。');
   return repoSlug(metadata.full_name).toLowerCase();
 }
-export async function rememberReviewProject(project: ReviewScope) {
+export async function rememberReviewProject(project: ReviewScope, action: 'enable' | 'update' = 'update') {
   return edit(project, async (root, settings) => {
+    if (action === 'enable' && settings.projectDir && settings.target)
+      return { projectDir: settings.projectDir, target: settings.target };
     const main = await mainRepository(project, settings);
     await writeJson(join(root, 'config.json'), {
       ...main,
@@ -177,7 +180,8 @@ async function articles(project: ReviewScope) {
   const local = typeof project === 'string' ? project : project.projectDir;
   const source = local ? await binding(local) : { repo, projectDir: join(location(repo), 'knowledge') };
   if (source.repo.toLowerCase() !== repo.toLowerCase()) throw Error('Wiki 绑定已更改。');
-  return listTeamKnowledge(source, '', true);
+  const { snapshot, entries } = await listTeamKnowledge(source, '', true);
+  return { snapshot, entries: entries.filter((entry) => !isMemberInbox('wiki/' + entry.path)) };
 }
 export async function reviewSkillSources(project: ReviewScope) {
   const { snapshot, entries } = await articles(project);
@@ -255,6 +259,8 @@ export function generateReviewSkill(project: ReviewScope, stateDir?: string) {
   return edit(project, async (root, settings) => {
     const main = await mainRepository(project, settings);
     const repo = await wiki(project);
+    if (typeof project !== 'string' && !project.projectDir && settings.target !== main.target)
+      throw Error('项目主仓已变更，请从目标代码项目手动执行检视更新。');
     const preferences = await readConfig(curatorPaths(repo, { stateDir }).config);
     const headRepository = await publicationHead(main.target, preferences.reviewSkillViaFork === true);
     const { snapshot, entries } = await articles(project);

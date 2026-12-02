@@ -44,6 +44,19 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
     readConfig(dir.config),
     readJson<{ startedAt: string; delivery: Delivery }>(dir.delivery),
   ]);
+  const sameWorker =
+    lock &&
+    !lock.configuring &&
+    !lock.once &&
+    snapshot?.startedAt === lock.startedAt &&
+    snapshot.pid === lock.pid;
+  const currentConfig = (sameWorker && snapshot.config) || publicConfig(config);
+  const schedules = {
+    submission: scheduleFor(currentConfig, 'submission'),
+    bounty: scheduleFor(currentConfig, 'bounty'),
+    dreaming: scheduleFor(currentConfig, 'dreaming'),
+    reviewSkill: scheduleFor(currentConfig, 'reviewSkill'),
+  };
   const status: Status = {
     repo,
     tasks: await taskSelection(dir.root),
@@ -54,12 +67,13 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
     lastManualAt: snapshot?.lastManualAt,
     dreaming: await readDreamReport(dir.root),
     logFile: dir.log,
-    config: publicConfig(config),
+    config: currentConfig,
+    schedules,
     intervals: {
-      submission: pollInterval(opts, scheduleFor(config, 'submission')),
-      bounty: pollInterval(opts, scheduleFor(config, 'bounty')),
-      dreaming: pollInterval(opts, scheduleFor(config, 'dreaming')),
-      reviewSkill: pollInterval(opts, scheduleFor(config, 'reviewSkill')),
+      submission: pollInterval(opts, schedules.submission),
+      bounty: pollInterval(opts, schedules.bounty),
+      dreaming: pollInterval(opts, schedules.dreaming),
+      reviewSkill: pollInterval(opts, schedules.reviewSkill),
     },
     recent: (snapshot?.recent ?? []).filter(
       (r) => r.kind !== 'bounty' || ['unassigned', 'assigned', 'closed'].includes(r.status),
@@ -69,8 +83,7 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
     if (stopRequested(dir.root, lock.token)) status.stopping = true;
     status.pid = lock.pid;
     status.startedAt = lock.startedAt;
-    if (snapshot?.startedAt === lock.startedAt && snapshot.pid === lock.pid) {
-      status.config = snapshot.config ?? status.config;
+    if (sameWorker) {
       status.intervals = snapshot.intervals ?? status.intervals;
       status.activeMode = snapshot.activeMode;
       status.pollIntervalMs = snapshot.pollIntervalMs;

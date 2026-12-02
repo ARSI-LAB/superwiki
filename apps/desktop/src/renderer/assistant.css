@@ -277,6 +277,34 @@
 .assistant-reply-body textarea {
   width: 100%;
 }
+.assistant-task-error {
+  color: var(--danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.assistant-task-error summary {
+  cursor: pointer;
+}
+.assistant-task-error p {
+  margin-top: 6px;
+}
+@container (width > 670px) {
+  .member-tasks {
+    grid-template-areas:
+      'sync review'
+      'bounty review';
+    grid-template-rows: max-content 1fr;
+  }
+  .member-tasks > [data-task='sync'] {
+    grid-area: sync;
+  }
+  .member-tasks > [data-task='review'] {
+    grid-area: review;
+  }
+  .member-tasks > [data-task='bounty'] {
+    grid-area: bounty;
+  }
+}
 @container (max-width: 670px) {
   .assistant-task-grid {
     grid-template-columns: minmax(0, 1fr);

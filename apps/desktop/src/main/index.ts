@@ -25,7 +25,7 @@ const session = createWorkspaceSession(storeFile, () => {
 });
 const { current, checkSession, withSettings } = session;
 const workbench = createWorkbenchWindow();
-const tray = assistantTray(() => session.settings.teams, workbench.open);
+const tray = assistantTray(() => session.settings, workbench.open);
 const refreshTray = () => tray.refresh().catch((error) => console.warn('菜单栏状态未更新', String(error)));
 async function persist(next: typeof session.settings) {
   await session.persist(next);

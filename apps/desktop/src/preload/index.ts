@@ -105,7 +105,6 @@ const api: DesktopApi = {
   controlCurator: request('controlCurator'),
   status: request('status'),
   reviewSkillStatus: request('reviewSkillStatus'),
-  publishReviewSkill: request('publishReviewSkill'),
   assistant: request('assistant'),
   configureAssistant: request('configureAssistant'),
   requestAssistant: request('requestAssistant'),

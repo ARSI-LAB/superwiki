@@ -19,7 +19,7 @@ test('macOS 通知中心收到待办，待办完成后撤回', { skip: process.p
     author: { login: 'demo' },
     url: 'https://github.com/' + fixture.repo + '/pull/' + number,
     state: 'OPEN',
-    headRefName: 'submissions/item-' + number,
+    headRefName: 'submissions/demo/item-' + number,
     labels: [{ name: 'superwiki-submission' }],
     files: [],
     comments: [],

@@ -6,7 +6,7 @@ import { Button, TriggerModes } from './ui';
 import { useWorkbench } from './workbench';
 
 type Status = Awaited<ReturnType<typeof api.status>>;
-type Schedule = NonNullable<NonNullable<Status['config']['schedules']>['submission']>;
+type Schedule = Status['schedules']['submission'];
 
 export function TeamTaskCard({
   kind,
@@ -25,7 +25,7 @@ export function TeamTaskCard({
     submission: {
       title: '归档投稿',
       task: '归档',
-      detail: '将成员的原始笔记和 Skill 合入本人 inbox，保留原文。',
+      detail: '将成员的记忆、手写经验和 Skill 归档到本人 inbox。',
       run: '立即归档',
     },
     bounty: {
@@ -37,7 +37,7 @@ export function TeamTaskCard({
     dreaming: {
       title: 'Dreaming 整理 Wiki',
       task: '整理',
-      detail: '依据当前 Wiki 和归档材料更新正式页面。证据不足或结论冲突时保留原文。',
+      detail: '整理整个 Wiki，可结合团队讨论或发起求证。',
       run: '立即整理',
     },
     reviewSkill: {
@@ -50,11 +50,7 @@ export function TeamTaskCard({
   const review = kind === 'submission';
   const skill = kind === 'reviewSkill';
 
-  const saved: Schedule = config.schedules?.[kind] ?? {
-    mode: skill || kind === 'dreaming' ? 'daily' : config.mode,
-    time: '18:00',
-    intervalMinutes: skill || kind === 'dreaming' ? 1440 : config.intervalMinutes,
-  };
+  const saved = status.schedules[kind];
   const [edit, setEdit] = useState<Partial<Schedule>>({});
   const [hook, setHook] = useState<{ port?: string; publicUrl?: string; secret?: string }>({});
   const [editedFork, setEditedFork] = useState<boolean>();
@@ -126,7 +122,10 @@ export function TeamTaskCard({
         label={labels.task + '触发方式'}
         mode={schedule.mode}
         time={schedule.time}
-        minutes={schedule.intervalMinutes ?? (status.intervals[kind] ?? 180000) / 60000}
+        minutes={
+          schedule.intervalMinutes ??
+          (status.intervals[kind] === undefined ? '' : status.intervals[kind] / 60000)
+        }
         disabled={locked}
         changeMode={(mode) => setEdit({ ...edit, mode })}
         changeTime={(time) => setEdit({ ...edit, time })}

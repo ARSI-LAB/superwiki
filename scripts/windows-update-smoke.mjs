@@ -75,11 +75,8 @@ async function windowsShell(script, env) {
   return stdout.trim();
 }
 
-// NSIS starts the new process itself, without Playwright or debugging flags. Read the real
-// window through Windows UI Automation to prove it loaded the persisted workspace.
+// Observe the NSIS relaunch before starting any further application process.
 const readRestartedWindow = `
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
 $deadline = [datetime]::UtcNow.AddSeconds(120)
 $seen = 'no replacement process'
 while ([datetime]::UtcNow -lt $deadline) {
@@ -90,26 +87,22 @@ while ([datetime]::UtcNow -lt $deadline) {
     # The installed NSIS template passes --updated only on its upgrade relaunch.
     $command = (Get-CimInstance Win32_Process -Filter "ProcessId = $($p.Id)").CommandLine
     if ($command -notmatch '(?:^|\\s)--updated(?:\\s|$)') { continue }
-    try {
-      $window = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-      $condition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty, $env:SMOKE_REPO)
-      $entry = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-      if ($null -ne $entry) {
-        @{ pid = $p.Id; version = $p.MainModule.FileVersionInfo.ProductVersion; repo = $entry.Current.Name; updated = $true } | ConvertTo-Json -Compress
-        exit 0
-      }
-    } catch [System.Windows.Automation.ElementNotAvailableException] {}
+    @{ pid = $p.Id; version = $p.MainModule.FileVersionInfo.ProductVersion; window = $p.MainWindowHandle.ToInt64(); updated = $true } | ConvertTo-Json -Compress
+    exit 0
   }
   Start-Sleep -Milliseconds 500
 }
-throw "Timed out waiting for relaunched application and saved workspace: $seen"
+throw "Timed out waiting for NSIS to relaunch the application: $seen"
 `;
 
-const stopTestProcesses = `
-Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:SMOKE_EXE)) -ErrorAction SilentlyContinue |
-  Where-Object { $_.Path -eq $env:SMOKE_EXE } |
-  ForEach-Object { Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
+const stopRestartedWindow = `
+$p = Get-Process -Id ([int]$env:SMOKE_PID) -ErrorAction SilentlyContinue
+if (!$p) { exit 0 }
+if ($p.Path -ne $env:SMOKE_EXE) { throw "Unexpected executable for PID $($p.Id)" }
+$command = (Get-CimInstance Win32_Process -Filter "ProcessId = $($p.Id)").CommandLine
+if ($command -notmatch '(?:^|\\s)--updated(?:\\s|$)') { throw "Unexpected command line for PID $($p.Id)" }
+$p.Kill()
+if (!$p.WaitForExit(15000)) { throw "Upgrade test process did not exit" }
 `;
 
 function assertChild(parent, child) {
@@ -152,6 +145,7 @@ async function smoke(root) {
   const config = `provider: generic\nurl: ${feed.url}/\nuseMultipleRangeRequest: false\nupdaterCacheDirName: ${JSON.stringify(cacheName + '/' + runId)}\n`;
   const env = { SMOKE_EXE: executable };
   let app;
+  let restartedPID;
   try {
     const data = path.join(process.env.APPDATA, productName);
     await mkdir(data, { recursive: true });
@@ -170,10 +164,12 @@ async function smoke(root) {
     await writeFile(configPath, config);
     const requireDesktop = createRequire(path.resolve(import.meta.dirname, '../apps/desktop/package.json'));
     const { _electron: electron } = requireDesktop('playwright-core');
-    app = await electron.launch({
-      executablePath: executable,
-      env: { ...process.env, SUPERWIKI_TEST_BACKGROUND: '0' },
-    });
+    const launch = () =>
+      electron.launch({
+        executablePath: executable,
+        env: { ...process.env, SUPERWIKI_TEST_BACKGROUND: '0' },
+      });
+    app = await launch();
     const oldPID = app.process().pid;
     const page = await app.firstWindow({ timeout: 45_000 });
     await page.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
@@ -202,24 +198,41 @@ async function smoke(root) {
           if (!page.isClosed()) throw error;
         }),
     ]);
+    app = undefined;
     const restarted = JSON.parse(
-      await windowsShell(readRestartedWindow, {
-        ...env,
-        SMOKE_OLD_PID: String(oldPID),
-        SMOKE_REPO: repo,
-      }),
+      await windowsShell(readRestartedWindow, { ...env, SMOKE_OLD_PID: String(oldPID) }),
     );
-    assert.notEqual(restarted.pid, oldPID);
+    restartedPID = restarted.pid;
+    assert.notEqual(restartedPID, oldPID);
+    assert.ok(restarted.window && restarted.updated);
     assert.ok([toVersion, toVersion + '.0'].includes(restarted.version), JSON.stringify(restarted));
-    assert.equal(restarted.repo, repo);
     assert.deepEqual(JSON.parse(await readFile(workspace, 'utf8')), fixture(repo));
-    console.log('已验证 NSIS 自动重启、新版本和保留的工作台', JSON.stringify(restarted));
+    console.log(
+      '已验证 NSIS 自动重启、候选版本及磁盘工作台',
+      JSON.stringify({ oldPID, ...restarted, workspace }),
+    );
+    await windowsShell(stopRestartedWindow, { ...env, SMOKE_PID: String(restartedPID) });
+    restartedPID = undefined;
+
+    app = await launch();
+    const restoredPage = await app.firstWindow({ timeout: 45_000 });
+    await restoredPage.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
+    const userData = await app.evaluate(({ app }) => app.getPath('userData'));
+    assert.equal((await realpath(userData)).toLowerCase(), (await realpath(data)).toLowerCase());
+    const restored = await restoredPage.evaluate(async () => ({
+      status: await globalThis.superwiki.desktopUpdate(),
+      home: await globalThis.superwiki.home(),
+    }));
+    assert.equal(restored.status.version, toVersion);
+    assert.deepEqual(restored.home.teams, [{ repo, dirs: [] }]);
+    console.log(
+      '已验证从同一安装目录再次启动并通过 renderer IPC 恢复工作台',
+      JSON.stringify({ pid: app.process().pid, version: restored.status.version, userData, repo }),
+    );
   } finally {
     try {
-      if (app) {
-        await app.close().catch(() => {});
-        await windowsShell(stopTestProcesses, env);
-      }
+      if (app) await app.close();
+      if (restartedPID) await windowsShell(stopRestartedWindow, { ...env, SMOKE_PID: String(restartedPID) });
       // Keep the new installer's own feed. Restore the baseline only if our temporary config is still there.
       if ((await readFile(configPath, 'utf8').catch(() => null)) === config)
         await writeFile(configPath, original);

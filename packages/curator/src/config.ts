@@ -35,7 +35,10 @@ export async function readConfig(file: string): Promise<Config> {
   };
 }
 
-export function scheduleFor(config: Config, kind: Task): Schedule {
+export function scheduleFor(
+  config: Pick<Config, 'schedules' | 'mode' | 'intervalMinutes'>,
+  kind: Task,
+): Schedule {
   return (
     config.schedules?.[kind] ??
     (kind === 'reviewSkill' || kind === 'dreaming'

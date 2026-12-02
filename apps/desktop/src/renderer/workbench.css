@@ -682,24 +682,6 @@ main h1[tabindex='-1']:focus-visible {
   border: 1px solid var(--line);
   border-radius: var(--panel-radius);
 }
-.project-details {
-  margin: 0 0 20px;
-}
-.project-details dt {
-  margin-bottom: 3px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.project-details dd + dt {
-  margin-top: 14px;
-}
-.project-details dd {
-  margin: 0;
-  font-size: 14px;
-}
-.project-details code {
-  font: 13px/1.5 var(--mono);
-}
 .project-settings {
   max-width: 960px;
   margin-inline: auto;
@@ -981,84 +963,8 @@ main h1[tabindex='-1']:focus-visible {
     gap: 8px;
   }
 }
-.curator-runtime-footer {
-  display: grid;
-  gap: 12px;
-}
-.curator-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
-  gap: 1px;
-  margin: 16px 0;
-  overflow: hidden;
-  background: var(--line);
-  border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-}
-.curator-metrics > div {
-  min-width: 0;
-  padding: 12px 16px;
-  background: var(--canvas);
-}
-.curator-metrics dt {
-  margin-bottom: 4px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.curator-metrics dd {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 620;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.curator-diagnostics summary {
-  width: fit-content;
-  padding-block: 6px;
-  color: var(--primary);
-  font-size: 14px;
-  cursor: pointer;
-}
-.curator-diagnostics summary:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-.curator-diagnostics {
-  border-top: 1px solid transparent;
-}
-.curator-diagnostics[open] {
-  border-top-color: var(--line);
-}
-.curator-diagnostics dl {
-  margin: 8px 0 0;
-  overflow-wrap: anywhere;
-}
-.curator-config {
-  display: grid;
-  gap: 12px;
-  justify-items: start;
-}
-.curator-config fieldset:not(.assistant-modes) {
-  border: 0;
-  padding: 0;
-  margin: 14px 0 0;
-  min-inline-size: 0;
-  display: grid;
-  gap: 14px;
-}
-.curator-config p,
 .assistant-task .message {
   overflow-wrap: anywhere;
-}
-.curator-config p {
-  color: var(--muted);
-  font-size: 14px;
-}
-.curator-config p strong {
-  color: var(--ink);
-}
-.curator-recent > p {
-  margin: 0;
 }
 .panel > .actions {
   margin-top: 16px;
@@ -1074,20 +980,6 @@ main h1[tabindex='-1']:focus-visible {
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
-@media (max-width: 950px) {
-  .project-details {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    align-items: baseline;
-    gap: 9px 18px;
-  }
-  .project-details dt,
-  .project-details dd + dt {
-    margin: 0;
-  }
-}
-.project-details dd,
-.log-path,
 .changed-files {
   overflow-wrap: anywhere;
 }

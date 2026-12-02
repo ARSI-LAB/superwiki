@@ -116,13 +116,12 @@ export interface DesktopApi {
   ): Promise<void>;
   status(repo: string): ReturnType<typeof curatorStatus>;
   reviewSkillStatus(): Promise<ReviewSkillStatus>;
-  publishReviewSkill(id: string): Promise<ReviewSkillStatus>;
   assistant(): ReturnType<typeof memberStatus>;
   configureAssistant(
     control: Parameters<typeof configureMember>[1],
     options: Partial<MemberOptions>,
   ): ReturnType<typeof memberStatus>;
-  requestAssistant(task: 'review' | 'scan'): Promise<void>;
+  requestAssistant(task: 'review' | 'sync' | 'scan'): Promise<void>;
   assistantReply(
     number: number,
     version: string,

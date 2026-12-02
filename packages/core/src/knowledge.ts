@@ -200,9 +200,9 @@ export async function getProject(projectDir: string) {
   };
 }
 
-export async function listKnowledge(projectDir: string, query = '') {
+export async function listKnowledge(projectDir: string, query = '', refresh = false) {
   const p = await binding(projectDir);
-  return listTeamKnowledge(p, query);
+  return listTeamKnowledge(p, query, refresh);
 }
 
 export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = false) {
@@ -219,7 +219,14 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
       const body = await readFile(full, 'utf8');
       if (query && !(path + '\n' + body).toLowerCase().includes(query.toLowerCase())) continue;
-      entries.push({ path, body, title: markdownTitle(body, child.name) });
+      const author = /^members\/([^/]+)\/inbox\//i.exec(path)?.[1];
+      const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
+      const title = markdownTitle(body, child.name);
+      entries.push({
+        path,
+        body,
+        title: author ? ['成员经验', author, date, title].filter(Boolean).join(' · ') : title,
+      });
     }
   }
   await walk(snapshot.root);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,6 +8,8 @@ import {
   command,
   currentLogin,
   getProject,
+  git,
+  readProjectMemory,
   github,
   listDrafts,
   preview,
@@ -201,6 +203,37 @@ export async function sharePending(p: MemberPaths, signal: AbortSignal) {
     }
   }
   return ['已自动分享 ' + shared + ' 份', ...outcomes].join(' · ');
+}
+
+export async function experienceInput(p: MemberPaths, signal: AbortSignal) {
+  const dir = p.project.projectDir;
+  const [head, dirty, staged, memory, project] = await Promise.all([
+    git(dir, ['rev-parse', '--verify', 'HEAD'], { signal }).catch(() => ''),
+    git(
+      dir,
+      ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--', '.', ':!.superwiki'],
+      { signal },
+    ),
+    git(dir, ['diff', '--cached', '--raw', '-z', '--', '.', ':!.superwiki'], { signal }),
+    readProjectMemory(dir, signal),
+    getProject(dir),
+  ]);
+  const stamps = [];
+  for (const entry of dirty.split('\0').filter(Boolean)) {
+    signal.throwIfAborted();
+    const info = await lstat(join(dir, entry.slice(3))).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+    stamps.push([entry, info?.mtimeMs, info?.size]);
+  }
+  return digest([
+    head,
+    staged,
+    stamps,
+    [...memory].sort(([a], [b]) => a.localeCompare(b)),
+    project.snapshot?.commit,
+  ]);
 }
 
 export async function collectExperience(p: MemberPaths, since: string, signal: AbortSignal) {

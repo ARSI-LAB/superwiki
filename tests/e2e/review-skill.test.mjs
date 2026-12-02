@@ -80,7 +80,7 @@ test('团队检视任务独立保存触发配置，并从个人 fork 识别主�
   await card.getByRole('switch', { checked: false }).waitFor();
   assert.equal((await call('status')).target, 'example/code');
   await fixture.git('remote', 'add', 'upstream', 'https://github.com/team/upstream.git');
-  assert.equal((await call('enable')).target, 'team/upstream');
+  assert.equal((await call('enable')).target, 'example/code');
 });
 
 test('仅登记 Wiki 时隐藏材料选择器，启用前仍需接入代码项目', { timeout: 45000 }, async (t) => {

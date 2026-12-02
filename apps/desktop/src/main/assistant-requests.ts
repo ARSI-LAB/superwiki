@@ -6,7 +6,6 @@ import {
   curatorStatus,
   memberReply,
   memberStatus,
-  publishReviewSkill,
   rememberReviewProject,
   requestMemberTask,
   reviewSkillStatus,
@@ -14,6 +13,7 @@ import {
   startCurator,
 } from '@superwiki/curator';
 import type { DesktopHandlers } from '../shared.js';
+import { reviewScope } from './settings.js';
 import type { WorkspaceSession } from './workspace-session.js';
 
 export function assistantRequests(session: WorkspaceSession, refreshTray: () => Promise<void>) {
@@ -24,11 +24,6 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
       throw Error('操作目标与当前已绑定团队知识库不符。');
     return team.repo;
   }
-  function reviewScope() {
-    const team = activeTeam();
-    return { repo: team.repo, projectDir: session.settings.active?.dir ?? team.dirs[0] };
-  }
-
   return {
     start: async (repo) => {
       const state = await startCurator(allowedTeam(repo));
@@ -37,22 +32,21 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
     },
     setCuratorTask: async (repo, kind, enabled) => {
       const team = allowedTeam(repo);
-      if (kind === 'reviewSkill' && enabled) await rememberReviewProject(reviewScope());
-      const state = await setCuratorTask(team, kind, enabled);
+      const state = await setCuratorTask(team, kind, enabled, reviewScope(session.settings, team));
       await refreshTray();
       return state;
     },
     configureCurator: (repo, config) => configureCurator(allowedTeam(repo), config),
     controlCurator: async (repo, command, kind) => {
       const team = allowedTeam(repo);
-      if (command === 'scan' && kind === 'reviewSkill') await rememberReviewProject(reviewScope());
+      if (command === 'scan' && kind === 'reviewSkill')
+        await rememberReviewProject(reviewScope(session.settings, team));
       if (command === 'scan') await startCurator(team, { once: true, kind });
       else await controlCurator(team, command);
       await refreshTray();
     },
     status: (repo) => curatorStatus(allowedTeam(repo)),
-    reviewSkillStatus: () => reviewSkillStatus(reviewScope()),
-    publishReviewSkill: (id) => publishReviewSkill(reviewScope(), id),
+    reviewSkillStatus: () => reviewSkillStatus({ repo: activeTeam().repo }),
     assistant: () => memberStatus(current()),
     configureAssistant: async (enabled, options) => {
       const dir = current();

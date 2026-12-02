@@ -25,7 +25,7 @@ const g = (cwd, args, input) =>
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'],
   }).trim();
-async function fixture(t, seedWiki, submit) {
+async function fixture(t, seedWiki, submit, branch = 'submissions/demo/abc') {
   const temp = await mkdtemp(join(tmpdir(), 'superwiki-curator-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const repo = join(temp, 'remote.git'),
@@ -54,8 +54,7 @@ async function fixture(t, seedWiki, submit) {
   g(work, ['add', '.']);
   g(work, ['commit', '-m', '初始化']);
   g(work, ['push', 'origin', 'HEAD:main']);
-  const url = 'https://github.com/' + slug + '/pull/5',
-    branch = 'submissions/demo/abc';
+  const url = 'https://github.com/' + slug + '/pull/5';
   g(work, ['switch', '-c', branch]);
   if (submit) await submit(work);
   else {
@@ -370,6 +369,20 @@ test('Wiki 内有二进制附件时只检索 Markdown 并保留附件', async (t
   assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
   assert.equal(g(f.repo, ['rev-parse', 'main:wiki/chart.png']), before);
 });
+test('团队查证与正式快照拒绝同一棵含保留路径的 Git 树', async (t) => {
+  const f = await fixture(t);
+  const { readWikiTree } = await import('../../packages/core/dist/index.js');
+  const { wikiAt } = await import('../../packages/curator/dist/repository.js');
+  const blob = g(f.repo, ['rev-parse', 'main:wiki/index.md']);
+  const wiki = g(
+    f.repo,
+    ['mktree'],
+    '100644 blob ' + blob + '\tindex.md\n100644 blob ' + blob + '\tCON.md\n',
+  );
+  const tree = g(f.repo, ['mktree'], '040000 tree ' + wiki + '\twiki\n');
+  await assert.rejects(readWikiTree(f.repo, tree), /无效路径/);
+  await assert.rejects(wikiAt(f.repo, tree), /无效路径/);
+});
 test('提交来自另一仓库时跳过；GitHub 标记 blocked 的同仓提交也不自动合并', async (t) => {
   const f = await fixture(t);
   const pull = f.host.pull;
@@ -573,6 +586,7 @@ test('Dreaming 独立更新正式页面，保留归档，并拒绝覆盖并发�
     assert.ok(ctx.files.includes(source));
     return {
       summary: '整理了恢复步骤',
+      questions: [],
       edits: [{ path: page, body: '# 恢复\n' + ctx.sourceURL + source }],
     };
   });
@@ -586,6 +600,7 @@ test('Dreaming 独立更新正式页面，保留归档，并拒绝覆盖并发�
   await assert.rejects(
     dream(slug, f.stateDir, f.host, true, async () => ({
       summary: '',
+      questions: [],
       edits: [{ path: source, body: '覆盖原材料' }],
     })),
     /可编辑/,
@@ -599,15 +614,79 @@ test('Dreaming 独立更新正式页面，保留归档，并拒绝覆盖并发�
       g(f.work, ['add', '.']);
       g(f.work, ['commit', '-m', '人工修订']);
       g(f.work, ['push', 'origin', 'main']);
-      return { summary: '整理', edits: [{ path: page, body: '# 过期版本' }] };
+      return { summary: '整理', questions: [], edits: [{ path: page, body: '# 过期版本' }] };
     }),
     /git:/,
   );
   const retry = await dream(slug, f.stateDir, f.host, false, async (ctx) => {
     assert.equal(ctx.pages[page], '# 人工版本');
-    return { summary: '本轮没有更新', edits: [] };
+    return { summary: '本轮没有更新', questions: [], edits: [] };
   });
   assert.equal(retry.commit, g(f.repo, ['rev-parse', 'main']));
   assert.ok(!('handoff' in retry));
   assert.equal(g(f.repo, ['show', 'main:' + page]), '# 人工版本');
+});
+
+test('记忆批次允许更新本人摘要并新增多份材料，拒绝夹带其他成员路径', async (t) => {
+  const folder = 'wiki/members/demo/inbox/memory';
+  const seed = async (dir) => {
+    await mkdir(join(dir, folder, 'rollout_summaries'), { recursive: true });
+    await writeFile(join(dir, folder, 'memory_summary.md'), '第一版');
+  };
+  const submit = async (dir) => {
+    await writeFile(join(dir, folder, 'memory_summary.md'), '更新的总览');
+    await writeFile(join(dir, folder, 'rollout_summaries/session.md'), '项目经验');
+  };
+  const branch = 'submissions/demo/memory-abcdef012345-abcdef012345';
+  const f = await fixture(t, seed, submit, branch);
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
+  assert.equal(g(f.repo, ['show', 'main:' + folder + '/memory_summary.md']), '更新的总览');
+  const unsafe = await fixture(
+    t,
+    seed,
+    async (dir) => {
+      await submit(dir);
+      await mkdir(join(dir, 'wiki/members/alice/inbox'), { recursive: true });
+      await writeFile(join(dir, 'wiki/members/alice/inbox/extra.md'), '其他成员');
+    },
+    branch,
+  );
+  assert.equal((await processItem(slug, 'submission', 5, unsafe.opts)).status, 'review');
+  assert.equal(unsafe.state.merged, false);
+});
+
+test('Dreaming 发起求证，远端已创建后重试不重复，Issue 回复可独立触发重新整理', async (t) => {
+  const { dream } = await import('../../packages/curator/dist/dreaming.js');
+  const f = await fixture(t);
+  const issues = [];
+  const host = {
+    ...f.host,
+    otherBounties: async () => issues,
+    async createQuestion(title, body) {
+      issues.push({ ...f.issue, title, body, comments: 0 });
+      throw Error('Issue 已创建但响应中断');
+    },
+  };
+  const proposal = {
+    summary: '需要复核系统版本',
+    edits: [],
+    questions: [{ title: '核实系统版本', body: '这次验证使用哪个版本？' }],
+  };
+  await assert.rejects(
+    dream(slug, f.stateDir, host, true, async () => proposal),
+    /响应中断/,
+  );
+  await dream(slug, f.stateDir, host, false, async () => proposal);
+  assert.equal(issues.length, 1);
+  f.comments.push({ user: { login: 'mei' }, body: '版本为 3.1' });
+  issues[0].comments = 1;
+  await dream(slug, f.stateDir, host, false, async ({ discussions }) => {
+    assert.equal(discussions[0].replies[0].body, '版本为 3.1');
+    return {
+      summary: '补充已验证的版本',
+      questions: [],
+      edits: [{ path: 'wiki/domains/version.md', body: '验证版本 3.1' }],
+    };
+  });
+  assert.equal(g(f.repo, ['show', 'main:wiki/domains/version.md']), '验证版本 3.1');
 });

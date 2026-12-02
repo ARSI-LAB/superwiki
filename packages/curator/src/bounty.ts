@@ -2,9 +2,9 @@ import { parseCuratorReceipt } from '@superwiki/core';
 import type { BountyDecision } from './agent.js';
 import type { Comment } from './github.js';
 
-export function discussion(comments: Comment[], isReceipt: (c: Comment) => boolean) {
+export function discussion(comments: Comment[], isReceipt: (c: Comment) => boolean, budget = 72000) {
   const selected: Array<{ author: string; body: string; curator: boolean }> = [];
-  let remaining = 72_000,
+  let remaining = budget,
     shortened = 0;
   for (const comment of [...comments].reverse()) {
     if (remaining < 100 || selected.length >= 100) break;
@@ -57,8 +57,7 @@ export function checkBountyDecision(
     );
     if (!source) return unclaimed('当前答复尚未关联可核验的正式 Wiki 条目，需要核对来源。');
     const url = baseURL + source.split('/').map(encodeURIComponent).join('/');
-    if (!decision.reply.includes(url))
-      return { ...decision, reply: decision.reply + '\n\n正式知识来源：' + url };
+    if (!decision.reply.includes(url)) return { ...decision, reply: decision.reply + '\n\n知识来源：' + url };
   }
   if (decision.action === 'related') {
     const numbers = new Set([...decision.reply.matchAll(/#(\d+)\b/g)].map((match) => Number(match[1])));

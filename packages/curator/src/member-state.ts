@@ -9,6 +9,10 @@ export interface MemberOptions {
   autoShare: boolean;
   sensitiveCheck: boolean;
   reviewEnabled: boolean;
+  syncEnabled: boolean;
+  syncFrequency: 'interval' | 'daily';
+  syncTime: string;
+  syncMinutes: number;
   bountyEnabled: boolean;
   frequency: 'interval' | 'daily';
   time: string;
@@ -23,6 +27,10 @@ export const memberDefaults: MemberOptions = {
   autoShare: false,
   sensitiveCheck: true,
   reviewEnabled: true,
+  syncEnabled: false,
+  syncFrequency: 'daily',
+  syncTime: '18:00',
+  syncMinutes: 30,
   bountyEnabled: true,
   frequency: 'daily',
   time: '18:00',
@@ -35,8 +43,8 @@ export const memberDefaults: MemberOptions = {
 export interface MemberConfig extends MemberOptions {
   enabled: boolean;
   login: string;
-  since: string;
   enabledAt: string;
+  syncEnabledAt?: string;
   bountyEnabledAt?: string;
   lastEnabledAt?: string;
 }
@@ -50,12 +58,13 @@ export interface Reply {
   login: string;
 }
 export interface MemberProgress {
-  lastReview?: string;
+  input?: string;
+  lastRun?: string;
   lastScan?: string;
   activity?: string;
   error?: string;
   result?: string;
-  nextReview?: string;
+  nextRun?: string;
   lastDelivery?: string;
 }
 export async function memberPaths(cwd: string) {
@@ -114,7 +123,6 @@ export async function configAt(p: MemberPaths): Promise<MemberConfig> {
     enabled: false,
     login: p.project.memberLogin!,
     enabledAt: new Date().toISOString(),
-    since: new Date(Date.now() - 7 * 86400_000).toISOString(),
   };
 }
 export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): MemberConfig {
@@ -123,6 +131,10 @@ export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): Me
     'autoShare',
     'sensitiveCheck',
     'reviewEnabled',
+    'syncEnabled',
+    'syncFrequency',
+    'syncTime',
+    'syncMinutes',
     'bountyEnabled',
     'frequency',
     'time',
@@ -136,13 +148,16 @@ export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): Me
   }
   if (typeof next.autoShare !== 'boolean' || typeof next.sensitiveCheck !== 'boolean')
     throw Error('请选择自动分享及敏感信息检查方式。');
-  if (typeof next.reviewEnabled !== 'boolean' || typeof next.bountyEnabled !== 'boolean')
+  if (tasks.some((task) => typeof next[enabledOption[task]] !== 'boolean'))
     throw Error('请选择要启用的助手任务。');
   if (patch.secret) next.secret = patch.secret;
-  if (!['daily', 'interval'].includes(next.frequency) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(next.time))
-    throw Error('请选择整理频率并填写本地时间 HH:MM。');
-  if (!Number.isInteger(next.reviewMinutes) || next.reviewMinutes < 1 || next.reviewMinutes > 10080)
-    throw Error('整理间隔为 1 到 10080 分钟。');
+  for (const task of ['review', 'sync'] as const) {
+    const { frequency, time, minutes } = scheduleFor(next, task);
+    if (!['daily', 'interval'].includes(frequency) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+      throw Error('请选择触发方式并填写本机时间 HH:MM。');
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080)
+      throw Error('任务间隔为 1 到 10080 分钟。');
+  }
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.bountyTime)) throw Error('请填写提问检查的本机时间 HH:MM。');
   if (
     !['poll', 'webhook', 'daily'].includes(next.bountyMode) ||
@@ -156,16 +171,34 @@ export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): Me
   return next;
 }
 
-export function reviewSlot(config: MemberConfig, now: Date, next = false) {
-  if (!config.reviewEnabled) return;
-  if (config.frequency === 'interval') {
-    const start = Date.parse(config.enabledAt);
-    const period = config.reviewMinutes * 60_000;
+export function scheduleFor(config: MemberConfig, task: 'review' | 'sync') {
+  return task === 'sync'
+    ? {
+        frequency: config.syncFrequency,
+        minutes: config.syncMinutes,
+        time: config.syncTime,
+        since: config.syncEnabledAt,
+      }
+    : {
+        frequency: config.frequency,
+        minutes: config.reviewMinutes,
+        time: config.time,
+        since: config.enabledAt,
+      };
+}
+
+export function scheduledSlot(config: MemberConfig, task: 'review' | 'sync', now: Date, next = false) {
+  if (!config[enabledOption[task]]) return;
+  const { frequency, minutes, time, since } = scheduleFor(config, task);
+  if (frequency === 'interval') {
+    if (!since) return;
+    const start = Date.parse(since);
+    const period = minutes * 60_000;
     const elapsed = Math.max(0, Math.floor((now.getTime() - start) / period));
     if (!next && elapsed === 0) return;
     return new Date(start + (elapsed + (next ? 1 : 0)) * period).toISOString();
   }
-  return dailySlot(config.time, now, next);
+  return dailySlot(time, now, next);
 }
 
 export async function repliesAt(p: MemberPaths) {
@@ -180,8 +213,9 @@ export function changeReplies<T>(p: MemberPaths, fn: (rows: Record<string, Reply
   });
 }
 
-export type MemberTask = 'review' | 'scan';
-export const tasks: MemberTask[] = ['review', 'scan'];
+export const tasks = ['review', 'sync', 'scan'] as const;
+export type MemberTask = (typeof tasks)[number];
+export const enabledOption = { review: 'reviewEnabled', sync: 'syncEnabled', scan: 'bountyEnabled' } as const;
 
 export function workerPaths(p: MemberPaths, task: MemberTask) {
   const root = join(p.root, 'worker-' + task);
@@ -197,11 +231,10 @@ export function workerPaths(p: MemberPaths, task: MemberTask) {
 }
 export type WorkerPaths = ReturnType<typeof workerPaths>;
 export function active(config: MemberConfig, task: MemberTask) {
-  return config.enabled && (task === 'review' ? config.reviewEnabled : config.bountyEnabled);
+  return config.enabled && config[enabledOption[task]];
 }
-type Progress = MemberProgress & { input?: string };
-export async function taskProgress(p: MemberPaths, task: MemberTask): Promise<Progress> {
-  return (await readJson<Progress>(workerPaths(p, task).progress)) ?? {};
+export async function taskProgress(p: MemberPaths, task: MemberTask): Promise<MemberProgress> {
+  return (await readJson<MemberProgress>(workerPaths(p, task).progress)) ?? {};
 }
 
 export async function exists(file: string) {

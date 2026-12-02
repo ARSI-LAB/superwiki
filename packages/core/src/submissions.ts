@@ -1,6 +1,12 @@
 import { currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
 import { commitGitTree, writeGitTree } from './git-tree.js';
-import { draftPath, readSelection, submissionDescription, type Preview } from './drafts.js';
+import {
+  checkDraftIdentity,
+  draftPath,
+  readSelection,
+  submissionDescription,
+  type Preview,
+} from './drafts.js';
 import { binding, locked, readJson, scratch, sha, writeJson } from './local.js';
 
 import { submissionStateFile, type Submission } from './submission-state.js';
@@ -214,6 +220,7 @@ export async function publish(
       throw new Error('请使用此个人目录对应的 GitHub 账号分享。');
     if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase()))
       throw new Error('请使用最初发布草稿的 GitHub 账号续办。');
+    await checkDraftIdentity(project, v, login);
     const branch = intent?.branch ?? 'submissions/' + login + '/' + v.id;
     await writeJson(intentFile, { repo: project.repo, login, branch });
     const pr = await recoverOrCreate(selection, branch, login, progress);

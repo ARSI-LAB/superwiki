@@ -256,7 +256,6 @@ export async function join(projectDir: string, input: string, readOnly = false) 
       skillPath: pathJoin(root, skillRelative),
     };
     await mkdir(await local(project, 'drafts'), { recursive: true });
-    await mkdir(await local(project, 'memory'), { recursive: true });
     const snapshot = await syncBound(project);
     if (readOnly) {
       await installSkill(project);

@@ -4,11 +4,16 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { binding, repoSlug } from '@superwiki/core';
 import { kinds, storeTaskSelection, saveConfig, type Config } from './config.js';
 import { ensureState, paths, readJson, type Task, type Status, type Options } from './state.js';
-import { knownReviewTarget, rememberReviewProject, reviewSkillStatus } from './review-skill.js';
+import { rememberReviewProject, reviewSkillStatus } from './review-skill.js';
 import { acquire, owner, spawnWorker } from './worker-process.js';
 import { curatorStatus } from './curator-status.js';
 
-export async function setCuratorTask(repoInput: string, kind: Task, enabled: boolean, opts: Options = {}) {
+export async function setCuratorTask(
+  repoInput: string,
+  kind: Task,
+  enabled: boolean,
+  opts: Options & { projectDir?: string } = {},
+) {
   if (!kinds.includes(kind) || typeof enabled !== 'boolean') throw Error('任务设置无效');
   const dir = await ensureState(repoSlug(repoInput), opts);
   const lock = await owner(dir.lock);
@@ -17,8 +22,8 @@ export async function setCuratorTask(repoInput: string, kind: Task, enabled: boo
     if (snapshot?.startedAt === lock.startedAt && (!snapshot.tasks || !(kind in snapshot.tasks)))
       throw Error('请先关闭旧版团队助手，再设置任务开关');
   }
-  if (kind === 'reviewSkill' && enabled && !(await knownReviewTarget(repoSlug(repoInput))))
-    throw Error('请从已接入的代码项目启用自我改进检视Skill。');
+  if (kind === 'reviewSkill' && enabled)
+    await rememberReviewProject({ repo: repoInput, projectDir: opts.projectDir }, 'enable');
   await storeTaskSelection(dir.root, kind, enabled);
   if (lock && !lock.configuring && !lock.once) {
     try {
@@ -95,8 +100,9 @@ export async function configureReviewSkill(
   project: Parameters<typeof rememberReviewProject>[0],
   enabled: boolean,
 ) {
-  if (enabled) await rememberReviewProject(project);
   const repo = typeof project === 'string' ? (await binding(project)).repo : project.repo;
-  await setCuratorTask(repo, 'reviewSkill', enabled);
+  await setCuratorTask(repo, 'reviewSkill', enabled, {
+    projectDir: typeof project === 'string' ? project : project.projectDir,
+  });
   return reviewSkillStatus(project);
 }

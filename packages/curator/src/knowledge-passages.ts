@@ -39,7 +39,11 @@ export function rankPassages(entries: Article[], question: string, previousQuest
       }
       return chunks;
     })
-    .sort((a, b) => b.score - a.score)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        Number(/^members\/[^/]+\/inbox\//i.test(a.path)) - Number(/^members\/[^/]+\/inbox\//i.test(b.path)),
+    )
     .slice(0, 8);
 }
 

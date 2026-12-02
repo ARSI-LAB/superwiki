@@ -1,11 +1,11 @@
 import { basename } from 'node:path';
 import { app, dialog, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
+import { reviewScope, type Settings } from './settings.js';
 import { appIcon } from './app-icon.js';
 import { ensureToolPath } from './environment.js';
 import { findBinding } from '@superwiki/core';
 import {
   configureMember,
-  configureReviewSkill,
   memberStatus,
   curatorStatus,
   startCurator,
@@ -28,7 +28,7 @@ function assistantTrayImage() {
 
 type Team = { repo: string; dirs: string[] };
 
-export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
+export function assistantTray(settings: () => Settings, open: () => Promise<void>) {
   let tray: Tray | undefined;
   let contextMenu: Menu;
   let signature = '';
@@ -39,7 +39,7 @@ export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
   function action(team: Team, fn: () => Promise<unknown>) {
     return async () => {
       try {
-        if (!teams().some((t) => t.repo === team.repo)) throw Error('该 Wiki 已从工作台移除');
+        if (!settings().teams.some((t) => t.repo === team.repo)) throw Error('该 Wiki 已从工作台移除');
         await ensureToolPath();
         await fn();
       } catch (error) {
@@ -52,7 +52,7 @@ export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
   }
   async function update() {
     const rows = await Promise.all(
-      teams().map(async (team) => {
+      settings().teams.map(async (team) => {
         const state = await curatorStatus(team.repo);
         const members = (
           await Promise.all(
@@ -108,8 +108,8 @@ export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
           toolTip: dir,
           click: action(team, async () => {
             if (
-              !teams()
-                .find((t) => t.repo === team.repo)
+              !settings()
+                .teams.find((t) => t.repo === team.repo)
                 ?.dirs.includes(dir) ||
               (await findBinding(dir))?.repo !== team.repo
             )
@@ -142,9 +142,7 @@ export function assistantTray(teams: () => Team[], open: () => Promise<void>) {
                     : '自动跟进提问',
             checked: tasks[kind],
             click: action(team, async () => {
-              if (kind === 'reviewSkill')
-                await configureReviewSkill({ repo: team.repo, projectDir: team.dirs[0] }, !tasks[kind]);
-              else await setCuratorTask(team.repo, kind, !tasks[kind]);
+              await setCuratorTask(team.repo, kind, !tasks[kind], reviewScope(settings(), team.repo));
             }),
           })),
         ],

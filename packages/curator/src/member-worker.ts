@@ -1,18 +1,18 @@
-import { rm, stat } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
-import { findBinding, git, locked, writeJson } from '@superwiki/core';
+import { findBinding, syncCodexMemory, locked, writeJson } from '@superwiki/core';
 import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
 import { webhook } from './webhook.js';
-import { collectExperience, sharePending, scanBounties } from './member-tasks.js';
+import { collectExperience, experienceInput, sharePending, scanBounties } from './member-tasks.js';
 import { dailySlot } from './config.js';
 import { launchMemberWorker } from './member-process.js';
 import {
   memberPaths,
   configAt,
-  reviewSlot,
+  scheduledSlot,
+  scheduleFor,
   active,
   exists,
   workerPaths,
@@ -23,25 +23,6 @@ import {
   type MemberConfig,
 } from './member-state.js';
 
-async function experienceInput(p: MemberPaths) {
-  const dir = p.project.projectDir;
-  const home = process.env.CODEX_HOME || join(homedir(), '.codex');
-  const dirty = await git(dir, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all']);
-  const files = dirty
-    .split('\0')
-    .filter(Boolean)
-    .map((line) => join(dir, line.slice(3)));
-  for (const root of ['memories', 'memories_v2'])
-    for (const name of ['MEMORY.md', 'memory_summary.md', 'rollout_summaries'])
-      files.push(join(home, root, name));
-  // A changed tracked file can remain " M" through many edits.
-  const stamps = [];
-  for (const file of files) {
-    const info = await stat(file).catch(() => undefined);
-    stamps.push([file, info?.mtimeMs, info?.size]);
-  }
-  return digest([await git(dir, ['rev-parse', '--verify', 'HEAD']).catch(() => ''), dirty, stamps]);
-}
 export async function runMember(project: string, task: Task, once = false) {
   const p = await memberPaths(project);
   const config = await configAt(p);
@@ -114,31 +95,37 @@ async function runOwnedMember(
       });
     }
     await writeJson(worker.ready, lease.token);
-    progress.error = undefined;
     while (!controller.signal.aborted) {
       const now = new Date();
       const requestFile = worker.request;
       const manual = once || (await exists(requestFile));
       try {
-        if (task === 'review') {
-          const slot = reviewSlot(config, now);
-          progress.nextReview = once ? undefined : reviewSlot(config, now, true);
-          const due = slot && slot > (progress.lastReview ?? '') && slot >= config.enabledAt;
+        if (task !== 'scan') {
+          const slot = scheduledSlot(config, task, now);
+          progress.nextRun = once ? undefined : scheduledSlot(config, task, now, true);
+          const since = scheduleFor(config, task).since;
+          const due = slot && since && slot > (progress.lastRun ?? '') && slot >= since;
           if (manual || (due && now.getTime() >= retryAt)) {
-            progress.activity = '正在整理项目经验';
+            progress.activity = task === 'sync' ? '正在同步个人记忆' : '正在整理项目经验';
             await persist();
             await rm(requestFile, { force: true });
             await verifyBinding();
-            const input = await experienceInput(p);
-            const count =
-              !manual && input === progress.input
-                ? 0
-                : await collectExperience(p, progress.lastReview ?? config.since, controller.signal);
-            const sharing = await sharePending(p, controller.signal);
-            progress.input = input;
-            progress.lastReview = now.toISOString();
-            progress.result = count ? '已准备 ' + count + ' 份经验草稿' : '没有新的可分享经验';
-            if (sharing) progress.result += ' · ' + sharing;
+            if (task === 'sync') {
+              progress.result = await syncCodexMemory(p.project.projectDir, controller.signal);
+            } else {
+              const input = await experienceInput(p, controller.signal);
+              if (manual || input !== progress.input) {
+                const since = progress.lastRun ?? new Date(now.getTime() - 7 * 86400_000).toISOString();
+                const count = await collectExperience(p, since, controller.signal);
+                progress.result = count ? '已准备 ' + count + ' 份经验草稿' : '没有新的可分享经验';
+                progress.input = input;
+              } else {
+                progress.result = '项目资料无变化，已跳过整理';
+              }
+              const sharing = await sharePending(p, controller.signal);
+              if (sharing) progress.result += ' · ' + sharing;
+            }
+            progress.lastRun = now.toISOString();
             progress.error = undefined;
           }
         } else {

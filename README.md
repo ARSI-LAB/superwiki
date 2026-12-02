@@ -43,7 +43,7 @@ CLI 0.3.0 起统一使用 `superwiki <命令组> <动作>`。升级已有脚本�
 | `draft` | `list`、`preview`、`publish` | 从本地草稿到分享 PR |
 | `member` | `activity`、`share-profile` | 跟踪个人活动，分享职责首页 |
 | `question` | `list`、`show`、`create` | 查阅团队问题，发起求证 |
-| `assistant` | `status`、`enable`、`disable`、`configure`、`review`、`scan`、`reply` | 管理当前成员的个人助手 |
+| `assistant` | `status`、`enable`、`disable`、`configure`、`review`、`sync-memory`、`scan`、`reply` | 管理当前成员的个人助手 |
 | `curator` | `run`、`status`、`scan`、`stop`、`dream` | 管理团队助手，手动整理默认分支上的知识 |
 | `review-skill` | `enable`、`disable`、`sources`、`generate`、`status`、`publish` | 从 Wiki 和项目 PR 历史生成、评测和发布检视 Skill |
 
@@ -87,11 +87,10 @@ superwiki project join owner/team-wiki
 
 在桌面工作台打开已加入团队 Wiki 的本地项目，进入「我的工作 → 个人助手」。每位成员都可以开启自己的个人助手。设置按本地检出和成员账号保存，默认关闭。「个人助手」旁的绿色圆点表示本机正在运行个人助手，红色表示本机未运行或暂时无法读取状态。悬停可查看具体状态。先确认页面顶部的项目目录，并确保本机的 Agent CLI 能执行任务、`gh` 已登录接入该 Wiki 的成员账号。
 
-1. **开启和定时整理**。在「整理经验」选择「每天」并填写本机时间，或选择「定时任务」并填写间隔分钟数，打开「自动整理经验」开关即可按该设置运行。默认每天 18:00。间隔模式默认每 30 分钟一次，开启或更改间隔后，经过一个完整间隔首次触发。关闭开关后会保留频率和时间，仍可点「立即整理」执行一次。两种自动化任务均可在助手关闭时手动执行。每项任务分别记录最近一次手动启动时间。第一次整理回顾最近七天，后续从上次成功整理起算。每次整理到点都会启动 Agent，即使最终没有新草稿。助手主动查相关 Agent 记忆，并结合本地代码、验证记录和已同步的 Wiki 准备草稿。页面显示最近结果、错误和下次整理时间。
-2. **预览和提交 PR**。点「整理经验」下的「预览 PR」，选择草稿并编辑，点「预览分享」。核对目标团队仓库、PR 标题和说明、新增路径及文件全文，再点「确认分享并提交 PR」。从「我的分享」跟踪。相同主题的既有草稿保留成员编辑。
-   在「整理经验」勾选「自动分享待分享草稿」并保存后，每次定时整理或「立即整理」都会为当前项目所有待分享的 Markdown 和 Skill 创建 PR，包括此前留下的草稿。自动分享默认关闭。开启后默认由 Agent 检查将要发布的内容，包括 Skill 附件；发现敏感信息、检查失败或附件无法读取为文本时，该草稿保留在本地。可以选择「跳过检查，直接提交 PR」。CLI 对应设置为 `superwiki assistant configure --auto-share on --sensitive-check on`，将后一项设为 `off` 即可跳过检查。定时运行还需开启「自动整理经验」。
+1. **同步个人记忆**。在项目的主仓库目录接入 Wiki。在「个人助手 → 同步记忆」点「立即同步」即可执行一次。自动同步默认关闭，可单独开启并设置时间。完整的个人 `memory_summary.md`（包括其他项目的线索）和工作目录匹配主仓的会话摘要会进入本人 inbox 的 `memory/`。会话摘要保留会话 ID、更新时间和正文，省略头部的本机工作目录与原始日志路径。每轮变化合成一个 PR，待归档的 PR 会继续接收更新。相同内容不重复提交，源文件消失时保留团队副本。
+2. **本地 Dreaming**。点「立即整理」可让本地 Agent 结合项目记忆、代码和工作记录提炼可复用的经验，生成的草稿可在「待分享」中编辑。定时整理在资料有变化时运行，手动整理可随时重新检查。默认只保存草稿，勾选「整理后自动分享草稿」后，整理任务会按「分享前检查」设置提交待分享草稿和 Skill。记忆同步只处理已有摘要。
 3. **处理团队提问**。在「回复团队提问」选择「每天」、「定时任务」或「GitHub Webhook」，打开「自动跟进提问」开关即开始跟进。点「立即检查」可随时检查一次。助手先检查仍分派给当前成员的开放问题及讨论，仅在需要准备新版本回复时，在项目目录启动只读 Agent 核对依据。在「个人助手 → 待确认的提问回复」直接查看各 Issue 的草稿，点「查看原讨论」，编辑预览，可先「保存编辑」、选择「略过此版」，或「确认回复原 Issue」。选择「存为待分享材料」可将这份回复连同来源保存为本地草稿。发送前会再次核对账号、分派和讨论版本。讨论已更新时点「立即检查」取得新草稿，提问者或维护者核对结果后关闭 Issue。
-4. **关闭和恢复**。关闭一项开关，另一项继续运行。关闭最后一项时，助手自动停止。两项任务均可单独保存设置，打开开关时会应用该卡片上的设置。若想一起暂停，点顶部的「关闭个人助手」，下次开启时会沿用两项设置。已有草稿仍可预览。也可以在系统托盘的 SuperWiki 菜单中选择要关闭的项目助手。关闭桌面窗口后，已开启的助手继续工作；电脑睡眠期间暂停，唤醒后补查到期任务。重启电脑后，打开工作台即可恢复已登记且开启的助手，或从项目目录运行 `superwiki assistant enable`。
+4. **关闭和恢复**。各任务可独立启停。关闭最后一项时，助手自动停止。每项任务均可单独保存设置，打开开关时会应用该卡片上的设置。若想一起暂停，点顶部的「关闭个人助手」，下次开启时会沿用已保存的任务设置。已有草稿仍可预览。也可以在系统托盘的 SuperWiki 菜单中选择要关闭的项目助手。关闭桌面窗口后，已开启的助手继续工作；电脑睡眠期间暂停，唤醒后补查到期任务。重启电脑后，打开工作台即可恢复已登记且开启的助手，或从项目目录运行 `superwiki assistant enable`。
 
 | 提问触发方式 | 配置和行为 |
 | --- | --- |
@@ -107,6 +106,8 @@ superwiki project join owner/team-wiki
 superwiki assistant enable --review-enabled on --frequency daily --time 18:00 --bounty-enabled off
 superwiki assistant configure --frequency interval --review-minutes 30
 superwiki assistant review
+superwiki assistant sync-memory
+superwiki assistant configure --sync-enabled on --sync-frequency daily --sync-time 19:00
 superwiki assistant configure --bounty-enabled on --bounty-mode daily --bounty-time 09:00
 superwiki assistant scan
 superwiki assistant status --json
@@ -147,7 +148,7 @@ CLI 会记住上一次预览的文件内容和目标仓库。修改 Markdown 或
 
 在「团队助手 → 自我改进检视Skill」选择每天的本机时间、轮询间隔或 GitHub Webhook，保存后打开「自动自我改进检视Skill」并开启团队助手。默认关闭，预设为每天 18:00。也可在自动更新关闭时点「立即更新」执行一次。Webhook 可订阅团队 Wiki 的默认分支推送和项目主仓的 PR 合并，共用团队助手的回调地址和签名密钥。
 
-每次从项目主仓已合并的 PR 提取审阅经验，同时读取正式 Wiki 条目。每次自动读取当前正式 Wiki 快照中的全部 Markdown 条目（包括索引）。在 Wiki 中用完整 GitHub PR 链接或 `owner/repo#编号` 标注来源，这些 PR 会从回放集排除。主仓由已接入 Wiki 的本地代码检出识别：优先使用 `upstream`，否则使用 `origin`；若只有个人 fork，则通过 GitHub 查询其父仓。仅登记 Wiki 的团队需先接入一个代码检出。
+每次从项目主仓已合并的 PR 提取审阅经验，同时读取正式 Wiki 条目。每次自动读取当前正式 Wiki 快照中的全部 Markdown 条目（包括索引）。在 Wiki 中用完整 GitHub PR 链接或 `owner/repo#编号` 标注来源，这些 PR 会从回放集排除。主仓由已接入 Wiki 的本地代码检出识别：优先使用 `upstream`，否则使用 `origin`；若只有个人 fork，则通过 GitHub 查询其父仓。首次启用时绑定目标代码检出，后续开关沿用该目标。要更新目标，从相应的代码检出点「立即更新」或运行 `superwiki review-skill generate`。仅登记 Wiki 的团队需先接入一个代码检出。
 
 维护者机器需要 Node.js 24.x（24.19 或更新）、pnpm 11.22.0、Git、已登录的 GitHub CLI 和 Codex CLI。在「PR 提交方式」中，默认的「主仓分支」需要主仓推送权限。选择「我的 fork」时，助手按当前 GitHub 账号查找项目主仓的个人 fork，将更新分支推送到该 fork，并向主仓默认分支提交 PR。已改名的 fork 也能识别。首次使用前需先在 GitHub 创建个人 fork。切换提交来源后，点「立即更新」会按新来源重新评测。首次生成会安装锁定版本的 ARSI 与 Evaluator。经验提取和回放评测移植自 [ARSI-PR-Review-Inbox 的 37cd937 版本](https://github.com/ARSI-LAB/ARSI-PR-Review-Inbox/tree/37cd937fd14208172b0097fe98b0a7f4368c6461)。主仓应已包含 `.github/review/skill/SKILL.md`（原生 ARSI 检视协议）、`.github/review/context-routes.json` 和 `AGENTS.md`。关闭窗口后，已启动的任务继续在本机运行。
 
@@ -183,8 +184,8 @@ superwiki curator status --repo owner/team-wiki --json
 
 常驻期间，运行 `superwiki curator scan --repo owner/team-wiki` 请求立即补扫，运行 `superwiki curator stop --repo owner/team-wiki` 请求停止。两条命令返回后可用 `superwiki curator status --repo owner/team-wiki --json` 查看最近扫描时间和运行状态。
 
-每天触发的任务等到下一次设定时间执行；定时任务和 Webhook 在启动时先扫描一次。定时任务默认每 3 分钟扫描一次，可在停止后将任务间隔设为 1 至 10080 个整分钟，关闭桌面窗口后仍会运行。空扫描只查询 GitHub 和本地记录；遇到需要判断的分享或提问时才会启动 Agent。可在「团队知识 → 团队助手」切换为 GitHub Webhook。该模式仅在启动或手动执行时扫描仓库，平时由签名事件触发处理。「归档投稿」和「跟进团队提问」卡片分别显示本机对应任务的上次运行时间。更改运行中的配置前，先点击「关闭团队助手」。归档检查最终差异，仅接受成员在本人 inbox 新增的一份 Markdown 或完整 Skill。旧版已在原 PR 整理过正文的投稿由维护者收尾。
+每天触发的任务等到下一次设定时间执行；定时任务和 Webhook 在启动时先扫描一次。定时任务默认每 3 分钟扫描一次，可在停止后将任务间隔设为 1 至 10080 个整分钟，关闭桌面窗口后仍会运行。空扫描只查询 GitHub 和本地记录；遇到需要判断的分享或提问时才会启动 Agent。可在「团队知识 → 团队助手」切换为 GitHub Webhook。该模式仅在启动或手动执行时扫描仓库，平时由签名事件触发处理。「归档投稿」和「跟进团队提问」卡片分别显示本机对应任务的上次运行时间。更改运行中的配置前，先点击「关闭团队助手」。归档检查最终差异，接受成员在本人 inbox 新增的一份 Markdown、完整 Skill 或 `memory/` 目录中的一批记忆更新。旧版已在原 PR 整理过正文的投稿由维护者收尾。
 
-Dreaming 默认关闭，可在团队助手点「立即整理」或运行 `superwiki curator dream --repo owner/team-wiki`。Agent 读取当前默认分支的归档、正文和整理手册，直接提交有依据的低影响正文及索引改动。存疑内容保留原文，任务卡显示本轮整理结果。默认分支并发更新或推送受阻时记录运行错误，后续运行基于最新版本重新检查。
+Dreaming 默认关闭，可在团队助手点「立即整理」或运行 `superwiki curator dream --repo owner/team-wiki`。Agent 读取当前默认分支的归档、正文和整理手册，直接提交有依据的低影响正文及索引改动。Dreaming 结合团队 Issue 及回复整理材料，遇到需要补充的证据时可以发起求证。任务卡显示本轮整理结果。默认分支并发更新或推送受阻时记录运行错误，后续运行基于最新版本重新检查。
 
 [团队 Wiki 目录与收录规范](docs/wiki-format.md) · [开发、打包与验证](docs/development.md)

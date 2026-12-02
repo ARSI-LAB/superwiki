@@ -96,6 +96,39 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
   assert.equal(await answer.count(), 1);
   assert.equal(await question.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+  const archive = path.join(temp, 'archived');
+  const relativePath = 'wiki/members/mei/inbox/memory/rollout_summaries/session.md';
+  await fixture.git('clone', '-q', fixture.gitdir, archive);
+  await mkdir(path.dirname(path.join(archive, relativePath)), { recursive: true });
+  await writeFile(
+    path.join(archive, relativePath),
+    'thread_id: demo\nupdated_at: 2026-12-01T00:00:00Z\n\n# NimbusQuorum\nNimbusQuorum 的验收记录。',
+  );
+  await fixture.git('-C', archive, 'add', relativePath);
+  await fixture.git(
+    '-C',
+    archive,
+    '-c',
+    'user.name=Demo',
+    '-c',
+    'user.email=demo@example.invalid',
+    'commit',
+    '-qm',
+    '归档成员经验',
+  );
+  await fixture.git('-C', archive, 'push', 'origin', 'HEAD:main');
+  const commit = (await fixture.git('-C', archive, 'rev-parse', 'HEAD')).stdout.trim();
+  await question.fill('NimbusQuorum');
+  await question.press('Enter');
+  const evidence = page
+    .locator('.chat-turn')
+    .last()
+    .getByRole('link', { name: /mei.*2026-12-01.*NimbusQuorum/ });
+  await evidence.waitFor();
+  assert.equal(
+    await evidence.getAttribute('href'),
+    'https://github.com/' + fixture.repo + '/blob/' + commit + '/' + relativePath,
+  );
   await button('首页').click();
   await homeHeading.waitFor();
 });

@@ -13,6 +13,7 @@ export function TaskPanel({
   toggle,
   disabled,
   lastManualAt,
+  error,
   detail,
   children,
   actions,
@@ -25,6 +26,7 @@ export function TaskPanel({
   toggle(): void;
   disabled: boolean;
   lastManualAt?: string | null;
+  error?: string;
   detail: string;
   children?: ReactNode;
   actions: ReactNode;
@@ -57,6 +59,12 @@ export function TaskPanel({
             上次手动启动　
             {lastManualAt ? <time dateTime={lastManualAt}>{when(lastManualAt)}</time> : '尚无记录'}
           </p>
+        )}
+        {error && (
+          <details className="assistant-task-error">
+            <summary>上次运行失败，查看详情</summary>
+            <p>{error}</p>
+          </details>
         )}
       </div>
       {children && <div className="assistant-task-form">{children}</div>}

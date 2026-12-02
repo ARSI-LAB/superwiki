@@ -277,6 +277,9 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       const { items } = await call(a, 'question', 'list');
       assert.equal(items.length, 1);
       assert.equal(items[0].url, url);
+      const remote = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
+      remote.issues[0].labels = [{ name: 'Bounty' }];
+      await writeFile(env.GH_STATE, JSON.stringify(remote));
       const item = await call(a, 'question', 'show', String(items[0].number));
       assert.match(item.body, /断点示例/);
     } finally {
@@ -300,6 +303,14 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     const { wikiEditor, wikiFile, changeWikiFile, publishWikiEdit } =
       await import('../../packages/core/dist/index.js');
     const original = await wikiEditor(a);
+    for (const change of [
+      { kind: 'save', path: 'wiki/CON.md', text: 'reserved' },
+      { kind: 'move', path: 'wiki/index.md', destination: 'wiki/aux.md' },
+      { kind: 'save', path: 'wiki/DOMAINS/guide.md', text: 'collision' },
+    ]) {
+      await assert.rejects(changeWikiFile(a, original.revision, change), /无效路径|规范化冲突/);
+    }
+    assert.equal((await wikiEditor(a)).revision, original.revision);
     const home = await wikiFile(a, original.revision, 'wiki/index.md');
     let state = await changeWikiFile(a, original.revision, { kind: 'remove', path: 'wiki/index.md' });
     await assert.rejects(publishWikiEdit(a, state.revision, '调整索引', repo), /缺少 wiki\/index.md/);
@@ -380,6 +391,12 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await writeFile(draft, body);
   await assert.rejects(call(a, 'draft', 'publish', draft), /先运行 superwiki draft preview/);
   const preview = await call(a, 'draft', 'preview', draft);
+  const duplicate = path.join(aJoin.memberDir, 'inbox/test-draft.md');
+  await writeFile(duplicate, '# 同名草稿');
+  await assert.rejects(call(a, 'draft', 'preview', duplicate), /同一投稿标识/);
+  await assert.rejects(call(a, 'draft', 'publish', draft), /同一投稿标识/);
+  assert.equal(await git(bare, 'branch', '--list', 'submissions/*'), '');
+  await rm(duplicate);
   assert.equal(preview.body, body);
   assert.equal(preview.title, '重启 {owner}/{repo} 成员任务');
   const beforePublish = await readFile(env.GH_STATE, 'utf8');
@@ -438,9 +455,9 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await git(maint, 'push', '-q', 'origin', 'main');
   const second = await call(b, 'wiki', 'sync');
   assert.notEqual(second.commit, first);
-  await assert.rejects(access(path.join(second.root, 'members/demo/inbox')), { code: 'ENOENT' });
+  await access(path.join(second.root, 'members/demo/inbox/draft.md'));
   const { listKnowledge } = await import('../../packages/core/dist/index.js');
-  assert.equal((await listKnowledge(b, 'Pending evidence')).entries.length, 0);
+  assert.equal((await listKnowledge(b, 'Pending evidence')).entries.length, 1);
   assert.equal(await readFile(path.join(second.root, 'domains/checkpoint.md'), 'utf8'), '# 检查点\n');
   assert.ok(await readFile(path.join(stale.root, 'index.md'), 'utf8'));
   const host = JSON.parse(await readFile(env.GH_STATE, 'utf8'));

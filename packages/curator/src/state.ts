@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import type { Mode, PublicConfig, Task } from './config.js';
+import type { Mode, PublicConfig, Schedule, Task } from './config.js';
 
 export { readJson, storeJson, digest } from './runtime-files.js';
 export type { Task } from './config.js';
@@ -35,6 +35,7 @@ export interface Status {
   pid?: number;
   startedAt?: string;
   config: PublicConfig;
+  schedules: Record<Task, Schedule>;
   activeMode?: Mode | 'daily' | 'mixed';
   history?: Partial<
     Record<Task, { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string }>

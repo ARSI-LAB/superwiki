@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { writeGitTree, type TreeEdit } from './git-tree.js';
 import { git, gitBytes } from './adapters.js';
 import { binding, local, locked, readJson, writeJson } from './local.js';
+import { checkWikiPath } from './wiki-tree.js';
 import { isMemberInbox } from './wiki-format.js';
 import { mirror, snapshotState } from './knowledge.js';
 import { publishWikiRevision, type WikiRevision } from './wiki-publish.js';
@@ -137,6 +138,17 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
       )
     )
       throw Error('目标路径已被占用。');
+    if (change.kind !== 'remove' && target.startsWith('wiki/')) {
+      const keys = new Map<string, string>();
+      // Compare the new name against the remaining paths, including directory prefixes.
+      if (target !== source?.path) {
+        for (const file of files) {
+          if (file.path !== source?.path && file.path.startsWith('wiki/') && !isMemberInbox(file.path))
+            checkWikiPath(file.path, keys);
+        }
+      }
+      checkWikiPath(target, keys);
+    }
     const edits: TreeEdit[] = [];
     if (source && change.kind !== 'save') edits.push({ path: source.path, remove: true });
     if (change.kind === 'move') edits.push({ path: target, mode: source!.mode, oid: source!.oid });

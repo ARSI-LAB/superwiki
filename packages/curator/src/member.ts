@@ -10,6 +10,8 @@ import {
   active,
   configAt,
   exists,
+  enabledOption,
+  scheduleFor,
   memberPaths,
   optionsFor,
   repliesAt,
@@ -33,30 +35,37 @@ async function taskStatus(p: MemberPaths, task: Task) {
   return { ...progress, lock, requested, manualAt };
 }
 async function snapshot(p: MemberPaths) {
-  const [{ secret, ...config }, review, scan, replies] = await Promise.all([
+  const [{ secret, ...config }, review, sync, scan, replies] = await Promise.all([
     configAt(p),
     taskStatus(p, 'review'),
+    taskStatus(p, 'sync'),
     taskStatus(p, 'scan'),
     repliesAt(p),
   ]);
   const workers = {
     review: active(config, 'review') && Boolean(review.lock),
+    sync: active(config, 'sync') && Boolean(sync.lock),
     scan: active(config, 'scan') && Boolean(scan.lock),
   };
   const taskBusy = {
     review: Boolean(review.lock && (!workers.review || review.activity || review.requested)),
+    sync: Boolean(sync.lock && (!workers.sync || sync.activity || sync.requested)),
     scan: Boolean(scan.lock && (!workers.scan || scan.activity || scan.requested)),
   };
   return {
     config: { ...config, hasSecret: Boolean(secret) },
     workers,
     taskBusy,
-    running: workers.review || workers.scan,
+    running: Object.values(workers).some(Boolean),
     progress: {
       reviewManualAt: review.manualAt,
       scanManualAt: scan.manualAt,
-      lastReview: review.lastReview,
-      nextReview: workers.review ? review.nextReview : undefined,
+      lastReview: review.lastRun,
+      syncManualAt: sync.manualAt,
+      lastSync: sync.lastRun,
+      nextSync: workers.sync ? sync.nextRun : undefined,
+      syncResult: sync.result,
+      nextReview: workers.review ? review.nextRun : undefined,
       result: review.result,
       lastScan: scan.lastScan,
       nextScan:
@@ -64,8 +73,10 @@ async function snapshot(p: MemberPaths) {
           ? dailySlot(config.bountyTime, new Date(), true)
           : undefined,
       lastDelivery: scan.lastDelivery,
-      activity: [review.lock && review.activity, scan.lock && scan.activity].filter(Boolean).join(' · '),
-      error: [review.error, scan.error].filter(Boolean).join(' · '),
+      activity: [review.lock && review.activity, sync.lock && sync.activity, scan.lock && scan.activity]
+        .filter(Boolean)
+        .join(' · '),
+      errors: { review: review.error, sync: sync.error, scan: scan.error },
     },
     replies: Object.values(replies)
       .filter((r) => r.status === 'ready')
@@ -85,9 +96,10 @@ export async function memberReply(
   return reviewReply(await memberPaths(project), number, version, body, action);
 }
 function settings(config: MemberConfig, task: Task) {
-  return task === 'review'
-    ? [config.frequency, config.frequency === 'interval' ? config.reviewMinutes : config.time]
-    : [config.bountyMode, config.bountyTime, config.pollMinutes, config.port, config.secret];
+  if (task === 'scan')
+    return [config.bountyMode, config.bountyTime, config.pollMinutes, config.port, config.secret];
+  const { frequency, time, minutes } = scheduleFor(config, task);
+  return [frequency, frequency === 'interval' ? minutes : time];
 }
 async function applyConfig(p: MemberPaths, old: MemberConfig, config: MemberConfig) {
   for (const task of tasks) {
@@ -125,32 +137,32 @@ export async function configureMember(
     const old = await configAt(p);
     let enabled = typeof control === 'boolean' ? control : undefined;
     if (single) {
-      // Starting one task from a paused assistant must leave its sibling off.
-      if (single.task === 'review') {
-        patch = { ...patch, reviewEnabled: single.enabled, bountyEnabled: active(old, 'scan') };
-      } else {
-        patch = { ...patch, bountyEnabled: single.enabled, reviewEnabled: active(old, 'review') };
-      }
+      patch = { ...patch };
+      for (const task of tasks)
+        patch[enabledOption[task]] = task === single.task ? single.enabled : active(old, task);
       enabled = single.enabled || undefined;
     }
     const config = optionsFor(old, patch);
     config.enabled = enabled ?? old.enabled;
-    if (config.enabled && !config.reviewEnabled && !config.bountyEnabled) {
+    if (config.enabled && !tasks.some((task) => active(config, task))) {
       if (enabled) throw Error('请先开启至少一项任务的自动化开关。');
       config.enabled = false;
     }
-    const intervalChanged =
-      config.frequency === 'interval' &&
-      (old.frequency !== 'interval' || old.reviewMinutes !== config.reviewMinutes);
-    const reviewStarted = active(config, 'review') && (!active(old, 'review') || intervalChanged);
-    if (config.enabled && (!old.enabled || reviewStarted)) config.enabledAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    for (const task of ['review', 'sync'] as const) {
+      if (
+        active(config, task) &&
+        (!active(old, task) || digest(settings(old, task)) !== digest(settings(config, task)))
+      )
+        config[task === 'review' ? 'enabledAt' : 'syncEnabledAt'] = now;
+    }
     if (
       active(config, 'scan') &&
       config.bountyMode === 'daily' &&
       (!active(old, 'scan') || old.bountyMode !== 'daily' || old.bountyTime !== config.bountyTime)
     )
       config.bountyEnabledAt = new Date().toISOString();
-    if (config.enabled && !old.enabled) config.lastEnabledAt = config.enabledAt;
+    if (config.enabled && !old.enabled) config.lastEnabledAt = now;
     try {
       await applyConfig(p, old, config);
     } catch (error) {

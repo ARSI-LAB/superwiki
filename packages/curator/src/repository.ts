@@ -1,6 +1,18 @@
 import { mkdir, access } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { git, gitBytes, readGitBlobs, isMemberInbox, memberInbox, validWikiSegment } from '@superwiki/core';
+import {
+  git,
+  gitBytes,
+  readGitBlobs,
+  checkWikiFormat,
+  readWikiTree,
+  submissionBranch,
+  memberInbox,
+  codexMemoryEntry,
+  isMemorySubmission,
+  checkWikiPath,
+  InvalidWikiTree,
+} from '@superwiki/core';
 import type { Meta, Pull } from './github.js';
 
 const shaPattern = /^[a-f0-9]{40,64}$/;
@@ -19,8 +31,7 @@ export async function checkout(dir: string, meta: Meta) {
   const ref = 'refs/heads/' + meta.default_branch;
   await git(dir, ['fetch', '--quiet', '--no-tags', '--', meta.clone_url, ref]);
   const base = checkSha(await git(dir, ['rev-parse', 'FETCH_HEAD']));
-  const config = JSON.parse(await git(dir, ['show', base + ':superwiki.json']));
-  if (config.formatVersion !== 1) throw new Error('Curator 需要 formatVersion 1 的团队知识库');
+  await checkWikiFormat(dir, base);
   return base;
 }
 export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
@@ -31,37 +42,11 @@ export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
   if ((await git(dir, ['rev-parse', 'FETCH_HEAD'])) !== pr.head.sha)
     throw new Error('分享正在变化，下轮重新读取');
 }
-interface BlobEntry {
-  path: string;
-  oid: string;
-  size: number;
-  regular: boolean;
-}
-interface WikiContext {
-  pages: Record<string, string>;
-  paths: Set<string>;
-  omitted: number;
-}
-export async function wikiAt(dir: string, commit: string, query = ''): Promise<WikiContext> {
-  const raw = await git(dir, ['ls-tree', '-rzl', commit, '--', 'wiki']);
-  const entries: BlobEntry[] = [];
-  const paths = new Set<string>();
-  for (const line of raw.split('\0')) {
-    const tab = line.indexOf('\t');
-    if (tab < 0) continue;
-    const path = line.slice(tab + 1);
-    if (isMemberInbox(path)) continue;
-    paths.add(path);
-    if (!path.toLowerCase().endsWith('.md')) continue;
-    const [mode, type, sha, length] = line.slice(0, tab).split(/\s+/);
-    entries.push({
-      path,
-      oid: sha,
-      size: Number(length),
-      regular: type === 'blob' && ['100644', '100755'].includes(mode) && !/[\r\n]/.test(path),
-    });
-  }
-  if (!paths.has('wiki/index.md')) throw new Error('Wiki 缺少总索引');
+export async function wikiAt(dir: string, commit: string, query = '') {
+  const tree = await readWikiTree(dir, commit);
+  const entries = Array.from(tree, ([path, blob]) => ({ path, ...blob })).filter((entry) =>
+    entry.path.toLowerCase().endsWith('.md'),
+  );
   const requested = query.toLowerCase();
   function priority(path: string) {
     if (path === 'wiki/project/index.md' || path === 'wiki/index.md') return 0;
@@ -74,11 +59,10 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
   const ordered = entries
     .map((entry) => ({ entry, rank: priority(entry.path) }))
     .sort((a, b) => a.rank - b.rank);
-  const selected: BlobEntry[] = [];
+  const selected: typeof entries = [];
   let total = 0;
   for (const { entry } of ordered) {
-    if (!entry.regular || entry.size > 150000 || total + entry.size > 420000 || selected.length >= 200)
-      continue;
+    if (entry.size > 150000 || total + entry.size > 420000 || selected.length >= 200) continue;
     selected.push(entry);
     total += entry.size;
   }
@@ -93,17 +77,44 @@ export async function wikiAt(dir: string, commit: string, query = ''): Promise<W
       /* Non-UTF-8 Markdown counts as omitted and requires review. */
     }
   }
-  return { pages, paths, omitted: entries.length - Object.keys(pages).length };
+  return { pages, omitted: entries.length - Object.keys(pages).length };
 }
 /** Check the final PR diff against its common ancestor, including author amendments. */
 export async function archivePath(dir: string, pr: Pull, base: string) {
   const head = checkSha(pr.head.sha);
   const parent = checkSha(await git(dir, ['merge-base', base, head]));
-  const [, login, id] = pr.head.ref.split('/');
-  const root = memberInbox(login) + '/' + id;
+  const branch = submissionBranch(pr.head.ref);
+  if (!branch) return;
+  const root = memberInbox(branch.login) + '/' + branch.id;
   const changes = (await git(dir, ['diff', '--no-renames', '--name-status', '-z', parent, head])).split('\0');
   changes.pop();
   const paths = changes.filter((_, i) => i % 2 === 1);
+  if (isMemorySubmission(branch.id)) {
+    const entryPath = codexMemoryEntry(branch.login, paths);
+    if (!entryPath || changes.some((status, i) => i % 2 === 0 && !['A', 'M'].includes(status))) return;
+    let tree;
+    try {
+      tree = await readWikiTree(dir, head);
+    } catch (error) {
+      if (error instanceof InvalidWikiTree) return;
+      throw error;
+    }
+    const entries = paths.map((path) => tree.get(path));
+    if (entries.some((entry) => !entry || entry.executable)) return;
+    for await (const [, bytes] of readGitBlobs(
+      dir,
+      entries.filter((e) => e !== undefined),
+    )) {
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        if (bytes.includes(0)) return;
+      } catch {
+        return;
+      }
+    }
+    return entryPath;
+  }
+  if (branch.id.toLowerCase() === 'memory') return;
   if (!paths.length || changes.some((v, i) => i % 2 === 0 && v !== 'A')) return;
   const bundle = paths.every((path) => path.startsWith(root + '/'));
   const entry = bundle ? root + '/SKILL.md' : root + '.md';
@@ -116,13 +127,11 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
   for (const file of files) {
     const match = /^(100644|100755) blob [a-f0-9]+ +(\d+)\t(.+)$/s.exec(file);
     if (!match || (match[3] === entry && Number(match[2]) > 120000)) return;
-    let prefix = '';
-    for (const segment of match[3].split('/')) {
-      if (!validWikiSegment(segment)) return;
-      prefix += '/' + segment;
-      const key = prefix.normalize('NFC').toLowerCase();
-      if (seen.has(key) && seen.get(key) !== prefix) return;
-      seen.set(key, prefix);
+    try {
+      checkWikiPath(match[3], seen);
+    } catch (error) {
+      if (error instanceof InvalidWikiTree) return;
+      throw error;
     }
   }
   try {

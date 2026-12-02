@@ -3,7 +3,7 @@ import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile 
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { git, repoSlug } from './adapters.js';
+import { command, repoSlug } from './adapters.js';
 import { SuperWikiError } from './errors.js';
 
 export async function maybeRead(file: string): Promise<Buffer | null> {
@@ -131,7 +131,8 @@ export interface Project {
   memberLogin?: string;
 }
 export async function projectRoot(cwd: string) {
-  return realpath(await git(resolve(cwd), ['rev-parse', '--show-toplevel']));
+  const root = await command('git', ['-C', resolve(cwd), 'rev-parse', '--show-toplevel']);
+  return realpath(root.toString().replace(/[\r\n]+$/, ''));
 }
 
 export const skillRelative = '.agents/skills/superwiki/SKILL.md';

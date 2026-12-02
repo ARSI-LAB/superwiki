@@ -32,6 +32,7 @@ export async function desktopFixture(t) {
   const data = path.join(temp, 'profile');
   const env = {
     ...process.env,
+    CODEX_HOME: path.join(temp, 'codex-home'),
     SUPERWIKI_TEST_BACKGROUND: process.env.SUPERWIKI_TEST_BACKGROUND ?? '1',
     PATH: bin + path.delimiter + process.env.PATH,
     SUPERWIKI_MEMBER_HOME: path.join(temp, 'assistants'),

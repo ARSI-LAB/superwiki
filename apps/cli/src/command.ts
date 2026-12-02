@@ -17,6 +17,10 @@ export const options = {
   frequency: { type: 'string', hint: 'daily|interval' },
   time: { type: 'string', hint: 'HH:MM' },
   'review-minutes': { type: 'string', hint: '<分钟>' },
+  'sync-enabled': { type: 'string', hint: 'on|off' },
+  'sync-frequency': { type: 'string', hint: 'daily|interval' },
+  'sync-time': { type: 'string', hint: 'HH:MM' },
+  'sync-minutes': { type: 'string', hint: '<分钟>' },
   'bounty-enabled': { type: 'string', hint: 'on|off' },
   'bounty-mode': {
     type: 'string',

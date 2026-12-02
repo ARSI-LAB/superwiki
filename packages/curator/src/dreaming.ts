@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   assetsRoot,
@@ -13,23 +13,26 @@ import {
 } from '@superwiki/core';
 import { runCodex } from './agent.js';
 import { checkout } from './repository.js';
+import { discussion } from './bounty.js';
 import type { Host } from './github.js';
-import { readJson, storeJson } from './state.js';
+import { digest, readJson, storeJson } from './state.js';
 
 interface Decision {
   summary: string;
   edits: { path: string; body: string }[];
+  questions: { title: string; body: string }[];
 }
 export interface DreamReport {
   commit: string;
   remaining?: string[];
+  discussionVersion: string;
   summary: string;
 }
 export async function readDreamReport(root: string) {
   const saved = await readJson<DreamReport & { handoff?: string }>(join(root, 'dreaming.json'));
   if (!saved || saved.handoff) return;
-  const { commit, remaining, summary } = saved;
-  return { commit, remaining, summary };
+  const { commit, remaining, summary, discussionVersion } = saved;
+  return { commit, remaining, summary, discussionVersion };
 }
 const string = { type: 'string' };
 export async function askDreaming(context: unknown) {
@@ -37,6 +40,15 @@ export async function askDreaming(context: unknown) {
     await readFile(join(assetsRoot(), 'curator/dreaming.md'), 'utf8'),
     {
       summary: string,
+      questions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { title: string, body: string },
+          required: ['title', 'body'],
+        },
+      },
       edits: {
         type: 'array',
         items: {
@@ -53,7 +65,7 @@ export async function askDreaming(context: unknown) {
 export async function dream(
   repo: string,
   root: string,
-  host: Pick<Host, 'meta' | 'login'>,
+  host: Pick<Host, 'meta' | 'login' | 'otherBounties' | 'comments' | 'createQuestion'>,
   manual: boolean,
   decide = askDreaming,
 ): Promise<DreamReport> {
@@ -61,8 +73,54 @@ export async function dream(
     file = join(root, 'dreaming.json');
   const meta = await host.meta();
   const base = await checkout(dir, meta);
+  const outbox = join(root, 'dreaming-questions.json');
+  const deliver = async (questions: Decision['questions']) => {
+    for (const question of questions) {
+      const marker = '<!-- superwiki:dream-question ' + digest(question) + ' -->';
+      const existing = await host.otherBounties(question.title);
+      if (!existing.some((issue) => issue.body?.includes(marker))) {
+        await host.createQuestion(question.title, question.body + '\n\n' + marker);
+      }
+    }
+    await rm(outbox, { force: true });
+  };
+  const waiting = await readJson<Decision['questions']>(outbox);
+  if (waiting) await deliver(waiting);
   const previous = await readDreamReport(root);
-  if (!manual && previous?.commit === base && !previous.remaining?.length) return previous;
+  const issues = await host.otherBounties('');
+  const discussionVersion = digest(
+    issues.map(({ number, title, state, updated_at, comments }) => [
+      number,
+      title,
+      state,
+      updated_at,
+      comments,
+    ]),
+  );
+  if (
+    !manual &&
+    previous?.commit === base &&
+    previous.discussionVersion === discussionVersion &&
+    !previous.remaining?.length
+  )
+    return previous;
+  const discussions = [];
+  let budget = 120000;
+  for (const issue of issues) {
+    const detailLimit = Math.min(8000, budget);
+    const body = (issue.body ?? '').slice(0, detailLimit);
+    budget -= body.length;
+    const replies = budget && issue.comments ? await host.comments(issue.number) : [];
+    const detail = discussion(replies, () => false, Math.min(16000, budget));
+    budget -= detail.comments.reduce((n, c) => n + c.body.length, 0);
+    discussions.push({
+      title: issue.title,
+      body,
+      state: issue.state,
+      url: issue.html_url,
+      replies: detail.comments,
+    });
+  }
   const entries = (await git(dir, ['ls-tree', '-rzl', base, '--', 'wiki', 'curator/memory.md']))
     .split('\0')
     .filter(Boolean);
@@ -106,8 +164,13 @@ export async function dream(
     }
     readable.set(entry.path, entry.mode);
   }
-  const decision = await decide({ ...context, pages });
-  if (!decision || typeof decision.summary !== 'string' || !Array.isArray(decision.edits))
+  const decision = await decide({ ...context, pages, discussions });
+  if (
+    !decision ||
+    typeof decision.summary !== 'string' ||
+    !Array.isArray(decision.edits) ||
+    !Array.isArray(decision.questions)
+  )
     throw Error('Dreaming 返回的整理结果无效。');
   const names = new Set<string>();
   const edits = decision.edits.map(({ path, body }) => {
@@ -125,6 +188,19 @@ export async function dream(
       throw Error('Dreaming 修改超出可编辑的正式 Markdown 范围：' + path);
     names.add(path);
     return { path, body, mode: readable.get(path) ?? '100644' };
+  });
+  const questions = decision.questions.map(({ title, body }) => {
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      title.length > 256 ||
+      /[\r\n]/.test(title) ||
+      typeof body !== 'string' ||
+      !body.trim() ||
+      body.length > 60000
+    )
+      throw Error('Dreaming 返回的求证问题无效。');
+    return { title: title.trim(), body: body.trim() };
   });
   let commit = base;
   if (edits.length) {
@@ -148,11 +224,16 @@ export async function dream(
       ]);
     }
   }
+  if (questions.length) {
+    await storeJson(outbox, questions);
+    await deliver(questions);
+  }
   const inspected = new Set(selected.map((f) => f.path));
   const result = {
     commit,
     remaining: pending.filter((path) => !inspected.has(path)),
     summary: decision.summary,
+    discussionVersion,
   };
   await storeJson(file, result);
   return result;

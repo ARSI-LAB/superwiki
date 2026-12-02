@@ -132,7 +132,7 @@ try {
             )) {
                 $directory = $build.Dir
                 $version = $build.Version
-                & node.exe node_modules/electron-builder/cli.js --win nsis --x64 --publish never "--config.directories.output=$directory" "--config.extraMetadata.version=$version"
+                & pnpm.cmd exec electron-builder --win nsis --x64 --publish never "--config.directories.output=$directory" "--config.extraMetadata.version=$version"
                 Check-Exit "NSIS build $version"
                 $installer = Join-Path $directory "SuperWiki-Setup-$version-x64.exe"
                 Assert-File $installer

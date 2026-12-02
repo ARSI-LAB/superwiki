@@ -5,6 +5,8 @@ import { readMemory } from './memory.js';
 import {
   git,
   repositoryFileUrl,
+  hasLabel,
+  submissionBranch,
   repoSlug,
   parseCuratorReceipt,
   withCuratorReceipt,
@@ -261,7 +263,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     if (pr.state !== 'open') return recordTerminal('closed', '分享已关闭');
     const source = digest([repo.toLowerCase(), number, pr.head.sha]);
     const manual = async (reason: string) => {
-      if (!pr.labels.some((x) => x.name === 'superwiki-review')) {
+      if (!hasLabel(pr, 'superwiki-review')) {
         await host.label(number, 'superwiki-review');
         journal.autoReview = true;
         await save();
@@ -269,7 +271,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return report('review', '等待审阅。' + reason, pr.html_url, digest([source, reason]));
     };
     if (
-      pr.user?.login?.toLowerCase() !== pr.head.ref.split('/')[1].toLowerCase() ||
+      pr.user?.login?.toLowerCase() !== submissionBranch(pr.head.ref)?.login.toLowerCase() ||
       !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.author_association)
     ) {
       return manual('分享分支与作者身份或仓库成员资格无法对应，请核对分享来源。');
@@ -279,7 +281,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     const base = await checkout(dirs.checkout, meta);
     await fetchSubmission(dirs.checkout, meta, pr);
     const path = await archivePath(dirs.checkout, pr, base);
-    if (!path) return manual('请只向自己的 inbox 新增一份材料。请核对额外路径、已占用的标识或不支持的文件。');
+    if (!path) return manual('请核对本人 inbox 的分享路径、文件类型和变更范围。');
     const latest = await host.pull(number);
     if (
       latest.head.sha !== pr.head.sha ||
@@ -291,7 +293,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return stamp(kind, number, 'changed', '投稿已更新，等待重新检查。', pr.html_url);
     if (['dirty', 'blocked', 'unstable', 'behind'].includes(latest.mergeable_state ?? ''))
       return manual('GitHub 合并状态为 ' + latest.mergeable_state + '，请检查冲突、审批和分支保护。');
-    if (latest.labels.some((x) => x.name === 'superwiki-review') && !journal.autoReview)
+    if (hasLabel(latest, 'superwiki-review') && !journal.autoReview)
       return manual('此投稿已被标记为人工审阅，请维护者确认。');
     journal.archive = { head: pr.head.sha, path, source };
     await save();

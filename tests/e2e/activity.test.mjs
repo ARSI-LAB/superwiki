@@ -53,7 +53,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     author: { login: author },
     url: `https://github.com/${repo}/pull/${number}`,
     state: 'OPEN',
-    headRefName: `submissions/item-${number}`,
+    headRefName: `submissions/${author}/item-${number}`,
     labels: ['superwiki-submission', ...flags].map(label),
     files: [{ path: 'wiki/project/rules.md' }],
     comments: [receipt('submission', 'review', '需要维护者确认规则适用范围。')],
@@ -70,6 +70,12 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
   ];
   host.pulls.mine = pull(21, '我的分享收到修改请求', 'demo', [], 'CHANGES_REQUESTED');
   host.pulls.review = pull(22, '团队规则待审', 'worker', ['superwiki-review'], 'REVIEW_REQUIRED');
+  host.pulls.unrelated = {
+    ...host.pulls.review,
+    number: 24,
+    title: '缺少成员路径的分支',
+    headRefName: 'submissions/manual',
+  };
   host.pulls.edit = {
     ...pull(23, '直接修正 Wiki 首页', 'worker', [], 'REVIEW_REQUIRED'),
     labels: [],

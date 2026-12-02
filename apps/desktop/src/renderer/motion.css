@@ -83,7 +83,6 @@
   .form-page,
   .welcome-inner,
   .environment-diagnostics dl,
-  .curator-diagnostics[open] dl,
   .assistant-reply,
   #notice:not([hidden]) {
     animation: content-arrive 150ms var(--motion-ease);

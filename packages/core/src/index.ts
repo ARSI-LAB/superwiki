@@ -1,10 +1,11 @@
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
 export { SuperWikiError } from './errors.js';
+export { hasLabel, isMemorySubmission, submissionBranch, isSubmissionPull } from './github-items.js';
 export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
-export { isMemberInbox, memberInbox, validWikiSegment } from './wiki-format.js';
+export { isMemberInbox, memberInbox, codexMemoryEntry, validWikiSegment } from './wiki-format.js';
 export {
   assetsRoot,
   command,
@@ -25,7 +26,7 @@ export {
   memberPromptFromCache,
 } from './workspace.js';
 export { sync, listKnowledge, listTeamKnowledge, getProject } from './knowledge.js';
-export { readWikiTree, InvalidWikiTree } from './wiki-tree.js';
+export { checkWikiPath, checkWikiFormat, readWikiTree, InvalidWikiTree } from './wiki-tree.js';
 export {
   createAssistantDraft,
   listDrafts,
@@ -34,6 +35,7 @@ export {
   preview,
   previewForPublish,
 } from './drafts.js';
+export { readProjectMemory, syncCodexMemory } from './codex-memory.js';
 export { publish } from './submissions.js';
 export {
   listActivity,

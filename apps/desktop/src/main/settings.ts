@@ -35,6 +35,13 @@ function directory(value: unknown) {
 export function findTeam(settings: Settings, repo: string) {
   return settings.teams.find((team) => team.repo.toLowerCase() === repo.toLowerCase());
 }
+export function reviewScope(settings: Settings, repo: string) {
+  const team = findTeam(settings, repo);
+  if (!team) throw Error('工作台中找不到这个项目。');
+  const active = settings.active;
+  const dir = active?.repo === team.repo ? active.dir : null;
+  return { repo: team.repo, projectDir: dir ?? (team.dirs.length === 1 ? team.dirs[0] : undefined) };
+}
 function registeredTeam(settings: Settings, repo: string, dir: string | null) {
   const team = findTeam(settings, repo);
   if (!team || (dir === null ? team.dirs.length > 0 : !team.dirs.includes(dir)))

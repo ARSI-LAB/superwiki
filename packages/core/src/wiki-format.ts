@@ -11,6 +11,20 @@ export function memberInbox(login: string) {
   return 'wiki/members/' + login.toLowerCase() + '/inbox';
 }
 
+export function codexMemoryEntry(login: string, paths: string[]) {
+  const root = memberInbox(login) + '/memory/';
+  if (
+    !paths.length ||
+    !paths.every((path) => {
+      if (!path.startsWith(root)) return false;
+      const name = path.slice(root.length);
+      return name === 'memory_summary.md' || /^rollout_summaries\/[^/]+\.md$/.test(name);
+    })
+  )
+    return;
+  return paths.find((path) => path === root + 'memory_summary.md') ?? paths[0];
+}
+
 export function validWikiSegment(segment: string) {
   return (
     Boolean(segment) &&
