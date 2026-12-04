@@ -802,12 +802,14 @@ test('Dreaming 多批续跑、完整 Skill 附件、格式迁移以及防止损�
     skillRoot = inbox + '/refund-check',
     dest = 'wiki/repos/api/skill/refund-check';
   const src = skillRoot + '/SKILL.md',
+    script = skillRoot + '/scripts/check.sh',
     page = 'wiki/repos/api/workflow/recover.md',
     next = 'wiki/repos/api/runbooks/recover.md';
   const f = await fixture(t, async (work) => {
     await mkdir(join(work, skillRoot, 'scripts'), { recursive: true });
     await writeFile(join(work, src), '# 检查退款\n[脚本](scripts/check.sh)');
-    await writeFile(join(work, skillRoot, 'scripts/check.sh'), 'echo ok\n', { mode: 0o755 });
+    await writeFile(join(work, script), 'echo ok\n', { mode: 0o755 });
+    g(work, ['add', '--chmod=+x', '--', script]);
     await writeFile(join(work, skillRoot, 'sample.bin'), Buffer.from([0, 255, 9]));
     await mkdir(join(work, 'wiki/repos/api/workflow'), { recursive: true });
     await writeFile(join(work, page), '# 恢复退款');
@@ -815,6 +817,7 @@ test('Dreaming 多批续跑、完整 Skill 附件、格式迁移以及防止损�
     for (let i = 0; i < 26; i++)
       await writeFile(join(work, inbox, 'note-' + i + '.md'), '# 退款\n同一次演练。');
   });
+  assert.match(g(f.repo, ['ls-tree', 'main', script]), /^100755/);
   const runs = [];
   let interrupt = true;
   const decide = async (ctx) => {
