@@ -1,5 +1,5 @@
 import { existsSync, unlinkSync, watch } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { kinds, type Task } from './config.js';
 
@@ -47,7 +47,8 @@ export async function listenForCommands(
     }
   }
   try {
-    const watcher = watch(dir, (_event, name) => drain(name));
+    // Windows file events use the resolved path even if the mailbox was opened through a short path.
+    const watcher = watch(await realpath(dir), (_event, name) => drain(name));
     watcher.on('error', onError);
     // Requests may arrive between directory creation and watcher registration.
     drain();

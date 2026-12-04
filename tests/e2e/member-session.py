@@ -36,16 +36,18 @@ def capture_runs(project):
 
 
 def read_before_resume(commands, articles, run_id, first_block):
-    """Require the cited article's prose in tool output before the runner resumes."""
+    """Match the cited article in tool output before a successful resume command."""
     runner_line = f"{run_id} block {first_block} / "
     resume = next((i for i, command in enumerate(commands)
-                   if any(line.startswith(runner_line)
-                          for line in command.get("aggregated_output", "").splitlines())), None)
+                   if command.get("exit_code") == 0 and any(
+                       line.startswith(runner_line)
+                       for line in command.get("aggregated_output", "").splitlines())), None)
     if resume is None:
         return None
     for article in articles:
         paragraphs = [line.strip() for line in article.read_text(encoding="utf-8").splitlines()
                       if len(line.strip()) >= 24 and not line.startswith(("#", "[", "来源", "http"))]
+        # A later step in a compound command can fail after it printed the article.
         if any(line in command.get("aggregated_output", "")
                for command in commands[:resume] for line in paragraphs):
             return article
@@ -98,9 +100,10 @@ def main():
     assert all(before[key] == after[key] for key in before if key != run_id)
     trace = [json.loads(line) for line in (out / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     commands = [event["item"] for event in trace if event.get("type") == "item.completed"
-                and event["item"].get("type") == "command_execution" and event["item"].get("exit_code") == 0]
+                and event["item"].get("type") == "command_execution"]
     sync_command = re.compile(r"\bsuperwiki(?:\.cmd)?\s+wiki\s+sync\b", re.IGNORECASE)
-    assert any(sync_command.search(event["command"]) for event in commands), "未观察到成功的主动同步"
+    assert any(event.get("exit_code") == 0 and sync_command.search(event["command"])
+               for event in commands), "未观察到成功的主动同步"
     snapshot = read_json(project / ".superwiki/state/current.json")
     drafts = [f.name for f in (project / ".superwiki/drafts").glob("*.md")]
     if args.role == "A":
