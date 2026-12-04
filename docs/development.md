@@ -31,6 +31,14 @@ CLI 和 Electron 构建通过两个共享包的 `exports` 和 `superwiki-source`
 
 在 macOS 上，设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 指向已打包的 `SuperWiki.app/Contents/MacOS/SuperWiki`，然后运行 `node --test tests/e2e/macos-notifications.mjs`。此测试通过临时项目发送两条真实通知，核对重复刷新后的通知中心记录，并验证逐项完成待办时对应提醒和 Dock 角标同步减少。首次运行时，如果 macOS 询问是否允许 SuperWiki 发送通知，请选择「允许」。
 
+### 真实 Codex 的线上 Dreaming 回归
+
+先运行 `pnpm test` 构建 CLI，再使用已登录的 Codex CLI 执行下列命令。三组用例只提交合成材料，Git 读写使用临时 bare 仓库，GitHub API 由本地替身响应。普通回归跳过这三组模型调用。
+
+```sh
+SUPERWIKI_TEST_REAL_DREAMING=1 node --test --test-name-pattern='真实 Codex' tests/integration/curator.test.mjs
+```
+
 ## 持续集成与发布
 
 [CI 工作流](../.github/workflows/ci.yml) 在 PR 以及 `main`、`master` 的推送上运行。macOS 和 Windows 执行 `pnpm verify`，Linux 执行 `pnpm test` 验证 CLI 和共享包。各平台使用相同的[工作区安装步骤](../.github/actions/setup-workspace/action.yml)，从根目录的 `packageManager` 和锁文件确定 pnpm 与依赖版本。

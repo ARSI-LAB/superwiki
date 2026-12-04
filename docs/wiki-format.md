@@ -1,6 +1,6 @@
 # 团队 Wiki 目录与收录规范
 
-一个逻辑项目共用一个团队 Wiki。大家在自己的代码检出准备草稿，通过 PR 一起维护正式条目和索引。成员和 Agent 阅读的快照取自团队仓库默认分支的一个 Git 提交。
+一个逻辑项目共用一个团队 Wiki，团队助手按该 Wiki 的 GitHub 仓库运行。核心代码检出可以作为日常接入点，相关 Git 仓库和工作文件夹可以共用这份项目经验。大家在自己的代码检出准备草稿，通过 PR 一起维护正式条目和索引。成员和 Agent 阅读的快照取自团队仓库默认分支的一个 Git 提交。
 
 ## 建库后有哪些文件
 
@@ -11,18 +11,27 @@
 | `README.md` | 指向正式知识首页，提供已填入当前仓库地址的成员接入提示词。 |
 | `superwiki.json` | 声明仓库格式，当前客户端读取 `formatVersion: 1`。 |
 | `curator/memory.md` | 团队审定的 Curator 整理手册，独立于面向成员的 Wiki 快照。 |
-| `wiki/index.md` | 正式知识首页，链接项目、领域和成员三个索引。 |
+| `wiki/index.md` | 可编辑的仓库描述和阅读入口。 |
+| `wiki/project/format.md` | 本团队目录、条目和归属规范。 |
 | `wiki/project/index.md` | 团队确认的项目规则和共同工作流程。 |
-| `wiki/domains/index.md` | 按任务领域查找可复用的做法和 Skill。 |
+| `wiki/repos/index.md` | 代码仓库索引，记录每个 Git 仓库的地址、用途和已有领域入口。 |
 | `wiki/members/index.md` | 查找成员职责、工作环境和个人经验。 |
 | `templates/member/` | 新成员的首页模板和待整理区骨架。首页中的 `{{login}}` 在加入时替换为 GitHub 登录名。 |
 | `.github/ISSUE_TEMPLATE/bounty.yml` | 在 GitHub 上征集团队证据的 Issue 表单。 |
 
-## 条目放在哪里
+## 代码仓库与领域经验
 
-按读者要解决的问题选择位置。团队统一执行的约定放在 `wiki/project/`，特定任务中可复用的做法放在 `wiki/domains/<domain>/`，与成员现场或职责有关的记录放在 `wiki/members/<login>/`。正文可以用中文，路径建议使用简短、稳定的英文名称。同一条经验与多个主题相关时，让各索引用相对链接指向同一份正文。
+`wiki/project/format.md` 是维护者可编辑的格式入口。Dreaming 先读取固定提交上的本库规范，成员从仓库索引查找实际 Git 地址和职责。已有团队库如缺少此文件，请将[默认规范](../assets/wiki-template/wiki/project/format.md)按本库需要编辑后加入团队 Wiki。
 
-例如，某次中断的现场记录可以放在成员目录。从中验证出的通用恢复流程可整理成 `wiki/domains/experiments/resume-run/SKILL.md`，由 `wiki/domains/experiments/index.md` 链接。Skill 写明触发条件、操作步骤和完成条件，配套文件放在同一目录，保留相对路径。
+| 默认路径 | 内容 |
+| --- | --- |
+| `wiki/repos/<仓库>/rule/` | 本仓经确认的工程约束 |
+| `wiki/repos/<仓库>/workflow/` | 人执行的流程与完成条件 |
+| `wiki/repos/<仓库>/skill/<名称>/SKILL.md` | 可复用做法及领域经验，长资料放同包的 `references/`，脚本与其他附件随包收录 |
+| `wiki/repos/<仓库>/memory/` | 项目经历、决策背景、排障观察 |
+| `wiki/members/<成员>/<主题>.md` | 整理后的个人环境与经验 |
+
+例如退款 v2 的自动重试条件归入后端退款 Skill，客服恢复步骤归入 workflow 并链接该策略。涉及多个仓库的结论由负责仓库维护一份正文。跨仓共同规则放在 `wiki/project/`，成员投稿的原件保存在各自的 inbox。
 
 ## 个人目录与待整理区
 
@@ -33,6 +42,8 @@
 | 本地的 `.superwiki/drafts/` 或个人目录的 `inbox/` | 由成员预览并选择单个 Markdown 文件或完整 Skill 目录分享。 |
 | 团队仓库的 `wiki/members/<login>/inbox/` | 投稿合并后永久保存原始材料，通过固定版本链接查看。同步后的快照、搜索和团队问答均可引用归档的 Markdown。 |
 | 正式条目及其索引 | Dreaming 根据当前知识库更新正式正文和索引，引用原材料。成员同步后即可读取。 |
+
+成员可在 inbox 分享一份项目接入说明，列出主要接入点、关联 Git 仓和工作文件夹，用团队可识别的名称记录。成员主页链接当前说明。Agent 跨目录工作时先查已有接入记录、草稿与正文，同一成员在同一项目中沿用同一记录。这个约定通过成员 Skill 执行。
 
 同一账号向同一个 Wiki 分享时，项目草稿目录和个人 inbox 共用投稿标识。若两处有同名草稿，预览会列出冲突路径，请为其中一份改名后再分享。
 

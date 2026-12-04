@@ -86,9 +86,14 @@ export async function runCodex<T>(
   instructions: string,
   properties: Record<string, unknown>,
   context: unknown,
+  snapshot?: {
+    dir: string;
+    blobs: { path: string; oid: string; size: number }[];
+    reads: Map<string, [number, number][]>;
+  },
 ): Promise<T> {
-  // The only repository input the model needs is serialized Markdown. Keep repository code,
-  // user extensions and authenticated GitHub tools outside the reasoning process.
+  // Keep the repository checkout and GitHub tools outside the editor. Dreaming can
+  // request only the immutable blobs listed in its task-specific snapshot.
   const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));
   try {
     const schema = join(cwd, 'schema.json'),
@@ -102,6 +107,28 @@ export async function runCodex<T>(
         required: Object.keys(properties),
       }),
     );
+    const toolArgs: string[] = [];
+    const audit = join(cwd, 'reads.jsonl');
+    if (snapshot) {
+      const manifest = join(cwd, 'snapshot.json');
+      await writeFile(manifest, JSON.stringify({ dir: snapshot.dir, blobs: snapshot.blobs }));
+      await writeFile(audit, '');
+      const prefix = 'mcp_servers.wiki_snapshot.';
+      toolArgs.push(
+        '-c',
+        prefix + 'command=' + JSON.stringify(process.execPath),
+        '-c',
+        prefix + 'args=' + JSON.stringify([join(assetsRoot(), 'curator/wiki-snapshot.mjs'), manifest, audit]),
+        '-c',
+        prefix + 'env={ELECTRON_RUN_AS_NODE="1"}',
+        '-c',
+        prefix + 'required=true',
+        '-c',
+        prefix + 'enabled_tools=["read","search"]',
+        '-c',
+        prefix + 'default_tools_approval_mode="writes"',
+      );
+    }
     const args = [
       'exec',
       '--ignore-user-config',
@@ -120,6 +147,7 @@ export async function runCodex<T>(
       'web_search="disabled"',
       '-c',
       'project_doc_max_bytes=0',
+      ...toolArgs,
       '--output-schema',
       schema,
       '--output-last-message',
@@ -156,6 +184,14 @@ export async function runCodex<T>(
         instructions + '\n\n以下是任务输入。请输出符合 schema 的结果。\n' + JSON.stringify(context),
       );
     });
+    if (snapshot) {
+      for (const line of (await readFile(audit, 'utf8')).trim().split('\n').filter(Boolean)) {
+        const [path, start, end] = JSON.parse(line) as [string, number, number];
+        const ranges = snapshot.reads.get(path) ?? [];
+        ranges.push([start, end]);
+        snapshot.reads.set(path, ranges);
+      }
+    }
     return JSON.parse(await readFile(output, 'utf8')) as T;
   } finally {
     await rm(cwd, { recursive: true, force: true });

@@ -169,7 +169,7 @@ superwiki review-skill disable
 
 ## 为团队建库
 
-在桌面选择「创建团队知识库」，填写 GitHub 仓库名和可见性。已有启用 Issues 的空仓库时，可运行 `superwiki wiki init owner/team-wiki`。新 Wiki 的首页指向安装指南。旧 Wiki 的固定安装包可继续使用。确认最新正式版的 CLI 附件可安装并接入后，维护者可运行 `superwiki wiki init owner/team-wiki --update-cli`，一次性更新首页并移除与首页记录匹配的 `superwiki-cli.tgz`。初始化后，把团队仓库首页发给成员；也可以从桌面「项目设置」复制成员接入说明。
+在桌面选择「创建团队知识库」，填写 GitHub 仓库名和可见性。已有启用 Issues 的空仓库时，可运行 `superwiki wiki init owner/team-wiki`。新 Wiki 的首页指向安装指南。旧 Wiki 的固定安装包可继续使用。确认最新正式版的 CLI 附件可安装并接入后，维护者可运行 `superwiki wiki init owner/team-wiki --update-cli`，一次性更新首页并移除与首页记录匹配的 `superwiki-cli.tgz`。默认目录和归属规则见[团队 Wiki 格式](docs/wiki-format.md)，编辑与求证流程见[线上 Dreaming 设计](docs/team-dreaming.md)。初始化后，把团队仓库首页发给成员；也可以从桌面「项目设置」复制成员接入说明。
 
 在负责自动处理的电脑上，打开「团队知识 → 团队助手」。选择「自动归档投稿」合入材料，选择「自动整理 Wiki」运行 Dreaming，选择「自动跟进提问」处理团队 Issue，或选择「自动自我改进检视Skill」向项目主仓提交规则更新。各项任务可以独立开关。点击「开启团队助手」后，任务可按本机时间每天执行或按间隔执行；归档、提问和检视 Skill 还支持 GitHub Webhook，多项任务使用 Webhook 时复用同一回调地址和密钥。关闭一项后，正在处理的条目可以完成；新条目仅交给仍启用的任务。所有团队任务都关闭时助手会停止。页头可暂停整个助手并保留任务选择，暂停期间仍可点「立即归档」「立即整理」「立即检查」或「立即更新」单独执行一次。
 
@@ -186,6 +186,6 @@ superwiki curator status --repo owner/team-wiki --json
 
 每天触发的任务等到下一次设定时间执行；定时任务和 Webhook 在启动时先扫描一次。定时任务默认每 3 分钟扫描一次，可在停止后将任务间隔设为 1 至 10080 个整分钟，关闭桌面窗口后仍会运行。空扫描只查询 GitHub 和本地记录；遇到需要判断的分享或提问时才会启动 Agent。可在「团队知识 → 团队助手」切换为 GitHub Webhook。该模式仅在启动或手动执行时扫描仓库，平时由签名事件触发处理。「归档投稿」和「跟进团队提问」卡片分别显示本机对应任务的上次运行时间。更改运行中的配置前，先点击「关闭团队助手」。归档检查最终差异，接受成员在本人 inbox 新增的一份 Markdown、完整 Skill 或 `memory/` 目录中的一批记忆更新。旧版已在原 PR 整理过正文的投稿由维护者收尾。
 
-Dreaming 默认关闭，可在团队助手点「立即整理」或运行 `superwiki curator dream --repo owner/team-wiki`。Agent 读取当前默认分支的归档、正文和整理手册，直接提交有依据的低影响正文及索引改动。Dreaming 结合团队 Issue 及回复整理材料，遇到需要补充的证据时可以发起求证。任务卡显示本轮整理结果。默认分支并发更新或推送受阻时记录运行错误，后续运行基于最新版本重新检查。
+Dreaming 默认关闭，可在团队助手点「立即整理」或运行 `superwiki curator dream --repo owner/team-wiki`。工作器读取默认分支的格式规范，每批由一个 Codex 编辑会话加载 `superwiki-dreaming`、核对新增材料及已有条目，再由工作器校验并提交正文和索引。Dreaming 结合团队 Issue 及回复整理材料，遇到需要补充的证据时可以发起求证。任务卡显示本轮整理结果。默认分支并发更新或推送受阻时记录运行错误，后续运行基于最新版本重新检查。
 
 [团队 Wiki 目录与收录规范](docs/wiki-format.md) · [开发、打包与验证](docs/development.md)

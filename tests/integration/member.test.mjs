@@ -58,10 +58,11 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   assert.equal(initialized.repo, repo);
   const first = await git(bare, 'rev-parse', 'main');
   assert.deepEqual((await git(bare, 'ls-tree', '-r', '--name-only', first, '--', 'wiki')).split('\n'), [
-    'wiki/domains/index.md',
     'wiki/index.md',
     'wiki/members/index.md',
+    'wiki/project/format.md',
     'wiki/project/index.md',
+    'wiki/repos/index.md',
   ]);
   assert.deepEqual((await git(bare, 'ls-tree', '-r', '--name-only', first, '--', 'templates')).split('\n'), [
     'templates/member/inbox/.gitkeep',
@@ -306,7 +307,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     for (const change of [
       { kind: 'save', path: 'wiki/CON.md', text: 'reserved' },
       { kind: 'move', path: 'wiki/index.md', destination: 'wiki/aux.md' },
-      { kind: 'save', path: 'wiki/DOMAINS/guide.md', text: 'collision' },
+      { kind: 'save', path: 'wiki/REPOS/guide.md', text: 'collision' },
     ]) {
       await assert.rejects(changeWikiFile(a, original.revision, change), /无效路径|规范化冲突/);
     }
@@ -368,7 +369,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   assert.equal(stale.commit, first);
   assert.ok(await readFile(path.join(stale.root, 'index.md'), 'utf8'));
   // Offline recovery must reconstruct the entire pinned tree from local Git objects.
-  await rm(path.join(stale.root, 'domains/index.md'));
+  await rm(path.join(stale.root, 'repos/index.md'));
   await writeFile(path.join(stale.root, 'index.md'), '# damaged\n');
   // A directory junction exercises link handling on Windows without elevated file-symlink privileges.
   const extraLink = path.join(stale.root, 'untracked-link');
@@ -377,7 +378,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   const repaired = await call(b, 'wiki', 'sync');
   assert.equal(repaired.stale, true);
   assert.equal(repaired.commit, first);
-  for (const name of ['index.md', 'domains/index.md']) {
+  for (const name of ['index.md', 'repos/index.md']) {
     assert.equal(
       (await readFile(path.join(repaired.root, name), 'utf8')).trim(),
       await git(bare + '.offline', 'show', first + ':wiki/' + name),
@@ -436,7 +437,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await assert.rejects(call(a, 'draft', 'preview', '../outside.md'));
   const maint = path.join(work, 'maintainer');
   await git(work, 'clone', '-q', bare, maint);
-  await writeFile(path.join(maint, 'wiki/domains/checkpoint.md'), '# 检查点\n');
+  await writeFile(path.join(maint, 'wiki/repos/checkpoint.md'), '# 检查点\n');
   const pending = path.join(maint, 'wiki/members/demo/inbox');
   await mkdir(path.join(pending, 'pending-skill'), { recursive: true });
   await writeFile(path.join(pending, 'draft.md'), '# Pending evidence');
@@ -458,7 +459,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await access(path.join(second.root, 'members/demo/inbox/draft.md'));
   const { listKnowledge } = await import('../../packages/core/dist/index.js');
   assert.equal((await listKnowledge(b, 'Pending evidence')).entries.length, 1);
-  assert.equal(await readFile(path.join(second.root, 'domains/checkpoint.md'), 'utf8'), '# 检查点\n');
+  assert.equal(await readFile(path.join(second.root, 'repos/checkpoint.md'), 'utf8'), '# 检查点\n');
   assert.ok(await readFile(path.join(stale.root, 'index.md'), 'utf8'));
   const host = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
   await t.test('分享保留作者标题中的 GitHub API 占位符', () => {

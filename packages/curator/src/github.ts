@@ -116,6 +116,7 @@ export function makeHost(repo: string): Host {
     createQuestion: (title, body) => mutate<Issue>('POST', '/issues', { title, body, labels: ['bounty'] }),
     openBounties: () => bounties('open'),
     otherBounties: async (title) => {
+      if (!title) return bounties('all');
       const recent = await get<Issue[]>(
         '/issues?labels=bounty&state=all&sort=updated&direction=desc&per_page=50',
       );

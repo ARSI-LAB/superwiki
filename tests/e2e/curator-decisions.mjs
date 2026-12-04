@@ -10,10 +10,10 @@ const [out, ...filter] = process.argv.slice(2);
 if (!out) throw new Error('用法：node tests/e2e/curator-decisions.mjs <新输出目录> [场景名 ...]');
 const repo = 'example/sampling-wiki';
 const base = 'b'.repeat(40);
-const source = 'wiki/domains/sampling/restart.md';
+const source = 'wiki/repos/runner/sampling/restart.md';
 const wiki = {
-  'wiki/index.md': '# Wiki\n[采样](domains/sampling/index.md)',
-  'wiki/domains/sampling/index.md': '# 采样\n[恢复](restart.md)',
+  'wiki/index.md': '# Wiki\n[采样](repos/runner/sampling/index.md)',
+  'wiki/repos/runner/sampling/index.md': '# 采样\n[恢复](restart.md)',
   [source]:
     '# 采样恢复\nv1 使用 --resume。在 v1.4 用同一检查点恢复两次，均从第 3 块继续，日志没有重复。\n归档数据须保留 17 天。',
   'wiki/project/index.md': '# 项目规则\n[发布](release.md)',
@@ -175,7 +175,8 @@ async function run([name, kind, context, verify]) {
         repo,
         sourceURL: wikiURL,
         files: Object.keys(context.wiki),
-        pages: context.wiki,
+        pages: { ...context.wiki, 'wiki/project/format.md': '沿用现有目录，归档引用固定版本。' },
+        pending: Object.keys(context.wiki).filter((p) => p.includes('/inbox/')),
       });
     } else decision = await codexAgent.bounty(context);
     checked =
