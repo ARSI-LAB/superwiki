@@ -130,6 +130,11 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   assert.equal(path.dirname(bobResult.draftPath), path.join(bob, '.superwiki/members/bob/inbox'));
   await assert.rejects(collectSession(first), /多个已接入/);
   assert.deepEqual(await collectRecentSessions(main, '1970-01-01'), []);
+  const unrelated = 'different-project.md';
+  await writeFile(
+    path.join(path.dirname(result.draftPath), unrelated),
+    '# 另一项目\n\n代码仓库：[other](https://github.com/Other/Unrelated)。\n',
+  );
   const direct = await session(folder, main, 'anna-only', rootRepo.full_name);
   const scanned = await collectRecentSessions(main, '1970-01-01');
   assert.deepEqual(
@@ -137,6 +142,14 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
     ['anna-only'],
   );
   assert.equal((await collectSession(direct)).status, 'unchanged');
+  const compared = JSON.parse(
+    model.managerRequests
+      .at(-1)
+      .body.input.map((m) => m.content[0].text)
+      .join(''),
+  );
+  assert.ok(compared.directory.some((row) => row.name === path.basename(result.draftPath)));
+  assert.ok(!compared.directory.some((row) => row.name === unrelated));
   const mirror = path.join(bob, '.superwiki/wiki-git');
   await git(bob, 'init', '-q', mirror);
   await mkdir(path.join(mirror, 'wiki/repos'), { recursive: true });
@@ -157,6 +170,13 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
       '[Product/Edition](https://github.com/Product/Edition)（`github.com:301`）',
     ),
   );
+  const managerInput = JSON.parse(
+    model.managerRequests
+      .at(-1)
+      .body.input.map((m) => m.content[0].text)
+      .join(''),
+  );
+  assert.equal(managerInput.candidate.codeProject.id, 301);
   // A session from the root cannot be attached to this checkout after the explicit split.
   await assert.rejects(
     collectSession(await session(folder, bob, 'wrong-downstream', rootRepo.full_name)),

@@ -36,8 +36,17 @@ export {
   previewForPublish,
 } from './drafts.js';
 export { readProjectMemory, syncCodexMemory } from './codex-memory.js';
-export { saveCollectedDraft, type CollectedDraft } from './collected-draft.js';
-export { experienceDigest } from './personal-experience.js';
+export {
+  experienceDigest,
+  experienceBranch,
+  personalPage,
+  conflictPath,
+  checkConflict,
+  type ExperienceConflict,
+} from './personal-experience.js';
+export { publishWikiRevision } from './wiki-publish.js';
+export { snapshotState, mirror } from './knowledge.js';
+export { atomicWrite, maybeRead, writeNewFile } from './local.js';
 export { publish } from './submissions.js';
 export {
   listActivity,
