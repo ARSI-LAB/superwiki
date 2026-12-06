@@ -8,7 +8,6 @@ import {
   checked,
   local,
   locked,
-  maybeRead,
   projectRoot,
   renameLocal,
   readJson,
@@ -18,11 +17,14 @@ import {
 } from './local.js';
 
 import { markdownTitle } from './wiki-format.js';
-import { readSnapshotTree, readWikiTree, type WikiBlob } from './wiki-tree.js';
+import { readWikiTree, type WikiBlob } from './wiki-tree.js';
 
-type WikiLocation = Pick<Project, 'projectDir' | 'repo'>;
+type WikiLocation = Pick<Project, 'projectDir' | 'repo' | 'projectId'>;
 
 export interface Snapshot {
+  title: string;
+  formatPath: string;
+  projectId: string;
   repo: string;
   commit: string;
   root: string;
@@ -31,7 +33,7 @@ export interface Snapshot {
 }
 export async function snapshotState(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
-  return state?.repo === p.repo && sha(state.commit) ? state : null;
+  return state?.repo === p.repo && state.projectId === p.projectId && sha(state.commit) ? state : null;
 }
 
 async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
@@ -41,8 +43,7 @@ async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
   await mkdir(cache, { recursive: true });
   try {
     const checkout = await local(p, 'wiki-git');
-    // The immutable commit was already checked for format compatibility before storing current.json.
-    await materialize(checkout, state.commit, cache, await readWikiTree(checkout, state.commit));
+    await materialize(checkout, state.commit, cache, await readWikiTree(checkout, state.commit, p.projectId));
   } catch (error) {
     throw new Error(
       '无法校验或修复已缓存的 Wiki 提交 ' +
@@ -52,8 +53,17 @@ async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
       { cause: error },
     );
   }
-  const root = join(cache, state.commit, 'wiki');
-  return { repo: p.repo, commit: state.commit, syncedAt: state.syncedAt, root, stale: !!state.stale };
+  const root = join(cache, state.commit, p.projectId);
+  return {
+    title: markdownTitle(await readFile(join(root, 'PROJECT.md'), 'utf8'), p.projectId),
+    repo: p.repo,
+    projectId: p.projectId,
+    formatPath: join(cache, state.commit, 'format.md'),
+    commit: state.commit,
+    syncedAt: state.syncedAt,
+    root,
+    stale: !!state.stale,
+  };
 }
 
 export async function cached(p: WikiLocation) {
@@ -76,10 +86,7 @@ export async function mirror(p: WikiLocation) {
   if (remotes.includes('origin')) {
     const origin = repoSlug(await git(target, ['config', '--get', 'remote.origin.url']));
     if (origin.toLowerCase() !== p.repo.toLowerCase()) {
-      if (await maybeRead(await local(p, 'config.json')))
-        throw new Error('本地 Wiki 检出的远端与项目绑定不符。');
-      // An interrupted first join can leave an origin before it creates a binding.
-      await git(target, ['remote', 'set-url', 'origin', repoURL(p.repo) + '.git']);
+      throw new Error('本地 Wiki 检出的远端与项目绑定不符。');
     }
   } else await git(target, ['remote', 'add', 'origin', repoURL(p.repo) + '.git']);
   return target;
@@ -89,7 +96,7 @@ async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
   let found = 0;
   async function walk(dir: string, prefix: string): Promise<boolean> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const name = prefix + '/' + entry.name;
+      const name = prefix ? prefix + '/' + entry.name : entry.name;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!(await walk(path, name))) return false;
@@ -109,14 +116,9 @@ async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
     }
     return true;
   }
-  const wiki = join(destination, 'wiki');
+
   try {
-    return (
-      (await lstat(destination)).isDirectory() &&
-      (await lstat(wiki)).isDirectory() &&
-      (await walk(wiki, 'wiki')) &&
-      found === files.size
-    );
+    return (await lstat(destination)).isDirectory() && (await walk(destination, '')) && found === files.size;
   } catch (err) {
     if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code || '')) return false;
     throw err;
@@ -175,11 +177,15 @@ export async function syncBound(p: WikiLocation) {
     if (!sha(commit)) throw new Error('Git 返回了无效提交标识。');
     const cache = await local(p, 'cache');
     await mkdir(cache, { recursive: true });
-    await materialize(checkout, commit, cache, await readSnapshotTree(checkout, commit));
+    await materialize(checkout, commit, cache, await readWikiTree(checkout, commit, p.projectId));
+    const root = join(cache, commit, p.projectId);
     const snapshot: Snapshot = {
+      title: markdownTitle(await readFile(join(root, 'PROJECT.md'), 'utf8'), p.projectId),
       repo: p.repo,
+      projectId: p.projectId,
       commit,
-      root: join(cache, commit, 'wiki'),
+      root,
+      formatPath: join(cache, commit, 'format.md'),
       syncedAt: new Date().toISOString(),
       stale: false,
     };
@@ -195,6 +201,7 @@ export async function getProject(projectDir: string) {
   const p = await binding(projectDir);
   return {
     ...p,
+    draftDir: await local(p, 'drafts'),
     memberDir: p.memberLogin ? await local(p, 'members', p.memberLogin) : undefined,
     snapshot: await cached(p),
   };
@@ -219,7 +226,7 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
       const body = await readFile(full, 'utf8');
       if (query && !(path + '\n' + body).toLowerCase().includes(query.toLowerCase())) continue;
-      const author = /^members\/([^/]+)\/inbox\//i.exec(path)?.[1];
+      const author = /^members\/inbox\/([^/]+)\//i.exec(path)?.[1];
       const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
       const title = markdownTitle(body, child.name);
       entries.push({
@@ -231,7 +238,7 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
   }
   await walk(snapshot.root);
   entries.sort((a, b) =>
-    a.path === 'index.md' ? -1 : b.path === 'index.md' ? 1 : a.path.localeCompare(b.path),
+    a.path === 'PROJECT.md' ? -1 : b.path === 'PROJECT.md' ? 1 : a.path.localeCompare(b.path),
   );
   return { snapshot, entries };
 }

@@ -149,9 +149,28 @@ async function smoke(root, legacy) {
   try {
     const data = path.join(process.env.APPDATA, productName);
     await mkdir(data, { recursive: true });
-    const workspace = path.join(data, 'workspaces.json');
+    const workspace = path.join(data, 'project-workspaces.json');
     let repo = 'update-smoke/project-' + runId;
-    const fixture = (name) => ({ version: 2, teams: [{ repo: name, dirs: [], notified: [] }], active: null });
+    const fixture = (name) => ({
+      version: 3,
+      teams: [{ repo: name, projectId: 'storefront', dirs: [], notified: [] }],
+      active: null,
+    });
+    function verifyBaseline(settings) {
+      const expected = fixture(repo);
+      if (settings.active !== null) expected.active = { repo, projectId: 'storefront', dir: null };
+      const prompt = settings.teams?.[0]?.prompt;
+      if (prompt !== undefined) {
+        assert.ok(
+          typeof prompt === 'string' &&
+            prompt.includes(
+              'superwiki project join https://github.com/' + repo + ' --project-id PROJECT_ID --json',
+            ),
+        );
+        expected.teams[0].prompt = prompt;
+      }
+      assert.deepEqual(settings, expected, '工作台必须属于本次安装验收。');
+    }
     try {
       await writeFile(workspace, JSON.stringify(fixture(repo)), { flag: 'wx' });
     } catch (error) {
@@ -159,7 +178,7 @@ async function smoke(root, legacy) {
       const existing = JSON.parse(await readFile(workspace, 'utf8'));
       repo = existing.teams?.[0]?.repo ?? '';
       assert.match(repo, /^update-smoke\/project-[0-9a-f-]{36}$/);
-      assert.deepEqual(existing, fixture(repo), '重试只能复用此脚本生成的工作台。');
+      verifyBaseline(existing);
     }
     await writeFile(configPath, config);
     const requireDesktop = createRequire(path.resolve(import.meta.dirname, '../apps/desktop/package.json'));
@@ -175,10 +194,14 @@ async function smoke(root, legacy) {
       });
     app = await launch();
     let page = await app.firstWindow({ timeout: 45_000 });
-    await page.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
+    await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 45_000 });
     const status = await page.evaluate(() => globalThis.superwiki.desktopUpdate());
     assert.equal(status.version, fromVersion);
-    assert.deepEqual((await page.evaluate(() => globalThis.superwiki.home())).teams, [{ repo, dirs: [] }]);
+    assert.deepEqual((await page.evaluate(() => globalThis.superwiki.home())).teams, [
+      { repo, projectId: 'storefront', dirs: [] },
+    ]);
+    const beforeUpdate = JSON.parse(await readFile(workspace, 'utf8'));
+    verifyBaseline(beforeUpdate);
     console.log('旧版读取工作台', JSON.stringify({ ...status, repo }));
     const region = () => page.getByRole('region', { name: legacy ? '应用更新' : '新版提示', exact: true });
     const install = () => region().getByRole('button', { name: '安装并重启', exact: true });
@@ -202,7 +225,7 @@ async function smoke(root, legacy) {
       await app.close();
       app = await launch();
       page = await app.firstWindow({ timeout: 45_000 });
-      await page.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
+      await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 45_000 });
       assert.equal((await page.evaluate(() => globalThis.superwiki.desktopUpdate())).version, fromVersion);
       await install().waitFor({ timeout: 90_000 });
       console.log('选择稍后并退出后仍为旧版，再次启动自动提示安装。');
@@ -226,7 +249,7 @@ async function smoke(root, legacy) {
     assert.notEqual(restartedPID, oldPID);
     assert.ok(restarted.window && restarted.updated);
     assert.ok([toVersion, toVersion + '.0'].includes(restarted.version), JSON.stringify(restarted));
-    assert.deepEqual(JSON.parse(await readFile(workspace, 'utf8')), fixture(repo));
+    assert.deepEqual(JSON.parse(await readFile(workspace, 'utf8')), beforeUpdate);
     console.log(
       '已验证 NSIS 自动重启、候选版本及磁盘工作台',
       JSON.stringify({ oldPID, ...restarted, workspace }),
@@ -236,7 +259,7 @@ async function smoke(root, legacy) {
 
     app = await launch();
     const restoredPage = await app.firstWindow({ timeout: 45_000 });
-    await restoredPage.getByText(repo, { exact: true }).first().waitFor({ timeout: 45_000 });
+    await restoredPage.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 45_000 });
     const userData = await app.evaluate(({ app }) => app.getPath('userData'));
     assert.equal((await realpath(userData)).toLowerCase(), (await realpath(data)).toLowerCase());
     const restored = await restoredPage.evaluate(async () => ({
@@ -244,7 +267,7 @@ async function smoke(root, legacy) {
       home: await globalThis.superwiki.home(),
     }));
     assert.equal(restored.status.version, toVersion);
-    assert.deepEqual(restored.home.teams, [{ repo, dirs: [] }]);
+    assert.deepEqual(restored.home.teams, [{ repo, projectId: 'storefront', dirs: [] }]);
     console.log(
       '已验证从同一安装目录再次启动并通过 renderer IPC 恢复工作台',
       JSON.stringify({ pid: app.process().pid, version: restored.status.version, userData, repo }),

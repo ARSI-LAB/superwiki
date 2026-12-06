@@ -92,10 +92,10 @@ export function createWorkbenchWindow() {
     create: createWindow,
     open: openWindow,
     requests: {
-      chooseDirectory: async () => {
+      chooseDirectory: async (kind?: 'wiki') => {
         if (!window) return null;
         const result = await dialog.showOpenDialog(window, {
-          title: '选择本地代码项目',
+          title: kind === 'wiki' ? '选择本地知识库克隆' : '选择本地代码项目',
           properties: ['openDirectory'],
         });
         return result.canceled ? null : result.filePaths[0];

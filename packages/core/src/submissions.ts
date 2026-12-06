@@ -109,6 +109,8 @@ async function recoverOrCreate(
       progress?.('正在读取知识库');
       const base = parseDefaultHead(refs);
       await git(dir, ['fetch', '--depth=1', '--no-tags', 'origin', 'refs/heads/' + base]);
+      if (!(await git(dir, ['ls-tree', 'FETCH_HEAD', '--', v.projectId + '/PROJECT.md'])))
+        throw Error('目标项目已删除。');
       if (await git(dir, ['ls-tree', 'FETCH_HEAD', '--', path]))
         throw new Error('默认分支已使用该草稿标识。');
       const tree = await writeGitTree(
@@ -153,6 +155,8 @@ async function recoverOrCreate(
           body,
           '--label',
           'superwiki-submission',
+          '--label',
+          'project:' + v.projectId,
         ])
       ).trim();
       const number = Number(/\/pull\/(\d+)\/?$/.exec(url)?.[1]);
@@ -193,6 +197,7 @@ export async function publish(
     if (
       expected &&
       (expected.repo !== v.repo ||
+        expected.projectId !== v.projectId ||
         expected.hash !== v.hash ||
         expected.id !== v.id ||
         expected.projectDir !== v.projectDir ||
@@ -221,7 +226,7 @@ export async function publish(
     if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase()))
       throw new Error('请使用最初发布草稿的 GitHub 账号续办。');
     await checkDraftIdentity(project, v, login);
-    const branch = intent?.branch ?? 'submissions/' + login + '/' + v.id;
+    const branch = intent?.branch ?? 'submissions/' + login + '/' + v.projectId + '/' + v.id;
     await writeJson(intentFile, { repo: project.repo, login, branch });
     const pr = await recoverOrCreate(selection, branch, login, progress);
     const result = {

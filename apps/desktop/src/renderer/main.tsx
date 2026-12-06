@@ -3,11 +3,12 @@ import { activityLoader, curatorLoader, settingsLoader, draftsLoader } from './l
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, redirect, RouterProvider, useNavigate, useRouteError } from 'react-router-dom';
 import { api, errorText } from './model';
+import { Icon } from './Icon';
 import { KnowledgeChat } from './KnowledgeChat';
 import { ProjectHome } from './ProjectHome';
 import { Shell } from './Shell';
 import { Curator } from './Curator';
-import { Onboarding, Projects, Welcome } from './Onboarding';
+import { Onboarding, Welcome } from './Onboarding';
 import { Settings } from './ProjectSettings';
 import { WikiEditor, editorLoader } from './WikiEditor';
 import { Knowledge } from './Knowledge';
@@ -33,8 +34,11 @@ function LoadError() {
           <button className="primary" onClick={() => void navigate('/')}>
             重新加载
           </button>
-          <button className="secondary" onClick={() => void navigate('/projects')}>
-            切换项目
+          <button
+            className="secondary"
+            onClick={() => void navigate('/welcome', { state: { recover: true } })}
+          >
+            选择其他项目
           </button>
         </div>
       </div>
@@ -50,9 +54,19 @@ const router = createMemoryRouter([
       !(currentUrl.pathname === '/home' && nextUrl.pathname === '/ask'),
     ErrorBoundary: LoadError,
     HydrateFallback: () => (
-      <div id="loading" role="status">
-        正在打开工作台…
-      </div>
+      <main className="welcome">
+        <div className="chrome" aria-hidden="true" />
+        <div className="startup">
+          <span className="mark">
+            <Icon name="brand" />
+          </span>
+          <strong>SuperWiki</strong>
+          <div className="startup-status" role="status">
+            <span className="share-spinner" aria-hidden="true" />
+            正在打开工作台…
+          </div>
+        </div>
+      </main>
     ),
     children: [
       {
@@ -60,9 +74,7 @@ const router = createMemoryRouter([
         Component: () => null,
         loader: async () => {
           const home = await api.home();
-          return redirect(
-            home.project ? '/home' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome',
-          );
+          return redirect(home.project ? '/home' : home.team ? '/settings' : '/welcome');
         },
       },
       {
@@ -73,9 +85,8 @@ const router = createMemoryRouter([
       },
       { path: 'ask', Component: KnowledgeChat },
       { path: 'home', Component: ProjectHome },
-      { path: 'projects', Component: Projects },
       { path: 'welcome', Component: Welcome },
-      ...['create', 'init', 'join'].map((path) => ({ path, Component: Onboarding })),
+      { path: 'create', Component: Onboarding },
       { path: 'editor', Component: WikiEditor, loader: editorLoader },
       { path: 'knowledge', Component: Knowledge, loader: () => api.knowledge() },
       { path: 'settings', Component: Settings, loader: settingsLoader },

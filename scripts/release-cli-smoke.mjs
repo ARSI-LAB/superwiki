@@ -30,9 +30,19 @@ test('从已安装的 CLI 压缩包初始化并接入临时 Wiki', async (t) => 
     return result.stdout.trim();
   };
   assert.equal('v' + (await call('--version')), process.env.GITHUB_REF_NAME);
-  await call('wiki', 'init', repo, '--json');
-  const result = JSON.parse(await call('project', 'join', repo, '--read-only', '--json'));
+  await call('wiki', 'init', repo, '--project-id', 'storefront', '--json');
+  await call('wiki', 'add-project', repo, '--project-id', 'merchant-console', '--json');
+  const projects = JSON.parse(await call('wiki', 'projects', repo, '--json'));
+  assert.deepEqual(
+    projects.map((p) => p.id),
+    ['merchant-console', 'storefront'],
+  );
+  const result = JSON.parse(
+    await call('project', 'join', repo, '--project-id', 'merchant-console', '--json'),
+  );
+  assert.equal(result.projectId, 'merchant-console');
   assert.equal(result.repo, repo);
+  assert.equal(result.memberLogin, 'demo');
   assert.ok((await readFile(result.skillPath, 'utf8')).length);
-  assert.ok((await readFile(path.join(result.snapshot.root, 'index.md'), 'utf8')).length);
+  assert.ok((await readFile(path.join(result.snapshot.root, 'PROJECT.md'), 'utf8')).length);
 });

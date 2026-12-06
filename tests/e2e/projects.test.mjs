@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 
 test('项目设置在源码运行和安装版中都显示应用更新', async (t) => {
   const fixture = await desktopFixture(t);
@@ -15,7 +15,7 @@ test('项目设置在源码运行和安装版中都显示应用更新', async (t
   const updates = page.getByRole('region', { name: '应用更新', exact: true });
   await updates.getByText('SuperWiki ' + version, { exact: true }).waitFor();
   if (packaged && ['darwin', 'win32'].includes(process.platform)) {
-    await updates.getByRole('button').waitFor();
+    await updates.getByRole('button', { name: '检查更新', exact: true }).waitFor();
   } else {
     const reason = packaged ? '当前平台请手动更新' : '源码运行';
     await updates.getByText(reason, { exact: packaged }).waitFor();
@@ -23,33 +23,11 @@ test('项目设置在源码运行和安装版中都显示应用更新', async (t
   }
 });
 
-test('Mac 更新在工作台提示下载；校验后提示使用 Finder 安装', async (t) => {
-  const fixture = await desktopFixture(t);
-  const { app, page } = await fixture.openProfile(fixture.data);
-  const banner = page.getByRole('region', { name: '新版提示' });
-  const send = (phase) =>
-    app.evaluate(({ BrowserWindow }, phase) => {
-      BrowserWindow.getAllWindows()[0].webContents.send('superwiki:desktop-update', {
-        version: '1.0.0',
-        nextVersion: '2.0.0',
-        phase,
-      });
-    }, phase);
-  await send('available');
-  await banner.getByRole('button', { name: '下载更新' }).waitFor();
-  await banner.getByRole('button', { name: '稍后' }).click();
-  await banner.waitFor({ state: 'hidden' });
-  await send('manual');
-  await banner.getByRole('button', { name: '在 Finder 中显示' }).waitFor();
-  await banner.getByText(/退出 SuperWiki，解压 ZIP/).waitFor();
-  assert.equal(await banner.getByRole('button', { name: '安装并重启' }).count(), 0);
-});
-
 test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture, { notified: [fixture.repo + '#1'] });
   const { temp, project, repo, gitdir, git, env, openProfile } = fixture;
-  const draft = path.join(project, '.superwiki/drafts/sample.md');
+  const draft = path.join(project, '.superwiki/projects/example/team-wiki/storefront/drafts/sample.md');
   const last = '# 第一个检出的草稿\n';
   await writeFile(draft, last);
   const otherRepo = 'example/second-wiki';
@@ -64,10 +42,14 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   const addCheckout = async (dir, wiki) => {
     await button('切换项目').click();
     await button('添加项目').click();
-    await page.getByRole('button', { name: /^加入已有知识库/ }).click();
-    await page.getByLabel('团队知识库地址').fill(wiki);
-    await page.getByLabel('本地代码项目').fill(dir);
-    await button('加入并同步').click();
+    await button('选择知识库').click();
+    await page.getByLabel('GitHub 仓库地址').fill(wiki);
+    await button('使用此知识库').click();
+    await session.app.evaluate(({ dialog }, selected) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+    }, dir);
+    await button('选择本地目录').click();
+    await button('连接并同步').click();
     await heading('团队知识库').catch(async (error) => {
       const alert = page.locator('form [role="alert"]');
       if (await alert.isVisible()) assert.fail(await alert.innerText());
@@ -75,7 +57,10 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     });
   };
   const pick = async (wiki, dir) => {
-    await page.getByRole('region', { name: wiki, exact: true }).getByTitle(dir, { exact: true }).click();
+    await page
+      .getByRole('region', { name: wiki + ' / storefront', exact: true })
+      .getByTitle(dir, { exact: true })
+      .click();
     await heading('团队知识库');
   };
   await heading('团队知识库');
@@ -90,8 +75,10 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     await page.keyboard.press('Enter');
     await popup.waitFor();
     const selected = popup.getByTitle(project, { exact: true });
-    assert.equal(await selected.locator('strong').innerText(), path.basename(project));
-    assert.deepEqual(await selected.locator('small').allTextContents(), ['团队 Wiki · ' + repo]);
+    assert.equal(await selected.locator('strong').innerText(), 'storefront');
+    assert.deepEqual(await selected.locator('small').allTextContents(), [
+      path.basename(project) + ' · ' + repo,
+    ]);
     const trigger = await switcher.boundingBox();
     const panel = await popup.boundingBox();
     assert.ok(trigger.x < 24 && trigger.y > 600);
@@ -106,8 +93,19 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     assert.equal(await switcher.evaluate((el) => el === document.activeElement), true);
     await heading('团队知识库');
   }
-  const stored = JSON.parse(await readFile(path.join(profile, 'workspaces.json'), 'utf8'));
-  assert.equal(stored.version, 2);
+  await button('项目设置').click();
+  await switcher.click();
+  await button('添加项目').click();
+  await button('创建团队知识库').click();
+  await page.getByRole('radio', { name: '使用已有空仓库' }).check();
+  await page.getByLabel('团队知识库地址').waitFor();
+  await button('返回').click();
+  await heading('连接项目知识库');
+  await button('返回当前项目').click();
+  await heading('项目设置');
+  assert.equal((await page.evaluate(() => window.superwiki.home())).project.dir, project);
+  const stored = JSON.parse(await readFile(path.join(profile, 'project-workspaces.json'), 'utf8'));
+  assert.equal(stored.version, 3);
   assert.deepEqual(stored.teams[0].notified, [repo + '#1']);
   const filename = path.basename(draft);
   const oldPreview = await page.evaluate(
@@ -115,7 +113,11 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     filename,
   );
   await addCheckout(otherDir, repo);
-  const secondDraft = path.join(otherDir, '.superwiki/drafts', filename);
+  const secondDraft = path.join(
+    otherDir,
+    '.superwiki/projects/example/team-wiki/storefront/drafts',
+    filename,
+  );
   await writeFile(secondDraft, '# Second checkout\n');
   await button('待分享').click();
   const editor = page.getByLabel('草稿正文');
@@ -123,7 +125,7 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   await writeFile(secondDraft, '# 其他进程的修改\n');
   await editor.fill('# 尚未保存');
   await button('切换项目').click();
-  const projectChoices = popup.getByRole('region', { name: repo });
+  const projectChoices = popup.getByRole('region', { name: repo + ' / storefront' });
   const { parentLabels } = await page.evaluate(() => window.superwiki.home());
   for (const dir of [project, otherDir]) {
     await projectChoices
@@ -164,8 +166,8 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   assert.equal(await button('维护工具').count(), 0);
   const home = await page.evaluate(() => window.superwiki.home());
   assert.deepEqual(home.teams, [
-    { repo, dirs: [project, otherDir] },
-    { repo: otherRepo, dirs: [thirdDir] },
+    { repo, projectId: 'storefront', title: 'storefront', dirs: [project, otherDir] },
+    { repo: otherRepo, projectId: 'storefront', title: 'storefront', dirs: [thirdDir] },
   ]);
   await page.reload();
   await heading('团队知识库');
@@ -176,7 +178,7 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     async (selection) => {
       await window.superwiki.switchProject(selection);
     },
-    { repo, dir: project },
+    { repo, projectId: 'storefront', dir: project },
   );
   await assert.rejects(
     page.evaluate((file) => window.superwiki.save(file, 'wrong', ''), filename),
@@ -198,15 +200,22 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   assert.equal((await page.evaluate(() => window.superwiki.home())).project.dir, project);
   await remove.click();
   await confirmation.getByRole('button', { name: '确认移除', exact: true }).click();
-  await heading('切换项目');
+  await heading('团队知识库');
+  assert.equal((await page.evaluate(() => window.superwiki.home())).project.dir, otherDir);
   assert.deepEqual((await page.evaluate(() => window.superwiki.home())).teams[0].dirs, [otherDir]);
   assert.equal(await readFile(draft, 'utf8'), last);
   assert.equal(JSON.parse(await readFile(path.join(project, '.superwiki/config.json'), 'utf8')).repo, repo);
   await session.app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, project);
+  await switcher.click();
   await button('添加项目').click();
-  await page.getByRole('button', { name: /^打开本地项目/ }).click();
+  await button('选择知识库').click();
+  await page.getByRole('dialog').getByRole('button', { name: otherRepo, exact: true }).click();
+  await page.getByRole('button', { name: /^选择本地目录/ }).click();
+  await page.getByText('本地目录已连接其他知识库').waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.home())).project.dir, otherDir);
+  await button('打开已绑定项目').click();
   await heading('团队知识库');
   assert.equal((await page.evaluate(() => window.superwiki.home())).project.dir, project);
   for (const [wiki, dir] of [
@@ -218,12 +227,15 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
     const connection = page.getByRole('region', { name: '项目连接' });
     await connection.getByRole('heading', { name: path.basename(dir), exact: true }).waitFor();
     await connection.getByRole('link', { name: wiki, exact: true }).waitFor();
+    assert.match(
+      await connection.getByRole('button', { name: '更换绑定项目' }).locator('..').innerText(),
+      /storefront/,
+    );
     await remove.click();
     await confirmation.getByRole('button', { name: '确认移除', exact: true }).click();
-    if (dir === project) await pick(repo, otherDir);
-    if (dir === otherDir) await pick(otherRepo, thirdDir);
+    if (dir !== thirdDir) await heading('团队知识库');
   }
-  await heading('SuperWiki');
+  await heading('连接项目知识库');
   assert.deepEqual((await page.evaluate(() => window.superwiki.home())).teams, []);
   await session.app.close();
 });
@@ -234,9 +246,10 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
 
   const profile = fixture.data;
   // Simulate an installation guide update after the maintainer first registered the Wiki.
-  const settingsFile = path.join(profile, 'workspaces.json');
+  const settingsFile = path.join(profile, 'project-workspaces.json');
   const settings = JSON.parse(await readFile(settingsFile, 'utf8'));
   settings.teams[0].prompt = '旧版团队安装包';
+  settings.active = null; // Older workspaces could leave a team registered without an active selection.
   await writeFile(settingsFile, JSON.stringify(settings));
   const session = await openProfile(profile);
   await session.page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
@@ -264,14 +277,14 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   for (const dir of dirs) await git('init', '-q', dir);
   const results = await session.page.evaluate(
     async ({ dirs, repo }) =>
-      (await Promise.allSettled(dirs.map((dir) => window.superwiki.join(dir, repo)))).map(
+      (await Promise.allSettled(dirs.map((dir) => window.superwiki.join(dir, repo, 'storefront')))).map(
         (item) => item.status,
       ),
     { dirs, repo },
   );
   assert.deepEqual([...results].sort(), ['fulfilled', 'rejected']);
-  const stored = JSON.parse(await readFile(path.join(profile, 'workspaces.json'), 'utf8'));
-  assert.deepEqual(stored.active, { dir: dirs[results.indexOf('fulfilled')], repo });
+  const stored = JSON.parse(await readFile(path.join(profile, 'project-workspaces.json'), 'utf8'));
+  assert.deepEqual(stored.active, { dir: dirs[results.indexOf('fulfilled')], projectId: 'storefront', repo });
   await session.page.reload();
   assert.equal(
     await session.page.evaluate(() => window.superwiki.memberPrompt()),
@@ -279,4 +292,312 @@ test('仅管理 Wiki 的项目可以接入检出，过期的并发操作不会�
   );
   await assert.rejects(stat(path.join(dirs[results.indexOf('rejected')], '.superwiki')), { code: 'ENOENT' });
   await session.app.close();
+});
+
+test('从已选主仓初始化知识库，确认连接后才写入绑定', async (t) => {
+  const fixture = await desktopFixture(t);
+  let { app, page } = await fixture.openProfile(fixture.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, fixture.project);
+  await button('选择本地目录').click();
+  await button('创建团队知识库').click();
+  await page.getByRole('radio', { name: '使用已有空仓库' }).check();
+  await page.getByLabel('团队知识库地址').fill(fixture.repo);
+  assert.equal(await page.getByLabel('项目标识').count(), 0);
+  assert.equal(await page.getByLabel('项目名称').inputValue(), path.basename(fixture.project));
+  await page.getByLabel('项目名称').fill('商城');
+  await button('初始化仓库').click();
+  await page.getByText('将「client」连接到「商城」', { exact: true }).waitFor();
+  await app.close();
+  ({ app, page } = await fixture.openProfile(fixture.data));
+  await page.getByText('将「client」连接到「商城」', { exact: true }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.home())).team, null);
+  await button('切换项目').click();
+  await page.getByRole('dialog', { name: '切换项目' }).getByText(fixture.repo, { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  const config = path.join(fixture.project, '.superwiki/config.json');
+  await assert.rejects(stat(config), { code: 'ENOENT' });
+  await button('连接并同步').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+  const binding = JSON.parse(await readFile(config, 'utf8'));
+  assert.equal(binding.repo, fixture.repo);
+  assert.equal(binding.memberLogin, 'demo');
+  const projects = await page.evaluate((repo) => window.superwiki.listWikiProjects(repo), fixture.repo);
+  assert.deepEqual(projects, [{ id: binding.projectId, title: '商城' }]);
+  assert.equal(await button('切换项目').innerText(), '商城');
+  await app.close();
+});
+
+test('创建知识库只填一个项目名称，切换仓库来源保留输入和可见性', async (t) => {
+  const f = await desktopFixture(t);
+  let { app, page } = await f.openProfile(f.data);
+  await page.getByRole('button', { name: '创建团队知识库' }).click();
+  const title = page.getByLabel('项目名称');
+  const owner = page.getByLabel('GitHub 账号或组织');
+  const repo = page.getByLabel('仓库名称');
+  const visibility = page.getByLabel('仓库可见性');
+  assert.equal(await page.getByLabel('项目标识').count(), 0);
+  await page.waitForFunction(() => document.querySelector('input[name=owner]')?.value === 'demo');
+  assert.equal(await visibility.inputValue(), 'private');
+  assert.equal(await owner.isVisible(), false);
+  await title.fill('研发平台');
+  await page.getByText('仓库设置', { exact: true }).click();
+  await owner.fill('example');
+  await repo.fill('team-wiki');
+  await visibility.selectOption('public');
+  await page.getByRole('radio', { name: '使用已有空仓库' }).check();
+  await page.getByLabel('团队知识库地址').fill(f.repo);
+  assert.equal(await title.inputValue(), '研发平台');
+  await page.getByRole('radio', { name: '新建 GitHub 仓库' }).check();
+  assert.equal(await visibility.inputValue(), 'public');
+  assert.equal(await owner.inputValue(), 'example');
+  await page.getByRole('button', { name: '创建知识库', exact: true }).click();
+  await page.getByText('下一步：选择本地代码目录').waitFor();
+  await page.getByText('团队知识库已就绪，当前项目为「研发平台」。', { exact: false }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '创建团队知识库' }).count(), 0);
+  await page.getByRole('button', { name: '更换知识库' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '创建团队知识库' }).waitFor();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '连接并同步' }).isDisabled(), true);
+  await app.close();
+  ({ page } = await f.openProfile(f.data));
+  await page.getByRole('heading', { name: '连接项目知识库', level: 1 }).waitFor();
+  await page.getByRole('region', { name: '知识库中的项目' }).getByText('研发平台', { exact: true }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.home())).team, null);
+  await page.getByRole('button', { name: '仅管理知识库' }).click();
+  await page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
+  await page.getByRole('navigation', { name: '团队知识' }).getByRole('button', { name: '审阅分享' }).click();
+  await page.getByRole('button', { name: '连接本地目录' }).click();
+  await page.getByRole('region', { name: '知识库中的项目' }).getByText('研发平台', { exact: true }).waitFor();
+
+  const { team } = await page.evaluate(() => window.superwiki.home());
+  assert.equal(team.title, '研发平台');
+  assert.equal(team.repo, f.repo);
+  assert.match(await readFile(f.env.GH_STATE + '.setup', 'utf8'), /repo create example\/team-wiki --public/);
+  const { stdout } = await f.git('--git-dir', f.gitdir, 'show', 'HEAD:' + team.projectId + '/PROJECT.md');
+  assert.match(stdout, /^# 研发平台$/m);
+  const readme = await f.git('--git-dir', f.gitdir, 'show', 'HEAD:README.md');
+  assert.ok(readme.stdout.includes('[研发平台](' + team.projectId + '/PROJECT.md)'));
+});
+
+test('首次连接遇到无效目录和本地 Skill 修改时就地恢复，完成后进入项目工作台', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f, { join: false });
+  const { app, page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('连接本地目录').click();
+  const choose = async (dir) => {
+    await app.evaluate(({ dialog }, target) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] });
+    }, dir);
+    await button('选择本地目录').click();
+  };
+  await choose(f.temp);
+  await page.getByRole('alert').getByText('无法使用这个目录').waitFor();
+  assert.equal(await button('连接并同步').isDisabled(), true);
+
+  const skill = path.join(f.project, '.agents/skills/superwiki/SKILL.md');
+  await mkdir(path.dirname(skill), { recursive: true });
+  const custom = '# 团队定制的 SuperWiki 使用说明\n';
+  await writeFile(skill, custom);
+  await choose(f.project);
+  await page.getByText('这个目录已有自定义的 SuperWiki Skill').waitFor();
+  await page.getByText('查看将保留的文件').click();
+  await page.getByText('.agents/skills/superwiki/SKILL.md', { exact: true }).waitFor();
+  assert.equal(await button('连接并同步').count(), 0);
+  await assert.rejects(stat(path.join(f.project, '.superwiki/config.json')), { code: 'ENOENT' });
+  await button('保留本地版本并连接').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+  await page.getByRole('navigation', { name: '我的工作' }).getByRole('button', { name: '待分享' }).waitFor();
+  const binding = await page.evaluate(() => window.superwiki.project());
+  assert.equal(binding.repo, f.repo);
+  assert.equal(binding.projectDir, f.project);
+  assert.equal(await readFile(skill, 'utf8'), custom);
+  await page.reload();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+});
+
+test('从本地 Wiki 克隆选择 GitHub 知识库，在确认同步前保留当前绑定', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const clone = path.join(fixture.temp, 'local-team-wiki');
+  await fixture.git('clone', '-q', fixture.gitdir, clone);
+  const { app, page } = await fixture.openProfile(fixture.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('切换项目').click();
+  await button('添加项目').click();
+  await button('选择知识库').click();
+  const modal = page.getByRole('dialog', { name: '选择团队知识库' });
+  await modal.getByRole('textbox', { name: 'GitHub 仓库地址' }).fill('invalid');
+  await button('使用此知识库').click();
+  await modal.getByRole('alert').waitFor();
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  assert.equal(await button('选择知识库').evaluate((el) => document.activeElement === el), true);
+  await page.keyboard.press('Enter');
+  await modal.waitFor();
+  assert.equal(await modal.getByRole('alert').count(), 0);
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, clone);
+  await button('从本地克隆选择').click();
+  await modal.getByText(/没有可识别的 GitHub origin/).waitFor();
+  await fixture.git('-C', clone, 'remote', 'set-url', 'origin', 'git@github.com:example/another-wiki.git');
+  await button('从本地克隆选择').click();
+  await page
+    .getByRole('region', { name: '团队知识库', exact: true })
+    .getByText('example/another-wiki', { exact: true })
+    .waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.home())).team.repo, fixture.repo);
+  await button('更换知识库').click();
+  assert.equal(await modal.getByRole('textbox').inputValue(), '');
+  await modal.getByRole('button', { name: fixture.repo, exact: true }).click();
+  await page
+    .getByRole('region', { name: '团队知识库', exact: true })
+    .getByText(fixture.repo, { exact: true })
+    .waitFor();
+  await fixture.git('remote', 'add', 'origin', 'https://github.com/example/code');
+  await fixture.git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@localhost',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'code',
+  );
+  await assert.rejects(
+    page.evaluate((dir) => window.superwiki.wikiFromCheckout(dir), fixture.project),
+    /缺少根目录 format.md/,
+  );
+  await app.close();
+});
+
+test('在同一 Wiki 添加项目，切换本地绑定后草稿和整理开关各自保存', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const { app, page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.evaluate(() => window.superwiki.createExampleDraft());
+  const backToPicker = async () => {
+    await button('项目设置').click();
+    await button('更换绑定项目').click();
+    await button('添加项目').waitFor();
+  };
+  await backToPicker();
+  await button('添加项目').click();
+  await page.getByLabel('项目名称').fill('storefront');
+  await button('创建项目').click();
+  await page
+    .getByRole('dialog')
+    .getByRole('alert')
+    .getByText(/此项目已存在/)
+    .waitFor();
+  await page.getByLabel('项目名称').fill('商家后台');
+  await button('创建项目').click();
+  const picker = page.getByRole('combobox', { name: '知识库中的项目' });
+  assert.equal(await picker.locator('option:checked').innerText(), '商家后台');
+  const selectedId = await picker.inputValue();
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, f.project);
+  await button('更换目录').click();
+  await page
+    .getByRole('status')
+    .getByText(/切换到「商家后台」/)
+    .waitFor();
+  assert.equal(await picker.inputValue(), selectedId);
+  await button('切换并同步').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1, exact: true }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.project())).projectId, selectedId);
+  assert.deepEqual(await page.evaluate(() => window.superwiki.drafts()), []);
+  await page.evaluate((repo) => window.superwiki.setCuratorTask(repo, 'dreaming', true), f.repo);
+  await backToPicker();
+  await picker.selectOption('storefront');
+  await button('切换并同步').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1, exact: true }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.drafts())).length, 1);
+  assert.equal((await page.evaluate((repo) => window.superwiki.status(repo), f.repo)).tasks.dreaming, false);
+});
+
+test('换电脑的维护者只用已有知识库地址打开审阅，再回到同一项目接入本地目录', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f, { join: false });
+  const before = (await f.git('--git-dir', f.gitdir, 'rev-parse', 'HEAD')).stdout;
+  const labels = JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).labels;
+  const { app, page } = await f.openProfile(path.join(f.temp, 'reviewer'));
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('选择知识库').click();
+  await page.getByLabel('GitHub 仓库地址').fill('https://github.com/' + f.repo);
+  await button('使用此知识库').click();
+  await button('仅管理知识库').click();
+  await page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
+  await button('审阅分享').click();
+  await page.getByRole('heading', { name: '审阅分享', level: 1 }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.home())).project, null);
+  assert.equal((await f.git('--git-dir', f.gitdir, 'rev-parse', 'HEAD')).stdout, before);
+  assert.deepEqual(JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).labels, labels);
+  await assert.rejects(stat(path.join(f.project, '.superwiki/config.json')), { code: 'ENOENT' });
+  await button('连接本地目录').click();
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, f.project);
+  await button('选择本地目录').click();
+  await button('连接并同步').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.project())).projectDir, f.project);
+});
+
+test('已接入的成员先选知识库再选本地目录，离线也能打开同一项目和草稿', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const { app, page } = await f.openProfile(path.join(f.temp, 'offline'));
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await rename(f.gitdir, f.gitdir + '.offline');
+  await button('选择知识库').click();
+  await page.getByLabel('GitHub 仓库地址').fill(f.repo);
+  await button('使用此知识库').click();
+  await page
+    .getByRole('alert')
+    .getByText(/无法读取项目/)
+    .waitFor();
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, f.project);
+  await button('选择本地目录').click();
+  await button('打开已绑定项目').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.project())).projectId, 'storefront');
+  await button('待分享').click();
+  await page.getByRole('heading', { name: '待分享', level: 1 }).waitFor();
+});
+
+test('老用户移动代码目录后能看到原路径，从新位置打开同一份个人草稿', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const moved = f.project + '-moved';
+  const first = await f.openProfile(f.data);
+  await first.page.getByRole('button', { name: '待分享', exact: true }).click();
+  await first.page.getByRole('button', { name: '生成经验模版', exact: true }).click();
+  await first.page.getByLabel('草稿正文').fill('# 移动前的草稿\n');
+  await first.page.locator('#save-status[data-saved=true]').waitFor();
+  await first.app.close();
+  await rename(f.project, moved);
+  const { app, page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('heading', { name: '连接项目知识库', level: 1 }).waitFor();
+  await page.getByText(/无法从原目录打开/).waitFor();
+  await page.getByText('上次的目录：' + f.project, { exact: true }).waitFor();
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, moved);
+  await button('选择本地目录').click();
+  await button('打开已绑定项目').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.project())).projectDir, moved);
+  await button('待分享').click();
+  assert.equal(await page.getByLabel('草稿正文').inputValue(), '# 移动前的草稿\n');
 });

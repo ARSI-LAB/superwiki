@@ -3,26 +3,23 @@ export function markdownTitle(body: string, fallback: string) {
 }
 
 // Paths in Git trees are repository-relative and always use forward slashes.
-export function isMemberInbox(path: string) {
-  return /^wiki\/members\/[^/]+\/inbox(?:\/|$)/i.test(path);
-}
-
-export function memberInbox(login: string) {
-  return 'wiki/members/' + login.toLowerCase() + '/inbox';
-}
-
-export function codexMemoryEntry(login: string, paths: string[]) {
-  const root = memberInbox(login) + '/memory/';
+export function projectId(value: unknown): string {
   if (
-    !paths.length ||
-    !paths.every((path) => {
-      if (!path.startsWith(root)) return false;
-      const name = path.slice(root.length);
-      return name === 'memory_summary.md' || /^rollout_summaries\/[^/]+\.md$/.test(name);
-    })
+    typeof value !== 'string' ||
+    !/^[a-z0-9][a-z0-9_-]{0,41}$/.test(value) ||
+    !validWikiSegment(value) ||
+    value === 'templates'
   )
-    return;
-  return paths.find((path) => path === root + 'memory_summary.md') ?? paths[0];
+    throw Error('请填写有效的项目标识（小写字母、数字、短横线或下划线）。');
+  return value;
+}
+
+export function isMemberInbox(path: string) {
+  return /^[^/]+\/members\/inbox(?:\/|$)/i.test(path);
+}
+
+export function memberInbox(project: string, login: string) {
+  return projectId(project) + '/members/inbox/' + login.toLowerCase();
 }
 
 export function validWikiSegment(segment: string) {

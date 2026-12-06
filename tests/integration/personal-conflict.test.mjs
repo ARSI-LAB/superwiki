@@ -25,10 +25,11 @@ test('裁决 PR 在授权人回复前保留草稿；暂缓、追问、第三种�
   await git(dir, ['init', '-q', '-b', 'main']);
   await git(dir, ['init', '-q', '--bare', '-b', 'main', bare]);
   const id = 'pc-' + 'a'.repeat(24),
-    target = 'wiki/members/anna/inbox/catalog.md',
-    record = conflictPath('anna', id);
+    target = 'storefront/members/inbox/anna/catalog.md',
+    record = conflictPath('storefront', 'anna', id);
   for (const [file, body] of [
-    ['wiki/index.md', '# Wiki'],
+    ['storefront/PROJECT.md', '# Wiki'],
+    ['format.md', '# 格式'],
     [target, '# Catalogue\nObserved A and B.'],
     [
       record,
@@ -83,7 +84,8 @@ test('裁决 PR 在授权人回复前保留草稿；暂缓、追问、第三种�
           : [],
     };
   }
-  const run = async () => (await reconcileConflicts('example/wiki', dir, head, meta, decide))[0];
+  const run = async () =>
+    (await reconcileConflicts('example/wiki', 'storefront', dir, head, meta, decide))[0];
   async function reply(login, body) {
     const v = await state();
     v.comments.push({
@@ -124,7 +126,7 @@ test('裁决 PR 在授权人回复前保留草稿；暂缓、追问、第三种�
     '--git-dir',
     bare,
     'show',
-    pr.headRefName + ':curator/decisions/anna/' + id + '.md',
+    pr.headRefName + ':storefront/curator/decisions/anna/' + id + '.md',
   ]);
   assert.match(decision, /## 裁决与验证范围\n\nPolicy C was selected\. Both observations remain valid\./);
   await run();

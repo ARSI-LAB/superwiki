@@ -19,7 +19,7 @@ CLI 和桌面端通过共享包访问业务功能。Curator 可以调用 Collect
 | `packages/curator/` | 编排投稿审阅、团队求证和成员助手任务，管理轮询、Webhook、任务状态及 Agent CLI 调用。[控制入口](packages/curator/src/curator-control.ts)启动或通知后台进程，[团队工作器](packages/curator/src/curator-worker.ts)执行调度。知识问答也由此包组装快照、检索与 Agent 调用。 |
 | `apps/cli/` | 负责命令分派、参数、帮助、人类可读输出及 `--json` 接口。在对应命令组用 [defineCommand](apps/cli/src/command.ts) 声明参数、执行函数及人类可读输出。JSON 直接序列化执行结果。 |
 | `apps/desktop/` | 负责 Electron 应用、React 工作台和桌面系统集成。桌面构建复用 [CLI 构建脚本](apps/cli/scripts/build.mjs) 生成随应用分发的 CLI 和 Curator。 |
-| `assets/` | `wiki-template/` 是新团队 Wiki 的初始目录，`skills/superwiki/` 是分发给项目成员的 Skill，`curator/` 是整理任务提示词，`review-skill/` 是单独分发的 Node 工作器，包含自身的运行时锁文件。修改分发内容时编辑此处的源文件；涉及目录或收录规则时同步核对 [Wiki 格式](docs/wiki-format.md)。 |
+| `assets/` | `wiki-template/` 提供仓库级文件，`project-template/` 提供首个及后续项目的目录骨架，`skills/superwiki/` 是分发给项目成员的 Skill，`curator/` 是整理任务提示词，`review-skill/` 是单独分发的 Node 工作器，包含自身的运行时锁文件。修改分发内容时编辑此处的源文件；涉及目录或收录规则时同步核对 [Wiki 格式](docs/wiki-format.md)。 |
 
 ## 桌面进程边界
 
@@ -34,7 +34,7 @@ CLI 和桌面端通过共享包访问业务功能。Curator 可以调用 Collect
 | 改动范围 | 应运行的检查 |
 | --- | --- |
 | 仅开发文档 | 核对相对链接、路径及文档中的命令，运行 `git diff --check`。 |
-| 架构规则、客户端更新状态、知识问答的片段排序和引用解析 | `pnpm test:unit` 验证包与进程的依赖边界、更新状态转换、检索和引用。涉及问答页面时再跑桌面测试。 |
+| 架构规则、客户端更新状态、知识问答的搜索、分页阅读和引用解析 | `pnpm test:unit` 验证包与进程的依赖边界、更新状态转换、检索和引用。涉及问答页面时再跑桌面测试。 |
 | core、CLI、Curator 或分发给成员的模板和提示词 | `pnpm test` 会构建 CLI 及其依赖，再跑单元和集成测试。集成套件使用临时 Git 仓库和 GitHub 替身验证成员及助手流程。修改了桌面端也使用的行为时，加跑对应桌面场景。 |
 | 桌面页面、主进程、preload 或 IPC | 在图形会话中运行 `pnpm test:desktop`。迭代单个场景可先 `pnpm build`，再运行对应文件，例如 `node --test tests/e2e/wiki-editor.test.mjs`。 |
 | Electron 开发构建或热重启 | `pnpm test:dev` 验证重启后窗口和 IPC 仍可用。 |

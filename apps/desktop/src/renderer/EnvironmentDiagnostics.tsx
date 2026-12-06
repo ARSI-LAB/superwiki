@@ -1,23 +1,41 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ToolDiagnostic } from '../shared';
 import { api, errorText } from './model';
 import { Button } from './ui';
 
-export function EnvironmentDiagnostics() {
+export function useEnvironmentDiagnostics(automatic: boolean) {
   const [tools, setTools] = useState<ToolDiagnostic[]>([]);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState(automatic);
   const [error, setError] = useState('');
-  async function check() {
+  const check = useCallback(async () => {
     setPending(true);
     setError('');
     try {
       setTools(await api.diagnostics());
     } catch (cause) {
+      setTools([]);
       setError(errorText(cause));
     } finally {
       setPending(false);
     }
-  }
+  }, []);
+  useEffect(() => {
+    if (automatic) void check();
+  }, [automatic, check]);
+  return { tools, pending, error, check };
+}
+
+export function EnvironmentDiagnostics({ automatic = false }: { automatic?: boolean }) {
+  const diagnostics = useEnvironmentDiagnostics(automatic);
+  return <EnvironmentDetails {...diagnostics} />;
+}
+
+export function EnvironmentDetails({
+  tools,
+  pending,
+  error,
+  check,
+}: ReturnType<typeof useEnvironmentDiagnostics>) {
   return (
     <section className="environment-diagnostics local-setting" aria-label="本机环境">
       <header className="local-setting-header">
@@ -37,7 +55,7 @@ export function EnvironmentDiagnostics() {
             <div key={item.tool}>
               <dt>
                 <strong>{item.tool}</strong>
-                <span>{item.tool === 'codex' ? '问答和助手' : '项目接入'}</span>
+                <span>{item.tool === 'codex' ? 'Agent 助手与自动化' : '项目接入'}</span>
               </dt>
               <dd>
                 {(item.version || item.login) && (

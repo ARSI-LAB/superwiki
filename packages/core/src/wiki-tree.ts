@@ -1,18 +1,5 @@
 import { git, gitBytes } from './adapters.js';
-import { isMemberInbox, validWikiSegment } from './wiki-format.js';
-
-export async function checkWikiFormat(checkout: string, ref: string) {
-  let version;
-  try {
-    const item = await git(checkout, ['ls-tree', ref, '--', 'superwiki.json']);
-    if (!/^100644 blob /.test(item)) throw new Error();
-    version = JSON.parse(await git(checkout, ['show', ref + ':superwiki.json'])).formatVersion;
-  } catch {
-    throw new Error('Wiki 缺少可读的 superwiki.json，需要 formatVersion 1。');
-  }
-  if (version !== 1)
-    throw new Error('此 Wiki 的 formatVersion 为 ' + String(version) + '，当前客户端仅支持版本 1。');
-}
+import { isMemberInbox, markdownTitle, projectId, validWikiSegment } from './wiki-format.js';
 
 export interface WikiBlob {
   oid: string;
@@ -37,28 +24,43 @@ export function checkWikiPath(name: string, keys: Map<string, string>) {
   }
 }
 
-export async function readWikiTree(checkout: string, commit: string) {
+export async function wikiProjectsAt(checkout: string, commit: string) {
+  const root = (await git(checkout, ['ls-tree', '-z', commit])).split('\0');
+  if (!root.some((row) => /^100(?:644|755) blob [a-f0-9]+\tformat\.md$/.test(row)))
+    throw new InvalidWikiTree('知识库缺少根目录 format.md。');
+  const candidates = root
+    .filter((row) => row.startsWith('040000 tree '))
+    .map((row) => row.split('\t')[1]!)
+    .filter((id) => /^[a-z0-9][a-z0-9_-]*$/.test(id) && id !== 'templates');
+  const projects = await Promise.all(
+    candidates.map(async (id) => {
+      const marker = await git(checkout, ['ls-tree', commit, '--', id + '/PROJECT.md']);
+      if (!/^100(?:644|755) blob /.test(marker)) return;
+      const title = markdownTitle(await git(checkout, ['show', commit + ':' + id + '/PROJECT.md']), id);
+      return { id: projectId(id), title };
+    }),
+  );
+  return projects.filter((p) => p !== undefined);
+}
+
+export async function readWikiTree(checkout: string, commit: string, id: string) {
   const files = new Map<string, WikiBlob>();
-  const entries = (await gitBytes(checkout, ['ls-tree', '-rzl', commit, '--', 'wiki']))
+  const entries = (await gitBytes(checkout, ['ls-tree', '-rzl', commit, '--', projectId(id), 'format.md']))
     .toString()
     .split('\0')
     .filter(Boolean);
   const keys = new Map<string, string>();
   for (const entry of entries) {
     const path = entry.slice(entry.indexOf('\t') + 1);
+    if (path.startsWith(id + '/curator/')) continue;
     if (isMemberInbox(path) && !path.toLowerCase().endsWith('.md')) continue;
-    const match = /^100(?:644|755) blob ([a-f0-9]{40,64}) +(\d+)\t(wiki\/.+)$/s.exec(entry);
+    const match = /^100(?:644|755) blob ([a-f0-9]{40,64}) +(\d+)\t(.+)$/s.exec(entry);
     if (!match) throw new InvalidWikiTree('正式知识只支持普通文件。');
     const name = match[3]!;
     checkWikiPath(name, keys);
     files.set(name, { oid: match[1]!, size: Number(match[2]), executable: entry.startsWith('100755 ') });
   }
-  if (!files.has('wiki/index.md')) throw new InvalidWikiTree('知识库缺少 wiki/index.md。');
+  if (!files.has('format.md')) throw new InvalidWikiTree('知识库缺少 format.md。');
+  if (!files.has(id + '/PROJECT.md')) throw new InvalidWikiTree('找不到项目 ' + id + ' 的 PROJECT.md。');
   return files;
-}
-
-// A published revision must be readable by the same client that installs its snapshot.
-export async function readSnapshotTree(checkout: string, ref: string) {
-  await checkWikiFormat(checkout, ref);
-  return readWikiTree(checkout, ref);
 }

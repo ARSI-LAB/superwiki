@@ -4,11 +4,13 @@ import { TeamTaskCard } from './TeamTaskCard';
 import { api, curatorOwnerHint, labels, when } from './model';
 import { Button, Status } from './ui';
 import { useCuratorStatus } from './useCuratorStatus';
+import { useSettingsSave } from './useSettingsSave';
 import { useWorkbench } from './workbench';
 
 export function Curator() {
   const { status, setStatus, readError } = useCuratorStatus();
   const { busy, run, report, home } = useWorkbench();
+  const { saveSetting, saveError, saving } = useSettingsSave();
   const { repo } = status;
   const [starting, setStarting] = useState(false);
   const [stopPid, setStopPid] = useState<number>();
@@ -78,18 +80,18 @@ export function Curator() {
               : stopping
                 ? '正在停止…'
                 : status.running
-                  ? '关闭团队助手'
-                  : '开启团队助手'}
+                  ? '关闭团队自动化'
+                  : '开启团队自动化'}
           </Button>
         </div>
         <div className="assistant-feedback">
-          {readError || status.lastError ? (
+          {saveError || readError || status.lastError ? (
             <p className="message error" role="alert">
-              {readError || status.lastError}
+              {saveError || readError || status.lastError}
             </p>
           ) : (
-            <p className="assistant-notice">
-              {!hasTasks ? '请先选择需要自动处理的任务。' : curatorOwnerHint}
+            <p className="assistant-notice" role="status">
+              {saving ? '正在保存设置…' : !hasTasks ? '请先选择需要自动处理的任务。' : curatorOwnerHint}
             </p>
           )}
         </div>
@@ -102,6 +104,7 @@ export function Curator() {
             status={status}
             update={setStatus}
             stopping={Boolean(stopping)}
+            saveSetting={saveSetting}
           />
         ))}
       </div>

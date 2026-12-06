@@ -20,11 +20,11 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
         .stdout,
     );
   await writeFile(
-    join(f.project, '.superwiki/members/demo/inbox', 'install.md'),
+    join(f.project, '.superwiki/projects', f.repo, 'storefront/members/demo/inbox', 'install.md'),
     '# 安装说明\n首次安装前检查目录。',
   );
   await writeFile(
-    join(f.project, '.superwiki/members/demo/inbox', 'recovery.md'),
+    join(f.project, '.superwiki/projects', f.repo, 'storefront/members/demo/inbox', 'recovery.md'),
     '# 恢复说明\n中断时核对版本。',
   );
   model.managerResponses.push((input) => ({
@@ -75,7 +75,7 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
     .trim()
     .split(/\r?\n/);
   assert.deepEqual(paths.sort(), [
-    'wiki/members/demo/inbox/install.md',
-    'wiki/members/demo/inbox/recovery.md',
+    'storefront/members/inbox/demo/install.md',
+    'storefront/members/inbox/demo/recovery.md',
   ]);
 });

@@ -8,10 +8,15 @@ import {
   repositoryDirectories,
   repositoryIndex,
   type CodeProject,
-  type TreeEdit,
+  readGitBlobs,
+  readWikiTree,
+  isMemberInbox,
+  git,
+  writeGitTree,
 } from '@superwiki/core';
-import type { BlobEntry } from './dream-snapshot.js';
-import type { Decision } from './dream-edits.js';
+import { markdownLinks } from './dream-edits.js';
+
+type Files = Awaited<ReturnType<typeof readWikiTree>>;
 
 interface Attribution {
   remote: string;
@@ -20,8 +25,12 @@ interface Attribution {
 }
 // Older Wikis pair a repository link with its local knowledge entry in a table.
 // Take only unambiguous rows that point to a directory in this Git snapshot.
-function indexedDirectories(index: string, files: Map<string, BlobEntry>) {
-  const existing = new Set([...files.keys()].map((path) => /^wiki\/repos\/([^/]+)\//.exec(path)?.[1]));
+function indexedDirectories(index: string, files: Files, project: string) {
+  const existing = new Set(
+    [...files.keys()]
+      .filter((path) => path.startsWith(project + '/repos/'))
+      .map((path) => path.split('/')[2]),
+  );
   const rows: { remote: string; folder: string }[] = [];
   let row: { remotes: Set<string>; folders: Set<string> } | undefined;
   for (const token of new MarkdownIt().parse(index, {})) {
@@ -52,33 +61,24 @@ function indexedDirectories(index: string, files: Map<string, BlobEntry>) {
   }
   return rows;
 }
-export async function dreamRepositoryIndex(dir: string, files: Map<string, BlobEntry>) {
-  const blob = files.get(repositoryIndex);
-  const index = blob ? (await gitBytes(dir, ['cat-file', 'blob', blob.oid])).toString() : '';
-  return { index, directories: repositoryDirectories(index) };
-}
-export async function dreamRepositories(
-  dir: string,
-  files: Map<string, BlobEntry>,
-  sources: string[],
-  pages: Record<string, string>,
-  lookup: CodeRepositories,
-  policy: Awaited<ReturnType<typeof dreamRepositoryIndex>>,
-) {
-  async function body(path: string) {
-    if (Object.hasOwn(pages, path)) return pages[path]!;
-    const entry = files.get(path);
-    return entry ? (await gitBytes(dir, ['cat-file', 'blob', entry.oid])).toString() : '';
-  }
+export async function dreamRepositories(dir: string, base: string, project: string) {
+  const files = await readWikiTree(dir, base, project);
+  const indexPath = repositoryIndex(project);
+  const indexBlob = files.get(indexPath);
+  const index = indexBlob ? (await gitBytes(dir, ['cat-file', 'blob', indexBlob.oid])).toString() : '';
+  const directories = repositoryDirectories(index);
+  const lookup = new CodeRepositories();
+  const sources = [...files]
+    .filter(([path]) => isMemberInbox(path) && path.endsWith('.md'))
+    .map(([path, blob]) => ({ path, ...blob }));
   const origins: Record<string, Attribution[]> = Object.create(null);
-  for (const path of sources) {
-    if (!path.endsWith('.md')) continue;
-    const remotes = experienceRemotes(await body(path));
+  for await (const [entry, bytes] of readGitBlobs(dir, sources)) {
+    const remotes = experienceRemotes(bytes.toString());
     if (remotes.length)
-      origins[path] = await Promise.all(
+      origins[entry.path] = await Promise.all(
         remotes.map(async (remote) => ({
           remote,
-          project: await lookup.project(await lookup.lookup(remote), policy.directories),
+          project: await lookup.project(await lookup.lookup(remote), directories),
         })),
       );
   }
@@ -88,8 +88,8 @@ export async function dreamRepositories(
   const legacyOwners = new Map<string, Set<number>>();
   if (unresolved.length) {
     const legacy = new Map<number, Set<string>>();
-    for (const { remote, folder } of indexedDirectories(policy.index, files)) {
-      const project = await lookup.project(await lookup.lookup(remote), policy.directories);
+    for (const { remote, folder } of indexedDirectories(index, files, project)) {
+      const project = await lookup.project(await lookup.lookup(remote), directories);
       if (!project || project.directory) continue;
       const known = legacy.get(project.id) ?? new Set<string>();
       known.add(folder);
@@ -106,19 +106,23 @@ export async function dreamRepositories(
       if (options.length > 1) item.directoryChoices = options;
     }
   }
-  return { ...policy, origins, legacyOwners };
+  return { project, indexPath, indexPresent: Boolean(indexBlob), directories, origins, legacyOwners };
 }
 
 // Learn the directory actually adopted by the Wiki, so later submissions from
 // differently named forks reuse it. Maintainers alone declare independent forks.
-export function bindDreamDirectories(
+export async function bindDreamDirectories(
+  dir: string,
+  base: string,
+  tree: string,
+  repo: string,
   state: Awaited<ReturnType<typeof dreamRepositories>>,
-  decision: Decision,
-  edits: TreeEdit[],
 ) {
-  const indexEdit = edits.find((e) => e.path === repositoryIndex);
-  if (indexEdit && !('body' in indexEdit)) throw Error('代码仓库索引必须保留。');
-  const index = indexEdit ? String(indexEdit.body) : state.index;
+  const { project, indexPath } = state;
+  const files = await readWikiTree(dir, tree, project);
+  const indexBlob = files.get(indexPath);
+  if (state.indexPresent && !indexBlob) throw Error('代码仓库索引必须保留。');
+  const index = indexBlob ? (await gitBytes(dir, ['cat-file', 'blob', indexBlob.oid])).toString() : '';
   const directories = repositoryDirectories(index);
   if (
     directories.size !== state.directories.size ||
@@ -127,49 +131,49 @@ export function bindDreamDirectories(
     throw Error('Dreaming 不能修改维护者登记的代码项目归属。');
   const mapped = new Map([...directories].map(([id, name]) => [name.normalize('NFC').toLowerCase(), id]));
   const additions: string[] = [];
-  for (const outcome of decision.outcomes) {
-    const evidence = state.origins[outcome.source];
-    if (!evidence?.length || !['stored', 'covered'].includes(outcome.status)) continue;
-    const targets = [
-      ...outcome.pages,
-      ...decision.bundles.filter((b) => b.source === outcome.source).map((b) => b.target + '/SKILL.md'),
-    ];
-    const folders = new Set(
-      targets.map((p) => /^wiki\/repos\/([^/]+)\//.exec(p)?.[1]).filter((v): v is string => !!v),
-    );
-    if (!folders.size) continue;
+  const changed = (
+    await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, tree, '--', project + '/repos'])
+  )
+    .split('\0')
+    .filter((path) => path !== indexPath && path.endsWith('.md') && files.has(path));
+  const prefix = 'https://github.com/' + repo + '/blob/' + base + '/';
+  const pages = changed.map((path) => ({ path, ...files.get(path)! }));
+  for await (const [entry, bytes] of readGitBlobs(dir, pages)) {
+    const folder = entry.path.split('/')[2];
+    if (!folder || entry.path.split('/').length < 4) continue;
+    const sources = [...markdownLinks(bytes.toString())]
+      .filter((link) => link.startsWith(prefix))
+      .map((link) => decodeURIComponent(link.slice(prefix.length).split('#')[0]!));
+    const evidence = sources.flatMap((source) => state.origins[source] ?? []);
+    if (!evidence.length) continue;
     if (evidence.some((item) => !item.project))
       throw Error('来源的 GitHub 代码项目尚未核实，请保留待求证状态。');
     const ids = new Set(evidence.map((item) => item.project!.id));
-    for (const folder of folders) {
-      const key = folder.normalize('NFC').toLowerCase();
-      const assigned = mapped.get(key);
-      if (assigned !== undefined && ids.has(assigned) && directories.get(assigned) === folder) continue;
-      const id = evidence[0]!.project!.id;
-      if (evidence.some((item) => item.directoryChoices?.length))
-        throw Error('同一代码项目已有多个目录，请维护者在 wiki/repos/index.md 登记采用的目录。');
-      const expected = evidence[0]!.project!.directory;
-      const owners = state.legacyOwners.get(key);
-      if (
-        assigned !== undefined ||
-        ids.size !== 1 ||
-        directories.has(id) ||
-        (expected && expected !== folder) ||
-        (owners && (owners.size !== 1 || !owners.has(id)))
-      )
-        throw Error('收录目录与来源的代码项目不符：' + folder + '（' + outcome.source + '）。');
-      // Apply the same path and collision checks to automatic and human registrations.
-      const marker = '<!-- superwiki-project: github.com:' + id + ' ' + folder + ' -->';
-      repositoryDirectories(marker);
-      mapped.set(key, id);
-      directories.set(id, folder);
-      additions.push(marker);
-    }
+    const key = folder.normalize('NFC').toLowerCase();
+    const assigned = mapped.get(key);
+    if (assigned !== undefined && ids.size === 1 && ids.has(assigned) && directories.get(assigned) === folder)
+      continue;
+    const id = evidence[0]!.project!.id;
+    if (evidence.some((item) => item.directoryChoices?.length))
+      throw Error('同一代码项目已有多个目录，请维护者在项目的 repos/index.md 登记采用的目录。');
+    const expected = evidence[0]!.project!.directory;
+    const owners = state.legacyOwners.get(key);
+    if (
+      assigned !== undefined ||
+      ids.size !== 1 ||
+      directories.has(id) ||
+      (expected && expected !== folder) ||
+      (owners && (owners.size !== 1 || !owners.has(id)))
+    )
+      throw Error('收录目录与来源的代码项目不符：' + folder + '（' + entry.path + '）。');
+    // Apply the same path and collision checks to automatic and human registrations.
+    const marker = '<!-- superwiki-project: github.com:' + id + ' ' + folder + ' -->';
+    repositoryDirectories(marker);
+    mapped.set(key, id);
+    directories.set(id, folder);
+    additions.push(marker);
   }
-  if (additions.length) {
-    const body = index.trimEnd() + '\n\n' + additions.join('\n') + '\n';
-    if (indexEdit) indexEdit.body = body;
-    else edits.push({ path: repositoryIndex, mode: '100644', body });
-  }
-  return directories;
+  if (!additions.length) return tree;
+  const body = index.trimEnd() + '\n\n' + additions.join('\n') + '\n';
+  return writeGitTree(dir, tree, [{ path: indexPath, mode: '100644', body }]);
 }

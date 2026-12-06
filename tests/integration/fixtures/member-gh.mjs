@@ -14,7 +14,7 @@ function matching(rows) {
     const requestedState = args.includes('--state') ? value('--state') : 'open';
     return (
       (requestedState === 'all' || row.state.toLowerCase() === requestedState) &&
-      (!args.includes('--label') || row.labels.some((label) => label.name === value('--label'))) &&
+      args.every((arg, i) => arg !== '--label' || row.labels.some((label) => label.name === args[i + 1])) &&
       (!args.includes('--author') || row.author?.login === value('--author')) &&
       (!args.includes('--assignee') ||
         row.assignees.some((assignee) => assignee.login === value('--assignee')))
@@ -22,9 +22,6 @@ function matching(rows) {
   });
 }
 switch (command) {
-  case 'release view':
-    emit({ assets: state.releaseAssets ?? [] });
-    break;
   case 'repo view':
     emit({
       hasIssuesEnabled: true,
@@ -51,6 +48,10 @@ switch (command) {
     emit(Object.values(state.pulls).find((pr) => pr.number === Number(args[2])));
     break;
   case 'api --paginate': {
+    if (args[2] === '--slurp' && args[3]?.includes('/issues?state=all&labels=bounty,project:')) {
+      emit([state.issues.map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);
+      break;
+    }
     const timeline = args[3]?.match(/\/issues\/(\d+)\/timeline\?per_page=100$/);
     if (timeline && args[2] === '--slurp') {
       const issue = state.issues.find((i) => i.number === Number(timeline[1]));
@@ -62,7 +63,10 @@ switch (command) {
       ]);
       break;
     }
-    if (!args[2].includes('/issues?state=open&labels=bounty&per_page=100&assignee=' + login)) process.exit(2);
+    if (
+      !args[2].includes('/issues?state=open&labels=bounty,project:storefront&per_page=100&assignee=' + login)
+    )
+      process.exit(2);
     emit(
       (state.issues || [])
         .filter(
@@ -97,7 +101,7 @@ switch (command) {
       url,
       title: value('--title'),
       body: readFileSync(0, 'utf8'),
-      labels: [{ name: value('--label') }],
+      labels: args.flatMap((v, i) => (v === '--label' ? [{ name: args[i + 1] }] : [])),
       author: { login },
       assignees: [],
       comments: [],
@@ -105,7 +109,19 @@ switch (command) {
       updatedAt: new Date().toISOString(),
     });
     writeFileSync(store, JSON.stringify(state));
+    if (state.loseIssueResponse) {
+      delete state.loseIssueResponse;
+      writeFileSync(store, JSON.stringify(state));
+      process.exit(1);
+    }
     emit(url);
+    break;
+  }
+  case 'issue close':
+  case 'issue reopen': {
+    const issue = state.issues.find((i) => i.number === Number(args[2]));
+    issue.state = command === 'issue close' ? 'CLOSED' : 'OPEN';
+    writeFileSync(store, JSON.stringify(state));
     break;
   }
   case 'issue view':
@@ -133,7 +149,7 @@ switch (command) {
       title: value('--title'),
       updatedAt: new Date().toISOString(),
       state: 'OPEN',
-      labels: args.includes('--label') ? [{ name: value('--label') }] : [],
+      labels: args.flatMap((v, i) => (v === '--label' ? [{ name: args[i + 1] }] : [])),
       author: { login },
       comments: [],
       files: [],

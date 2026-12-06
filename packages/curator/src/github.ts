@@ -1,11 +1,4 @@
-import {
-  hasLabel,
-  isSubmissionPull,
-  github,
-  currentLogin,
-  issueTimeline,
-  type IssueTimelineEvent,
-} from '@superwiki/core';
+import { hasLabel, submissionBranch, isSubmissionPull, github, currentLogin } from '@superwiki/core';
 import type { AssignmentEvent } from './state.js';
 
 export interface Comment {
@@ -51,29 +44,28 @@ export interface Host {
   issue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
-  timeline(n: number): Promise<IssueTimelineEvent[]>;
-  createQuestion(title: string, body: string): Promise<Issue>;
   openBounties(): Promise<Issue[]>;
-  otherBounties(title: string): Promise<Issue[]>;
+  teamIssues(): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
-  assignable(): Promise<string[]>;
   comment(n: number, body: string): Promise<Comment>;
   label(n: number, label: string): Promise<unknown>;
-  assign(n: number, login: string): Promise<unknown>;
   merge(n: number, sha: string, method: string): Promise<{ merged: boolean; sha: string; message: string }>;
 }
-export function isBounty(issue: Issue) {
-  return !issue.pull_request && hasLabel(issue, 'bounty');
+export function isBounty(issue: Issue, projectId: string) {
+  return !issue.pull_request && hasLabel(issue, 'bounty') && hasLabel(issue, 'project:' + projectId);
 }
-export function isSubmission(p: Pull, repo: string) {
-  return isSubmissionPull(
-    p,
-    p.head.ref,
-    p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
-      p.base.repo.full_name.toLowerCase() === repo.toLowerCase(),
+export function isSubmission(p: Pull, repo: string, projectId: string) {
+  return (
+    submissionBranch(p.head.ref)?.projectId === projectId &&
+    isSubmissionPull(
+      p,
+      p.head.ref,
+      p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
+        p.base.repo.full_name.toLowerCase() === repo.toLowerCase(),
+    )
   );
 }
-export function makeHost(repo: string): Host {
+export function makeHost(repo: string, projectId: string): Host {
   const endpoint = 'repos/' + repo;
   async function get<T>(suffix: string): Promise<T> {
     return JSON.parse(await github(repo, ['api', endpoint + suffix]));
@@ -90,7 +82,9 @@ export function makeHost(repo: string): Host {
     );
   }
   async function bounties(state: string) {
-    return (await list<Issue>('/issues?per_page=100&labels=bounty&state=' + state)).filter(isBounty);
+    return (await list<Issue>('/issues?per_page=100&labels=bounty&state=' + state)).filter((i) =>
+      isBounty(i, projectId),
+    );
   }
   return {
     login: currentLogin,
@@ -112,41 +106,12 @@ export function makeHost(repo: string): Host {
       }
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
-    timeline: (n) => issueTimeline(repo, n),
-    createQuestion: (title, body) => mutate<Issue>('POST', '/issues', { title, body, labels: ['bounty'] }),
     openBounties: () => bounties('open'),
-    otherBounties: async (title) => {
-      if (!title) return bounties('all');
-      const recent = await get<Issue[]>(
-        '/issues?labels=bounty&state=all&sort=updated&direction=desc&per_page=50',
-      );
-      const words = title
-        .match(/[\p{L}\p{N}_-]+/gu)
-        ?.filter((w) => w.length > 1)
-        .slice(0, 6)
-        .join(' ');
-      if (!words || recent.length < 50) return recent.filter(isBounty);
-      const search = JSON.parse(
-        await github(repo, [
-          'api',
-          '--method',
-          'GET',
-          'search/issues',
-          '-f',
-          'q=repo:' + repo + ' is:issue label:bounty in:title ' + words,
-          '-f',
-          'per_page=50',
-        ]),
-      ) as { items: Issue[] };
-      const issues = new Map([...recent, ...search.items].filter(isBounty).map((i) => [i.number, i]));
-      return [...issues.values()];
-    },
+    teamIssues: () => bounties('all'),
     openSubmissions: async () =>
-      (await list<Pull>('/pulls?state=open&per_page=100')).filter((p) => isSubmission(p, repo)),
-    assignable: async () => (await list<{ login: string }>('/assignees?per_page=100')).map((x) => x.login),
+      (await list<Pull>('/pulls?state=open&per_page=100')).filter((p) => isSubmission(p, repo, projectId)),
     comment: (n, body) => mutate<Comment>('POST', '/issues/' + n + '/comments', { body }),
     label: (n, label) => mutate('POST', '/issues/' + n + '/labels', { labels: [label] }),
-    assign: (n, login) => mutate('POST', '/issues/' + n + '/assignees', { assignees: [login] }),
     merge: (n, sha, method) => mutate('PUT', '/pulls/' + n + '/merge', { sha, merge_method: method }),
   };
 }

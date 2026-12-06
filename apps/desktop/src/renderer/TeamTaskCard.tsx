@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { startTransition, useOptimistic, useState } from 'react';
 import { api, when } from './model';
-import { TaskPanel, ScheduleFields } from './TaskPanel';
+import { TaskPanel, ScheduleFields, WebhookSettings } from './TaskPanel';
 import { ReviewSkillRepository } from './ReviewSkillRepository';
 import { Button, TriggerModes } from './ui';
 import { useWorkbench } from './workbench';
+import type { SaveSetting } from './useSettingsSave';
 
 type Status = Awaited<ReturnType<typeof api.status>>;
 type Schedule = Status['schedules']['submission'];
@@ -13,11 +14,13 @@ export function TeamTaskCard({
   status,
   update,
   stopping,
+  saveSetting,
 }: {
   kind: 'submission' | 'bounty' | 'reviewSkill' | 'dreaming';
   status: Status;
   update(s: Status): void;
   stopping: boolean;
+  saveSetting: SaveSetting;
 }) {
   const { busy, run, go, report } = useWorkbench();
   const { repo, config } = status;
@@ -50,44 +53,35 @@ export function TeamTaskCard({
   const review = kind === 'submission';
   const skill = kind === 'reviewSkill';
 
-  const saved = status.schedules[kind];
-  const [edit, setEdit] = useState<Partial<Schedule>>({});
-  const [hook, setHook] = useState<{ port?: string; publicUrl?: string; secret?: string }>({});
-  const [editedFork, setEditedFork] = useState<boolean>();
-  const savedFork = config.reviewSkillViaFork ?? false;
-  const viaFork = editedFork ?? savedFork;
-  const schedule = { ...saved, ...edit };
+  const [webhookPending, setWebhookPending] = useState(false);
+  const schedule = status.schedules[kind];
+  const [selectedMode, selectMode] = useOptimistic(schedule.mode);
+  const [viaFork, selectViaFork] = useOptimistic(config.reviewSkillViaFork ?? false);
+  const mode = webhookPending ? 'webhook' : selectedMode;
   const history = status.history?.[kind];
   const lastRun = history?.lastRun ?? [history?.lastScan, history?.lastManual].filter(Boolean).sort().at(-1);
   const locked = busy || status.running || Boolean(status.scanningOnce);
-  const dirty =
-    (skill && viaFork !== savedFork) ||
-    Object.entries(edit).some(([key, v]) => v !== saved[key as keyof Schedule]) ||
-    (schedule.mode === 'webhook' &&
-      (hook.secret ||
-        (hook.port !== undefined && Number(hook.port) !== config.port) ||
-        (hook.publicUrl !== undefined && hook.publicUrl !== config.publicUrl)));
   const scan = () =>
     run(async () => {
       await api.controlCurator(repo, 'scan', kind);
       update(await api.status(repo));
       report('已请求' + labels.title);
     });
-  const save = () =>
-    run(async () => {
+  const save = (
+    patch: Partial<Schedule>,
+    options: { port?: number; publicUrl?: string; secret?: string; reviewSkillViaFork?: boolean } = {},
+  ) =>
+    saveSetting(async () => {
+      const current = await api.status(repo);
       await api.configureCurator(repo, {
-        mode: config.mode,
-        port: Number(hook.port ?? config.port),
-        publicUrl: hook.publicUrl ?? config.publicUrl,
-        secret: hook.secret ?? '',
-        schedules: { [kind]: schedule },
-        ...(skill && { reviewSkillViaFork: viaFork }),
+        mode: current.config.mode,
+        port: current.config.port,
+        publicUrl: current.config.publicUrl,
+        secret: '',
+        ...options,
+        schedules: { [kind]: { ...current.schedules[kind], ...patch } },
       });
       update(await api.status(repo));
-      setEdit({});
-      setHook({});
-      setEditedFork(undefined);
-      report('已保存' + labels.title + '设置');
     });
   return (
     <TaskPanel
@@ -103,10 +97,7 @@ export function TeamTaskCard({
       toggle={() => run(async () => update(await api.setCuratorTask(repo, kind, !status.tasks[kind])))}
       actions={
         <>
-          <Button
-            disabled={busy || stopping || status.scanningOnce || (skill && Boolean(dirty))}
-            action={scan}
-          >
+          <Button disabled={busy || stopping || status.scanningOnce || webhookPending} action={scan}>
             {labels.run}
           </Button>
           {!skill && kind !== 'dreaming' && (
@@ -120,54 +111,43 @@ export function TeamTaskCard({
       <ScheduleFields
         webhook={kind !== 'dreaming'}
         label={labels.task + '触发方式'}
-        mode={schedule.mode}
+        mode={mode}
         time={schedule.time}
         minutes={
           schedule.intervalMinutes ??
           (status.intervals[kind] === undefined ? '' : status.intervals[kind] / 60000)
         }
         disabled={locked}
-        changeMode={(mode) => setEdit({ ...edit, mode })}
-        changeTime={(time) => setEdit({ ...edit, time })}
-        changeMinutes={(value) => setEdit({ ...edit, intervalMinutes: Number(value) })}
+        changeMode={(next) => {
+          const needsSecret = next === 'webhook' && !config.hasSecret;
+          setWebhookPending(needsSecret);
+          if (needsSecret) return;
+          const saved = save({ mode: next });
+          startTransition(async () => {
+            selectMode(next);
+            await saved;
+          });
+        }}
+        changeTime={(time) => save({ time })}
+        changeMinutes={(value) => save({ intervalMinutes: Number(value) })}
       >
-        <label>
-          公网 HTTPS 回调地址
-          <input
-            type="url"
-            disabled={locked}
-            value={hook.publicUrl ?? config.publicUrl}
-            onChange={(e) => setHook({ ...hook, publicUrl: e.target.value })}
-          />
-        </label>
-        <label>
-          本机监听端口
-          <input
-            type="number"
-            min="1"
-            max="65535"
-            disabled={locked}
-            value={hook.port ?? config.port}
-            onChange={(e) => setHook({ ...hook, port: e.target.value })}
-          />
-        </label>
-        <label>
-          签名密钥
-          <input
-            type="password"
-            autoComplete="new-password"
-            disabled={locked}
-            placeholder={config.hasSecret ? '已设置，留空沿用' : ''}
-            value={hook.secret ?? ''}
-            onChange={(e) => setHook({ ...hook, secret: e.target.value })}
-          />
-        </label>
+        <WebhookSettings
+          port={config.port}
+          publicUrl={config.publicUrl}
+          hasSecret={config.hasSecret}
+          disabled={locked}
+          commit={async (options) => {
+            const saved = await save({ mode: 'webhook' }, options);
+            if (saved) setWebhookPending(false);
+            return saved;
+          }}
+        />
       </ScheduleFields>
-      {schedule.mode === 'webhook' && (
+      {mode === 'webhook' && (
         <>
           <p>
             团队任务共用一个 Webhook 地址和签名密钥。将公网 HTTPS 回调转发至{' '}
-            <code>http://127.0.0.1:{hook.port ?? config.port}/github</code>，订阅
+            <code>http://127.0.0.1:{config.port}/github</code>，订阅
             {skill
               ? '团队 Wiki 的 Pushes 和项目主仓的 Pull requests'
               : review
@@ -192,7 +172,14 @@ export function TeamTaskCard({
             ['main', '主仓分支'],
             ['fork', '我的 fork'],
           ]}
-          change={(mode) => setEditedFork(mode === 'fork')}
+          change={(choice) => {
+            const reviewSkillViaFork = choice === 'fork';
+            const saved = save({}, { reviewSkillViaFork });
+            startTransition(async () => {
+              selectViaFork(reviewSkillViaFork);
+              await saved;
+            });
+          }}
         />
       )}
       {kind === 'dreaming' && status.dreaming && <p>{status.dreaming.summary}</p>}
@@ -200,28 +187,10 @@ export function TeamTaskCard({
         <ReviewSkillRepository
           repo={repo}
           history={lastRun}
-          webhook={schedule.mode === 'webhook'}
+          webhook={mode === 'webhook'}
           enabled={status.tasks.reviewSkill}
         />
       )}
-      <div className="assistant-form-actions">
-        <Button disabled={locked || !dirty} action={save}>
-          {'保存' + labels.task + '设置'}
-        </Button>
-        {dirty && (
-          <Button
-            kind="link"
-            disabled={locked}
-            action={() => {
-              setEdit({});
-              setHook({});
-              setEditedFork(undefined);
-            }}
-          >
-            撤销修改
-          </Button>
-        )}
-      </div>
       <p>上次运行　{lastRun ? <time dateTime={lastRun}>{when(lastRun)}</time> : '尚无记录'}</p>
     </TaskPanel>
   );

@@ -1,9 +1,9 @@
 import { repositoryFileUrl } from './wiki-links.js';
-import { hasLabel, isMemorySubmission, isSubmissionPull, submissionBranch } from './github-items.js';
+import { hasLabel, isSubmissionPull, submissionBranch } from './github-items.js';
 import { issueTimeline, assignmentReplies } from './issue-replies.js';
 import { command, currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
-import { codexMemoryEntry, isMemberInbox, memberInbox } from './wiki-format.js';
+import { isMemberInbox, memberInbox } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 import { readSubmissions, type Submission } from './submission-state.js';
 import { SuperWikiError } from './errors.js';
@@ -90,11 +90,17 @@ function cleanReply(comment?: Comment) {
   if (comment) return (commentReceipt(comment)?.summary ?? comment.body.trim()).slice(0, 2000);
 }
 
-function submission(repo: string, pr: PR, localRecord?: Submission, personal = false): ActivityItem {
+function submission(
+  repo: string,
+  projectId: string,
+  pr: PR,
+  localRecord?: Submission,
+  personal = false,
+): ActivityItem {
   const receipt = latestReceipt(pr.comments, 'submission');
   const files = pr.files
     .map((f) => f.path)
-    .filter((p) => p.startsWith('wiki/') && !isMemberInbox(p) && p.endsWith('.md'));
+    .filter((p) => p.startsWith(projectId + '/') && !isMemberInbox(p) && p.endsWith('.md'));
   let state = 'submitted',
     next = '等待将原始材料归档到成员 inbox。';
   let entryUrl: string | undefined;
@@ -104,31 +110,22 @@ function submission(repo: string, pr: PR, localRecord?: Submission, personal = f
     const entries = files.filter((p) => !p.endsWith('/index.md'));
     const entryPath = receipt?.value.entryPath;
     const branch = submissionBranch(pr.headRefName);
-    const inbox = branch && memberInbox(branch.login) + '/' + branch.id;
-    const memory =
-      branch &&
-      isMemorySubmission(branch.id) &&
-      codexMemoryEntry(
-        branch.login,
-        pr.files.map((f) => f.path),
-      );
+    const inbox = branch && memberInbox(projectId, branch.login!) + '/' + branch.id;
     const raw =
       inbox &&
       pr.files.every((f) => f.path === inbox + '.md' || f.path.startsWith(inbox + '/')) &&
       pr.files.find((f) => f.path === inbox + '.md' || f.path === inbox + '/SKILL.md');
-    if (raw || memory) {
+    if (raw) {
       state = 'archived';
       next = '原始材料已归档，Dreaming 会结合当前 Wiki 整理。';
     }
-    const path =
-      memory ||
-      (raw
-        ? raw.path
-        : entryPath && files.includes(entryPath)
-          ? entryPath
-          : entries.length === 1
-            ? entries[0]
-            : undefined);
+    const path = raw
+      ? raw.path
+      : entryPath && files.includes(entryPath)
+        ? entryPath
+        : entries.length === 1
+          ? entries[0]
+          : undefined;
     if (path && pr.mergeCommit && /^[a-f0-9]{40,64}$/.test(pr.mergeCommit.oid)) {
       entryUrl = repositoryFileUrl(repoSlug(repo), pr.mergeCommit.oid, path);
     }
@@ -208,7 +205,7 @@ async function personalBounty(repo: string, issue: Issue, login: string, signal?
   return { ...bounty(issue, login, assignment?.replied), assignmentId: assignment?.id };
 }
 
-async function bountyIssues(repo: string, filters: string[] = []): Promise<Issue[]> {
+async function bountyIssues(repo: string, projectId: string, filters: string[] = []): Promise<Issue[]> {
   return JSON.parse(
     await github(repo, [
       'issue',
@@ -217,6 +214,8 @@ async function bountyIssues(repo: string, filters: string[] = []): Promise<Issue
       'all',
       '--label',
       'bounty',
+      '--label',
+      'project:' + projectId,
       ...filters,
       '--limit',
       String(listLimit),
@@ -226,33 +225,15 @@ async function bountyIssues(repo: string, filters: string[] = []): Promise<Issue
   );
 }
 
-export type TeamQuestion =
-  { title: string; body: string } | { title: string; question: string; checked: string; evidence: string };
+export interface TeamQuestion {
+  title: string;
+  body: string;
+}
 
 export async function createBounty(projectDir: string, draft: TeamQuestion) {
-  const { repo } = await binding(projectDir);
+  const { repo, projectId } = await binding(projectDir);
   if (typeof draft?.title !== 'string' || !draft.title.trim()) throw Error('请填写问题标题。');
-  let body: string;
-  if ('body' in draft) {
-    if (typeof draft.body !== 'string' || !draft.body.trim()) throw Error('请填写问题正文。');
-    body = draft.body;
-  } else {
-    // Keep existing question.json files usable with the CLI.
-    if (
-      [draft.question, draft.checked, draft.evidence].some(
-        (value) => typeof value !== 'string' || !value.trim(),
-      )
-    )
-      throw Error('请在 body 中填写问题正文。');
-    body = [
-      '### 需要解决的问题',
-      draft.question.trim(),
-      '### 已查阅的知识',
-      draft.checked.trim(),
-      '### 需要的验证依据',
-      draft.evidence.trim(),
-    ].join('\n\n');
-  }
+  if (typeof draft.body !== 'string' || !draft.body.trim()) throw Error('请填写问题正文。');
   const result = await command(
     'gh',
     [
@@ -262,12 +243,14 @@ export async function createBounty(projectDir: string, draft: TeamQuestion) {
       repo,
       '--label',
       'bounty',
+      '--label',
+      'project:' + projectId,
       '--title',
       '[团队提问] ' + draft.title.trim(),
       '--body-file',
       '-',
     ],
-    { input: body },
+    { input: draft.body },
   );
   return result.toString().trim();
 }
@@ -275,31 +258,52 @@ export async function createBounty(projectDir: string, draft: TeamQuestion) {
 export async function getBounty(projectDir: string, number: number) {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new SuperWikiError('INVALID_ARGUMENT', '团队问题编号无效。');
-  const { repo } = await binding(projectDir);
+  const { repo, projectId } = await binding(projectDir);
   const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
-  if (!hasLabel(issue, 'bounty')) throw Error('该 Issue 没有团队问题标签。');
+  if (!hasLabel(issue, 'bounty') || !hasLabel(issue, 'project:' + projectId))
+    throw Error('该 Issue 没有团队问题标签。');
   return bounty(issue);
 }
 
 /** Fetch the current discussion before preparing or publishing a member reply. */
-export async function assistantBounty(repo: string, number: number, login: string, signal?: AbortSignal) {
+export async function assistantBounty(
+  repo: string,
+  projectId: string,
+  number: number,
+  login: string,
+  signal?: AbortSignal,
+) {
   if (!Number.isSafeInteger(number) || number < 1) throw Error('团队问题编号无效。');
   const issue: Issue = JSON.parse(
     await github(repo, ['issue', 'view', String(number), '--json', issueFields], { signal }),
   );
   const thread = await personalBounty(repo, issue, login, signal);
-  const eligible = Boolean(thread.myAction) && hasLabel(issue, 'bounty');
+  const eligible =
+    thread.state === 'assigned' &&
+    Boolean(thread.assignedToMe) &&
+    hasLabel(issue, 'bounty') &&
+    hasLabel(issue, 'project:' + projectId);
   return { thread, eligible, comments: issue.comments };
 }
 
-export async function assignedBountyNumbers(repo: string, login: string, signal?: AbortSignal) {
+export async function assignedBountyNumbers(
+  repo: string,
+  projectId: string,
+  login: string,
+  signal?: AbortSignal,
+) {
   const rows = await github(
     repo,
     [
       'api',
       '--paginate',
-      'repos/' + repo + '/issues?state=open&labels=bounty&per_page=100&assignee=' + encodeURIComponent(login),
+      'repos/' +
+        repo +
+        '/issues?state=open&labels=bounty,project:' +
+        projectId +
+        '&per_page=100&assignee=' +
+        encodeURIComponent(login),
       '--jq',
       '.[] | select(.pull_request == null) | .number',
     ],
@@ -310,24 +314,27 @@ export async function assignedBountyNumbers(repo: string, login: string, signal?
 
 export async function listBounties(projectDir: string) {
   const p = await binding(projectDir);
-  const issues = await bountyIssues(p.repo);
+  const issues = await bountyIssues(p.repo, p.projectId);
   return {
     items: issues.map((issue) => bounty(issue)).sort(byUpdated),
     limited: issues.length === listLimit,
   };
 }
 
-export async function listReviews(repo: string) {
+export async function listReviews(repo: string, projectId: string) {
   const prs: PR[] = JSON.parse(
     await github(repo, ['pr', 'list', '--state', 'open', '--limit', String(listLimit), '--json', prFields]),
   );
   const items = prs
     .filter(
       (pr) =>
-        pr.headRefName.startsWith('wiki-edit/') || (isSubmission(pr) && hasLabel(pr, 'superwiki-review')),
+        pr.headRefName.startsWith('wiki-edit/' + projectId + '/') ||
+        (isSubmission(pr) &&
+          submissionBranch(pr.headRefName)?.projectId === projectId &&
+          hasLabel(pr, 'superwiki-review')),
     )
     .map((pr) => {
-      const item = submission(repo, pr);
+      const item = submission(repo, projectId, pr);
       if (pr.headRefName.startsWith('wiki-edit/')) {
         item.state = 'review';
         item.next = '请维护者在 GitHub 审阅 Wiki 修改并合并。';
@@ -372,6 +379,8 @@ export async function listActivity(projectDir: string): Promise<Activity> {
         'all',
         '--label',
         'superwiki-submission',
+        '--label',
+        'project:' + p.projectId,
         '--author',
         login,
         '--limit',
@@ -379,8 +388,8 @@ export async function listActivity(projectDir: string): Promise<Activity> {
         '--json',
         prFields,
       ]),
-      bountyIssues(p.repo, ['--assignee', login]),
-      bountyIssues(p.repo, ['--author', login]),
+      bountyIssues(p.repo, p.projectId, ['--assignee', login]),
+      bountyIssues(p.repo, p.projectId, ['--author', login]),
     ]);
     const pulls: PR[] = JSON.parse(prs);
     const mine = memberRecords(account);
@@ -389,14 +398,17 @@ export async function listActivity(projectDir: string): Promise<Activity> {
     }
     const issues = new Map([...assigned, ...authored].map((issue) => [issue.number, issue]));
     const items = [
-      ...pulls.filter(isSubmission).map((pr) =>
-        submission(
-          p.repo,
-          pr,
-          mine.find((r) => r.number === pr.number),
-          isUser(pr.author?.login, account),
+      ...pulls
+        .filter((pr) => isSubmission(pr) && submissionBranch(pr.headRefName)?.projectId === p.projectId)
+        .map((pr) =>
+          submission(
+            p.repo,
+            p.projectId,
+            pr,
+            mine.find((r) => r.number === pr.number),
+            isUser(pr.author?.login, account),
+          ),
         ),
-      ),
       ...(await Promise.all(Array.from(issues.values(), (issue) => personalBounty(p.repo, issue, account)))),
     ].sort(byUpdated);
     const result: Activity = { login: account, items, stale: false, refreshedAt: new Date().toISOString() };

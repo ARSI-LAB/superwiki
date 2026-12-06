@@ -1,3 +1,4 @@
+import { projectId } from '@superwiki/core';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
@@ -24,6 +25,7 @@ export interface Result {
   at: string;
 }
 export interface Status {
+  projectId: string;
   repo: string;
   running: boolean;
   stopping?: boolean;
@@ -38,7 +40,10 @@ export interface Status {
   schedules: Record<Task, Schedule>;
   activeMode?: Mode | 'daily' | 'mixed';
   history?: Partial<
-    Record<Task, { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string }>
+    Record<
+      Task,
+      { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string; dailyTime?: string }
+    >
   >;
   /** Effective worker interval, or the interval a new polling worker would use. */
   pollIntervalMs?: number;
@@ -56,6 +61,7 @@ export interface Delivery {
   at: string;
 }
 export interface Options {
+  projectId: string;
   kind?: Task;
   stateDir?: string;
   pollIntervalMs?: number;
@@ -65,6 +71,7 @@ export function paths(repo: string, opts: Options) {
   const root = resolve(
     opts.stateDir ?? process.env.SUPERWIKI_CURATOR_HOME ?? join(homedir(), '.superwiki', 'curator'),
     ...repo.toLowerCase().split('/'),
+    projectId(opts.projectId),
   );
   return {
     root,
@@ -73,6 +80,7 @@ export function paths(repo: string, opts: Options) {
     log: join(root, 'curator.log'),
     status: join(root, 'status.json'),
     lock: join(root, 'process.lock'),
+    resident: join(root, 'resident.json'),
     items: join(root, 'items'),
     checkout: join(root, 'wiki-git'),
   };

@@ -42,7 +42,7 @@ function Tool({
 
 export async function editorLoader({ request }: LoaderFunctionArgs) {
   const workspace = await api.wikiEditor();
-  const requested = new URL(request.url).searchParams.get('file') ?? 'wiki/index.md';
+  const requested = new URL(request.url).searchParams.get('file') ?? workspace.projectId + '/PROJECT.md';
   const path = workspace.files.some((f) => f.path === requested) ? requested : '';
   const file = path ? await api.wikiFile(workspace.revision, path) : null;
   return { workspace, path, text: file?.text ?? null };
@@ -170,7 +170,7 @@ export function WikiEditor() {
   }
   function fileAction(kind: 'new' | 'move' | 'remove') {
     run(async () => {
-      setDestination(kind === 'new' ? 'wiki/' : path);
+      setDestination(kind === 'new' ? workspace.projectId + '/' : path);
       setAction(kind);
     });
   }

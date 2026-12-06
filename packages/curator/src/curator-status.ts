@@ -35,7 +35,7 @@ export function scheduleStatus(
         : undefined,
   };
 }
-export async function curatorStatus(repoInput: string, opts: Options = {}): Promise<Status> {
+export async function curatorStatus(repoInput: string, opts: Options): Promise<Status> {
   const repo = repoSlug(repoInput);
   const dir = paths(repo, opts);
   const [lock, snapshot, config, receipt] = await Promise.all([
@@ -59,6 +59,7 @@ export async function curatorStatus(repoInput: string, opts: Options = {}): Prom
   };
   const status: Status = {
     repo,
+    projectId: opts.projectId,
     tasks: await taskSelection(dir.root),
     running: Boolean(lock && !lock.configuring && !lock.once),
     scanningOnce: lock?.once || undefined,

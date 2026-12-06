@@ -22,6 +22,7 @@ function Editor({ draft }: { draft: Draft }) {
   const [status, setStatus] = useState('');
   const [conflict, setConflict] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const field = editor.current;
@@ -84,14 +85,18 @@ function Editor({ draft }: { draft: Draft }) {
         >
           {status || '已保存到本机'}
         </span>
-        <button
-          type="button"
-          className="primary"
-          disabled={publishing || busy}
-          onClick={() => run(async () => setPreview(await api.preview(draft.file)))}
-        >
-          预览分享
-        </button>
+        <div className="actions">
+          <Button disabled={publishing || busy} action={() => setConfirmDelete(true)}>
+            {draft.readOnly ? '放弃改稿' : '删除草稿'}
+          </Button>
+          <Button
+            kind="primary"
+            disabled={publishing || busy}
+            action={() => run(async () => setPreview(await api.preview(draft.file)))}
+          >
+            预览分享
+          </Button>
+        </div>
       </div>
       <textarea
         ref={editor}
@@ -121,6 +126,41 @@ function Editor({ draft }: { draft: Draft }) {
           复制我的编辑并载入磁盘版本
         </Button>
       </div>
+      {confirmDelete && (
+        <Modal
+          title={draft.readOnly ? '放弃改稿' : '删除草稿'}
+          close={() => setConfirmDelete(false)}
+          preventCancel={busy}
+          actions={
+            <>
+              <Button disabled={busy} action={() => setConfirmDelete(false)}>
+                取消
+              </Button>
+              <Button
+                kind="destructive"
+                disabled={publishing}
+                pending={busy}
+                action={() =>
+                  run(async () => {
+                    await api.trashDraft(draft.file, saved.current);
+                    setConfirmDelete(false);
+                    await navigate('/drafts', { replace: true });
+                    report(draft.readOnly ? '已放弃改稿' : '已移至系统废纸篓');
+                  })
+                }
+              >
+                {draft.readOnly ? '确认放弃' : '确认删除'}
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {draft.readOnly
+              ? `放弃「${draft.title}」的待分享改稿？原始材料会保留。`
+              : `将「${draft.title}」移到系统废纸篓？如果这是 Skill，整个目录会一起移入。`}
+          </p>
+        </Modal>
+      )}
       {preview && (
         <Modal
           title="确认分享草稿"
@@ -148,7 +188,10 @@ function Editor({ draft }: { draft: Draft }) {
           }
         >
           <p>
-            目标仓库　<strong>{preview.repo}</strong>
+            目标仓库　
+            <strong>
+              {preview.repo} / {preview.projectId}
+            </strong>
           </p>
           {preview.pr && (
             <div>
@@ -200,7 +243,7 @@ function Editor({ draft }: { draft: Draft }) {
 export function Drafts() {
   const loaded = useLoaderData<typeof draftsLoader>();
   const location = useLocation();
-  const { go, home, run, shares } = useWorkbench();
+  const { busy, go, home, run, shares } = useWorkbench();
   const latestShare = shares.findLast((s) => s.result);
   const drafts = loaded.drafts.filter((item) => !shares.some((s) => s.file === item.file && s.result));
   const draft = drafts.find((item) => item.file === loaded.draft?.file) ?? drafts[0];
@@ -213,9 +256,10 @@ export function Drafts() {
       <Heading title="待分享" desc="内容保存在本地项目，确认分享后才会提交到团队知识库。">
         <div className="actions">
           <Button kind={draft ? 'secondary' : 'primary'} action={() => setShowPrompt(true)}>
-            让 Agent 整理本次经验
+            让 Agent 整理 session 经验
           </Button>
           <Button
+            disabled={busy}
             action={() =>
               run(async () => {
                 const file = await api.createExampleDraft();
@@ -270,7 +314,7 @@ export function Drafts() {
       )}
       {showPrompt && (
         <Modal
-          title="让 Agent 整理本次经验"
+          title="让 Agent 整理 session 经验"
           close={() => setShowPrompt(false)}
           actions={
             <>
@@ -282,7 +326,7 @@ export function Drafts() {
                   })
                 }
               >
-                返回并刷新草稿
+                返回
               </Button>
               <CopyPrompt text={experiencePrompt} />
             </>
@@ -292,7 +336,7 @@ export function Drafts() {
             把下面的提示词发到你在 <strong>{home.project?.dir}</strong> 刚完成任务的 Agent 会话。
           </p>
           <textarea className="member-prompt" aria-label="整理经验提示词" readOnly value={experiencePrompt} />
-          <p>Agent 写好草稿后点「返回并刷新草稿」，选择它给出的标题，再点「预览分享」。</p>
+          <p>Agent 写好草稿后点「返回」，选择它给出的标题，再点「预览分享」。</p>
         </Modal>
       )}
     </>

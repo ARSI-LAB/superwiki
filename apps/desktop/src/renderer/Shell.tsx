@@ -239,6 +239,25 @@ export function Shell() {
           <aside>
             {!windows && brand}
             <div className="sidebar-navigation">
+              {home.team && !home.project && (
+                <section className="setup-rail" aria-label="本地项目接入">
+                  <strong>尚未连接本地目录</strong>
+                  <p>连接后可浏览知识、使用 Agent 和分享草稿。</p>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    aria-label="连接本地目录"
+                    title="连接本地代码目录，打开完整工作台"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => navigate('/welcome', { state: { attach: true, returnTo: pathname } }))
+                    }
+                  >
+                    <Icon name="folder" />
+                    <span>连接目录</span>
+                  </button>
+                </section>
+              )}
               {home.project && (
                 <>
                   <nav className="nav-group" aria-label="项目导航">

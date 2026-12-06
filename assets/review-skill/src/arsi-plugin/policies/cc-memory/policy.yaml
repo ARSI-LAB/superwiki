@@ -27,7 +27,6 @@ state:
   organizerStatus: null
 require:
   agent: {contract: contract.agent}
-  analyzer: {contract: contract.cc-memory-analyzer}
   proposer: {contract: contract.proposer}
   evaluator: {contract: contract.agentbench}
   selector: {contract: contract.selector-metrics}
@@ -38,14 +37,11 @@ defaults:
     agent:
       plugin: agent.codex
       config:
-        options: ['-c', 'model="gpt-6.2-sol"', '-c', 'model_reasoning_effort="xhigh"', '-c', 'web_search="disabled"', '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks', '--disable', 'memories', '--disable', 'multi_agent_v2']
+        options: ['-c', 'sandbox_mode="workspace-write"', '-c', 'model="gpt-6.2-sol"', '-c', 'model_reasoning_effort="xhigh"', '-c', 'web_search="disabled"', '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks', '--disable', 'memories', '--disable', 'multi_agent_v2']
         timeoutMs: 900000
-    analyzer:
-      plugin: analyzer.cc-memory
-      config: {agentRef: agent, prompt: ./prompts/analyzer.md}
     proposer:
-      plugin: proposer.agent
-      config: {agentRef: agent, prompt: ./prompts/organizer.md, evidenceView: training-summary}
+      plugin: proposer.team-review
+      config: {agentRef: agent}
     selector:
       plugin: selector.non-regression
       config: {epsilon: 0}
@@ -60,20 +56,6 @@ steps:
     type: state
     state:
       selectedMeasurement: ${{ steps.baseline.output.measurementRef }}
-  - id: analyze
-    type: foreach
-    foreach: ${{ config.shards }}
-    as: shard
-    key: ${{ shard.id }}
-    concurrency: ${{ config.analyzerConcurrency }}
-    steps:
-      - id: analyze_shard
-        type: invoke
-        use: analyzer
-        with:
-          candidateRef: ${{ input.candidateRef }}
-          shard: ${{ shard }}
-    output: ${{ steps.analyze_shard.output }}
   - id: consolidate_loop
     type: loop
     maxIterations: ${{ config.maxRounds }}
@@ -86,9 +68,9 @@ steps:
         use: proposer
         with:
           parent: ${{ state.parent }}
-          goal: Consolidate and prune the team PR review skill using the analyzer suggestions, current repository paths and any rule-level replay feedback.
+          goal: Consolidate and prune the team PR review skill by editing its files using training evidence and replay feedback.
           observations:
-            suggestions: ${{ steps.analyze.output }}
+            learningEvidence: ${{ config.shards }}
             repositoryPaths: ${{ config.repositoryPaths }}
             regressionFeedback: ${{ state.feedback }}
             maintainerRestorations: ${{ config.maintainerRestorations }}

@@ -11,7 +11,15 @@ import {
   type CodeProject,
 } from '@superwiki/core';
 export { redact as redactExperienceText } from './privacy.js';
-export { listDrafts, readDraft, saveDraft, preview, previewForPublish, publish } from './personal-drafts.js';
+export {
+  listDrafts,
+  readDraft,
+  saveDraft,
+  trashDraft,
+  preview,
+  previewForPublish,
+  publish,
+} from './personal-drafts.js';
 import { manageCandidate, outcome } from './personal-store.js';
 import { ledgerPath, readLedger } from './personal-catalog.js';
 import { extract } from './model.js';
@@ -54,7 +62,9 @@ async function collectBound(
   if (!login) throw Error('当前项目为只读接入，请以成员身份加入团队 Wiki。');
   const { threadId, sessionId } = file.meta;
   const codeRepo = githubCodeName(remote) ?? undefined;
-  const key = hash(JSON.stringify([project.repo.toLowerCase(), login.toLowerCase(), threadId]));
+  const key = hash(
+    JSON.stringify([project.repo.toLowerCase(), project.projectId, login.toLowerCase(), threadId]),
+  );
   const state = await local(project, 'state', 'collector', key + '.json');
   const inbox = await local(project, 'members', login, 'inbox');
   const result = (status: Collection['status'], id: string | null): Collection => ({
@@ -73,7 +83,7 @@ async function collectBound(
       const { version, markdown, slug } = pending;
       signal?.throwIfAborted();
       const now = await binding(project.projectDir);
-      if (now.repo !== project.repo || now.memberLogin !== login)
+      if (now.repo !== project.repo || now.projectId !== project.projectId || now.memberLogin !== login)
         throw Error('采集期间项目绑定已改变，请重新执行。');
       const managed = markdown
         ? await manageCandidate(

@@ -39,10 +39,10 @@ test(
     compileWindowsFixture(native, new URL('./fixtures/AssistantCodex.cs', import.meta.url));
     const { page } = await fixture.openProfile(fixture.data);
     const button = (name) => page.getByRole('button', { name, exact: true });
-    await button('个人助手').click();
+    await button('个人自动化').click();
     try {
-      await button('开启个人助手').click();
-      await button('关闭个人助手').waitFor({ timeout: 20000 });
+      await page.getByRole('switch', { name: '自动整理经验' }).click();
+      await button('关闭个人自动化').waitFor({ timeout: 20000 });
       await button('立即整理').click();
       const error = page
         .getByRole('region', { name: '本地 Dreaming' })
@@ -59,11 +59,11 @@ test(
         /恢复前先核对检查点[\s\S]*fixture-thread/,
       );
       await button('继续编辑').click();
-      await button('个人助手').click();
+      await button('个人自动化').click();
       await page.getByLabel('整理后自动分享草稿').check();
-      await button('保存整理设置').click();
+      await page.waitForFunction(async () => (await window.superwiki.assistant()).config.autoShare);
       await button('立即整理').click();
-      await page.getByText(/unexpected argument '--output-schema'/).waitFor();
+      await page.getByText(/退出状态 2/).waitFor();
 
       await writeFile(state + '.hold', '');
       await button('立即整理').click();
@@ -76,8 +76,8 @@ test(
       }
       const pid = Number(await readFile(state + '.pid', 'utf8'));
       assert.ok(Number.isInteger(pid) && pid > 0);
-      await button('关闭个人助手').click();
-      await button('开启个人助手').waitFor({ timeout: 20000 });
+      await button('关闭个人自动化').click();
+      await button('开启个人自动化').waitFor({ timeout: 20000 });
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
       assert.equal(existsSync(state + '.visible'), false, '后台 CLI 显示了控制台窗口');
     } finally {

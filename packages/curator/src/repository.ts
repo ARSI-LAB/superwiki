@@ -4,16 +4,13 @@ import {
   git,
   gitBytes,
   readGitBlobs,
-  checkWikiFormat,
+  conflictPath,
+  checkConflict,
+  personalPage,
+  experienceBranch,
   readWikiTree,
   submissionBranch,
   memberInbox,
-  codexMemoryEntry,
-  isMemorySubmission,
-  personalPage,
-  experienceBranch,
-  checkConflict,
-  conflictPath,
   checkWikiPath,
   InvalidWikiTree,
 } from '@superwiki/core';
@@ -24,7 +21,7 @@ export function checkSha(s: string) {
   if (!shaPattern.test(s)) throw new Error('GitHub 返回无效的提交版本');
   return s;
 }
-export async function checkout(dir: string, meta: Meta) {
+export async function checkout(dir: string, meta: Meta, projectId: string) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   try {
     await access(join(dir, '.git', 'HEAD'));
@@ -35,7 +32,7 @@ export async function checkout(dir: string, meta: Meta) {
   const ref = 'refs/heads/' + meta.default_branch;
   await git(dir, ['fetch', '--quiet', '--no-tags', '--', meta.clone_url, ref]);
   const base = checkSha(await git(dir, ['rev-parse', 'FETCH_HEAD']));
-  await checkWikiFormat(dir, base);
+  await readWikiTree(dir, base, projectId);
   return base;
 }
 export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
@@ -46,17 +43,17 @@ export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
   if ((await git(dir, ['rev-parse', 'FETCH_HEAD'])) !== pr.head.sha)
     throw new Error('分享正在变化，下轮重新读取');
 }
-export async function wikiAt(dir: string, commit: string, query = '') {
-  const tree = await readWikiTree(dir, commit);
+export async function wikiAt(dir: string, commit: string, projectId: string, query = '') {
+  const tree = await readWikiTree(dir, commit, projectId);
   const entries = Array.from(tree, ([path, blob]) => ({ path, ...blob })).filter((entry) =>
     entry.path.toLowerCase().endsWith('.md'),
   );
   const requested = query.toLowerCase();
   function priority(path: string) {
-    if (path === 'wiki/project/index.md' || path === 'wiki/index.md') return 0;
+    if (path === projectId + '/PROJECT.md' || path === 'format.md') return 0;
     if (requested.includes(path.toLowerCase())) return 1;
     if (path.endsWith('/index.md')) return 2;
-    if (path.startsWith('wiki/members/')) return 3;
+    if (path.startsWith(projectId + '/members/')) return 3;
     const name = posix.basename(path, '.md').toLowerCase();
     return name.length > 2 && requested.includes(name) ? 4 : 5;
   }
@@ -89,14 +86,14 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
   const parent = checkSha(await git(dir, ['merge-base', base, head]));
   const branch = submissionBranch(pr.head.ref);
   if (!branch) return;
-  const root = memberInbox(branch.login) + '/' + branch.id;
+  const root = memberInbox(branch.projectId, branch.login!) + '/' + branch.id;
   const changes = (await git(dir, ['diff', '--no-renames', '--name-status', '-z', parent, head])).split('\0');
   changes.pop();
   const paths = changes.filter((_, i) => i % 2 === 1);
   const managed = experienceBranch.exec(branch.id);
   if (managed) {
     const id = managed[1],
-      login = branch.login.toLowerCase();
+      login = branch.login!.toLowerCase();
     if (
       !paths.length ||
       (await git(dir, ['rev-parse', head + '^{tree}'])).slice(0, 12) !== branch.id.slice(-12)
@@ -105,7 +102,7 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
     const dispute = id.startsWith('pc-');
     try {
       if (dispute) {
-        const path = conflictPath(login, id);
+        const path = conflictPath(branch.projectId, login, id);
         if (
           paths.length !== 1 ||
           paths[0] !== path ||
@@ -116,13 +113,22 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
         if (!/^100644 blob /.test(await git(dir, ['ls-tree', head, '--', path]))) return;
         const bytes = await gitBytes(dir, ['show', head + ':' + path]);
         if (bytes.length > 240000) return;
-        checkConflict(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), login, id);
+        checkConflict(
+          branch.projectId,
+          JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+          login,
+          id,
+        );
         return path;
       }
-      if (await git(dir, ['diff', '--name-only', parent, base, '--', memberInbox(login)])) return;
+      if (await git(dir, ['diff', '--name-only', parent, base, '--', memberInbox(branch.projectId, login)]))
+        return;
       for (let i = 0; i < paths.length; i++) {
         const path = paths[i];
-        if (personalPage(login, posix.basename(path)) !== path || !['A', 'M'].includes(changes[i * 2]))
+        if (
+          personalPage(branch.projectId, login, posix.basename(path)) !== path ||
+          !['A', 'M'].includes(changes[i * 2])
+        )
           return;
         if (!/^100644 blob /.test(await git(dir, ['ls-tree', head, '--', path]))) return;
         const bytes = await gitBytes(dir, ['show', head + ':' + path]);
@@ -134,38 +140,12 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
         )
           return;
       }
-      await readWikiTree(dir, head);
+      await readWikiTree(dir, head, branch.projectId);
       return paths[0];
     } catch {
       return;
     }
   }
-  if (isMemorySubmission(branch.id)) {
-    const entryPath = codexMemoryEntry(branch.login, paths);
-    if (!entryPath || changes.some((status, i) => i % 2 === 0 && !['A', 'M'].includes(status))) return;
-    let tree;
-    try {
-      tree = await readWikiTree(dir, head);
-    } catch (error) {
-      if (error instanceof InvalidWikiTree) return;
-      throw error;
-    }
-    const entries = paths.map((path) => tree.get(path));
-    if (entries.some((entry) => !entry || entry.executable)) return;
-    for await (const [, bytes] of readGitBlobs(
-      dir,
-      entries.filter((e) => e !== undefined),
-    )) {
-      try {
-        new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        if (bytes.includes(0)) return;
-      } catch {
-        return;
-      }
-    }
-    return entryPath;
-  }
-  if (branch.id.toLowerCase() === 'memory') return;
   if (!paths.length || changes.some((v, i) => i % 2 === 0 && v !== 'A')) return;
   const bundle = paths.every((path) => path.startsWith(root + '/'));
   const entry = bundle ? root + '/SKILL.md' : root + '.md';

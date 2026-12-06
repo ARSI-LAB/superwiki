@@ -574,7 +574,7 @@
   text-decoration: none;
 }
 .chat-sources a:hover,
-.chat-suggestions button:hover {
+.chat-suggestions button:not(:disabled):hover {
   background: var(--hover);
 }
 .chat-sources a .app-icon {
@@ -641,12 +641,21 @@
   margin-top: 12px;
 }
 .chat-suggestions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
   background: transparent;
   border: 1px solid var(--line);
   border-radius: 20px;
   padding: 5px 12px;
   color: var(--muted);
   font-size: 13px;
+}
+.chat-suggestions .app-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
 }
 .knowledge-chat textarea {
   max-height: min(9em, 22vh);

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { projectId } from './wiki-format.js';
 import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -124,9 +126,9 @@ export async function locked<T>(file: string, fn: () => Promise<T>) {
 }
 
 export interface Project {
+  projectId: string;
   projectDir: string;
   repo: string;
-  formatVersion: 1;
   skillPath: string;
   memberLogin?: string;
 }
@@ -137,24 +139,31 @@ export async function projectRoot(cwd: string) {
 
 export const skillRelative = '.agents/skills/superwiki/SKILL.md';
 export async function findBinding(cwd: string): Promise<Project | null> {
-  const projectDir = await projectRoot(cwd);
-  const config = await readJson<{ formatVersion?: number; repo?: string; memberLogin?: string }>(
+  return readBinding(await projectRoot(cwd));
+}
+
+export async function readBinding(projectDir: string): Promise<Project | null> {
+  const config = await readJson<{ repo?: string; projectId?: string; memberLogin?: string }>(
     await checked(projectDir, '.superwiki/config.json'),
   );
-  if (!config) return null;
-  if (config.formatVersion !== 1 || !config.repo)
-    throw new Error('不支持本地项目配置，需要 formatVersion 1。');
+  if (!config?.projectId) return null;
+  if (typeof config.repo !== 'string') throw new Error('本地项目配置缺少 Wiki 仓库地址。');
   if (config.memberLogin && !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin))
     throw new Error('无效的本地成员账号。');
   return {
     projectDir,
     memberLogin: config.memberLogin,
     repo: repoSlug(config.repo),
-    formatVersion: 1,
+    projectId: projectId(config.projectId),
     skillPath: join(projectDir, skillRelative),
   };
 }
 
+type BoundSelection = { repo: string; projectId: string; dir: string | null };
+const selection = new AsyncLocalStorage<BoundSelection>();
+export function withProjectSelection<T>(bound: BoundSelection, action: () => T) {
+  return selection.run(bound, action);
+}
 export async function binding(cwd: string): Promise<Project> {
   const project = await findBinding(cwd);
   if (!project)
@@ -162,11 +171,26 @@ export async function binding(cwd: string): Promise<Project> {
       'PROJECT_NOT_JOINED',
       '本项目尚未加入团队知识库，请先执行 superwiki project join。',
     );
+  const expected = selection.getStore();
+  if (
+    expected &&
+    (project.projectDir !== expected.dir ||
+      project.repo.toLowerCase() !== expected.repo.toLowerCase() ||
+      project.projectId !== expected.projectId)
+  )
+    throw Error('当前项目绑定已变化，请重新打开该操作。');
   return project;
 }
 
-export function local(p: Pick<Project, 'projectDir'>, ...paths: string[]) {
-  return checked(p.projectDir, '.superwiki', ...paths);
+export function local(p: Pick<Project, 'projectDir' | 'repo' | 'projectId'>, ...paths: string[]) {
+  return checked(
+    p.projectDir,
+    '.superwiki',
+    'projects',
+    ...repoSlug(p.repo).toLowerCase().split('/'),
+    projectId(p.projectId),
+    ...paths,
+  );
 }
 
 export function sha(value: unknown): value is string {

@@ -9,6 +9,7 @@ import {
   collectSession,
   listDrafts,
   readDraft,
+  trashDraft,
   previewForPublish,
   publish,
 } from '../../packages/collector/dist/index.js';
@@ -37,13 +38,13 @@ test('Manager 在本人目录内调查、合并和拆分，多文改动与待决
   t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
   await exec('git', ['init', '-q'], { cwd: project });
   const state = path.join(project, '.superwiki'),
-    inbox = path.join(state, 'members', 'anna', 'inbox'),
-    other = path.join(state, 'members', 'bob', 'inbox');
+    inbox = path.join(state, 'projects/example/wiki/storefront/members', 'anna', 'inbox'),
+    other = path.join(state, 'projects/example/wiki/storefront/members', 'bob', 'inbox');
   await mkdir(inbox, { recursive: true });
   await mkdir(other, { recursive: true });
   await writeFile(
     path.join(state, 'config.json'),
-    JSON.stringify({ formatVersion: 1, repo: 'example/wiki', memberLogin: 'anna' }),
+    JSON.stringify({ projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' }),
   );
   await writeFile(path.join(other, 'private.md'), 'other-member-private');
   const setup = '# 安装前检查\n环境 A 的 UID 实测为 1001。';
@@ -166,6 +167,12 @@ test('Manager 在本人目录内调查、合并和拆分，多文改动与待决
   assert.match(combined.body, /1001/);
   assert.doesNotMatch(combined.body, /\(experience:/);
   assert.equal((await readdir(other)).length, 1);
+  const neverTrash = () => assert.fail('组合改稿应保留原始文件');
+  await assert.rejects(trashDraft(project, combined.file, '过期的正文', neverTrash), /已变化/);
+  await trashDraft(project, combined.file, combined.body, neverTrash);
+  assert.ok(!(await listDrafts(project)).some((d) => d.id === combined.id));
+  assert.equal(await readFile(path.join(inbox, 'setup.md'), 'utf8'), setup);
+  assert.equal(await readFile(path.join(inbox, 'diagnose.md'), 'utf8'), diagnose);
 });
 
 test('另一设备新增不同文件名的同义经验后，旧预览不能投稿；本地手改进入重新调查', async (t) => {
@@ -182,9 +189,9 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   await cmd(remote, 'init', '-q', '-b', 'main');
   await cmd(remote, 'config', 'user.name', 'Member');
   await cmd(remote, 'config', 'user.email', 'member@example.com');
-  await mkdir(path.join(remote, 'wiki', 'members', login, 'inbox'), { recursive: true });
-  await writeFile(path.join(remote, 'superwiki.json'), '{"formatVersion":1}');
-  await writeFile(path.join(remote, 'wiki/index.md'), '# Wiki\n');
+  await mkdir(path.join(remote, 'storefront/members/inbox', login), { recursive: true });
+  await writeFile(path.join(remote, 'format.md'), '# 本库格式');
+  await writeFile(path.join(remote, 'storefront/PROJECT.md'), '# Wiki\n');
   await cmd(remote, 'add', '.');
   await cmd(remote, 'commit', '-qm', 'init');
   const envfile = path.join(tmp, 'gitconfig');
@@ -205,7 +212,7 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   await mkdir(path.join(project, '.superwiki'));
   await writeFile(
     path.join(project, '.superwiki/config.json'),
-    JSON.stringify({ formatVersion: 1, repo, memberLogin: login }),
+    JSON.stringify({ projectId: 'storefront', repo, memberLogin: login }),
   );
   await sync(project);
   const m = await collectorService(t);
@@ -217,7 +224,7 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   await writeFile(r.draftPath, baseline + '\n成员附注：此处只在环境 A 实测。\n');
   const archived = 'same-method-under-another-name.md';
   await writeFile(
-    path.join(remote, 'wiki/members', login, 'inbox', archived),
+    path.join(remote, 'storefront/members/inbox', login, archived),
     '# 另一台设备的记录\n恢复前核对产物版本。\n',
   );
   await cmd(remote, 'add', '.');
@@ -242,8 +249,9 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
   const dir = await mkdtemp(path.join(tmpdir(), 'personal-archive-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 6 }));
   await git(dir, ['init', '-q', '-b', 'main']);
-  await mkdir(path.join(dir, 'wiki'), { recursive: true });
-  await writeFile(path.join(dir, 'wiki/index.md'), '# Wiki');
+  await mkdir(path.join(dir, 'storefront'), { recursive: true });
+  await writeFile(path.join(dir, 'format.md'), '# 本库格式');
+  await writeFile(path.join(dir, 'storefront/PROJECT.md'), '# Wiki');
   await git(dir, ['add', '.']);
   await git(dir, [
     '-c',
@@ -256,24 +264,24 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
   ]);
   const base = await git(dir, ['rev-parse', 'HEAD']);
   const edit = (path, body) => ({ path, body, mode: '100644' }),
-    own = 'wiki/members/anna/inbox/',
+    own = 'storefront/members/inbox/anna/',
     id = 'pe-' + '1'.repeat(24);
   async function submission(changes, group = id) {
     const tree = await writeGitTree(dir, base, changes);
     const sha = await commitGitTree(dir, { tree, parent: base, title: 'submit', login: 'anna' });
-    return { head: { sha, ref: 'submissions/anna/' + group + '-' + tree.slice(0, 12) } };
+    return { head: { sha, ref: 'submissions/anna/storefront/' + group + '-' + tree.slice(0, 12) } };
   }
   const normal = await submission([edit(own + 'first.md', '# First'), edit(own + 'second.md', '# Second')]);
   assert.equal(await archivePath(dir, normal, base), own + 'first.md');
   const intruder = await submission([
     edit(own + 'first.md', '# First'),
-    edit('wiki/members/bob/inbox/note.md', '# Other'),
+    edit('storefront/members/inbox/bob/note.md', '# Other'),
   ]);
   assert.equal(await archivePath(dir, intruder, base), undefined);
   const other = (await submission([edit(own + 'elsewhere.md', '# First')])).head.sha;
   assert.equal(await archivePath(dir, normal, other), undefined);
   const caseId = 'pc-' + '2'.repeat(24),
-    route = conflictPath('anna', caseId);
+    route = conflictPath('storefront', 'anna', caseId);
   const body = JSON.stringify({
     id: caseId,
     login: 'anna',
@@ -302,7 +310,7 @@ test('完整的新候选沿用 Extractor 原文，Manager 不能用同一次观�
   await mkdir(path.join(project, '.superwiki'));
   await writeFile(
     path.join(project, '.superwiki/config.json'),
-    JSON.stringify({ formatVersion: 1, repo: 'example/wiki', memberLogin: 'anna' }),
+    JSON.stringify({ projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' }),
   );
   const m = await collectorService(t);
   Object.assign(process.env, m.env);

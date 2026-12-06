@@ -1,9 +1,10 @@
 import { commitGitTree } from './git-tree.js';
 import { currentLogin, defaultHead, git, github, repoSlug, repoURL } from './adapters.js';
 import { sha } from './local.js';
-import { readSnapshotTree } from './wiki-tree.js';
+import { readWikiTree } from './wiki-tree.js';
 
 export interface WikiRevision {
+  projectId: string;
   repo: string;
   id: string;
   base: string;
@@ -13,15 +14,21 @@ export interface WikiRevision {
 export async function publishWikiRevision(
   dir: string,
   revision: WikiRevision,
-  options: { title: string; target: string; description: string; login?: string; submission?: boolean },
+  options: {
+    title: string;
+    target: string;
+    description: string;
+    login?: string;
+    submission?: boolean;
+  },
 ) {
   const target = repoSlug(options.target);
   const subject = options.title.trim();
   if (!subject || /[\r\n]/.test(subject)) throw Error('请输入单行 PR 标题。');
-  await readSnapshotTree(dir, revision.tree);
+  await readWikiTree(dir, revision.tree, revision.projectId);
   const login = options.login ?? (await currentLogin());
   const prefix = options.submission ? 'submissions/' + login + '/' : 'wiki-edit/';
-  const branch = prefix + revision.id + '-' + revision.tree.slice(0, 12);
+  const branch = prefix + revision.projectId + '/' + revision.id + '-' + revision.tree.slice(0, 12);
   const ref = 'refs/heads/' + branch;
   const pushUrl = repoURL(target) + '.git';
   const base = await defaultHead(dir);
@@ -98,7 +105,9 @@ export async function publishWikiRevision(
         subject,
         '--body',
         options.description,
-        ...(options.submission ? ['--label', 'superwiki-submission'] : []),
+        ...(options.submission
+          ? ['--label', 'superwiki-submission', '--label', 'project:' + revision.projectId]
+          : []),
       ]);
     } catch (error) {
       url = await lookup();

@@ -6,7 +6,7 @@
 
 ## Environment
 
-<!-- Describe the tools, platforms and environments you work with. -->
+<!-- Describe your working environment. Link your shared project access note here when available. -->
 
 ## Experience
 

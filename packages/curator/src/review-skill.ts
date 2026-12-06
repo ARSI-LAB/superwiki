@@ -15,6 +15,7 @@ import {
   isMemberInbox,
   locked,
   repoSlug,
+  projectId as validId,
   writeJson,
 } from '@superwiki/core';
 import { readConfig } from './config.js';
@@ -54,14 +55,16 @@ export interface ReviewSkillStatus {
   outcome?: Outcome;
   url?: string;
 }
-type ReviewScope = string | { repo: string; projectDir?: string };
+type ReviewScope = string | { repo: string; projectId: string; projectDir?: string };
 async function wiki(project: ReviewScope) {
-  return typeof project === 'string' ? (await binding(project)).repo : repoSlug(project.repo);
+  const p = typeof project === 'string' ? await binding(project) : project;
+  return { repo: repoSlug(p.repo), projectId: validId(p.projectId) };
 }
-function location(repo: string) {
+function location(repo: string, projectId: string) {
   return join(
     process.env.SUPERWIKI_REVIEW_HOME || join(homedir(), '.superwiki', 'review-skill'),
     ...repoSlug(repo).toLowerCase().split('/'),
+    validId(projectId),
   );
 }
 async function config(root: string): Promise<Config> {
@@ -71,11 +74,14 @@ async function status(
   root: string,
   settings: Config,
   repo: string,
+  projectId: string,
   checkingLock = false,
 ): Promise<ReviewSkillStatus> {
   const { latest } = settings;
   const target = settings.projectDir ? settings.target : '';
-  const enabled = !!(await readJson<boolean>(join(curatorPaths(repo, {}).root, 'reviewSkill-enabled.json')));
+  const enabled = !!(await readJson<boolean>(
+    join(curatorPaths(repo, { projectId }).root, 'reviewSkill-enabled.json'),
+  ));
 
   if (!latest) return { enabled, target };
   const dir = join(root, 'runs', latest);
@@ -94,23 +100,24 @@ async function status(
   if (checkingLock && (job.phase === 'running' || job.phase === 'publishing'))
     throw Error('本机正在处理这项任务。');
   if (job.target !== target) return { enabled, target };
+
   const publication = await readJson<{ url: string }>(join(dir, 'published.json'));
   return { enabled, target, job, outcome, url: publication?.url };
 }
 export async function reviewSkillStatus(project: ReviewScope) {
-  const repo = await wiki(project);
-  const root = location(repo);
-  return status(root, await config(root), repo);
+  const { repo, projectId } = await wiki(project);
+  const root = location(repo, projectId);
+  return status(root, await config(root), repo, projectId);
 }
 async function edit<T>(
   project: ReviewScope,
   fn: (root: string, settings: Config, current: ReviewSkillStatus) => Promise<T>,
 ) {
-  const repo = await wiki(project);
-  const root = location(repo);
+  const { repo, projectId } = await wiki(project);
+  const root = location(repo, projectId);
   return locked(join(root, 'control.lock'), async () => {
     const settings = await config(root);
-    const current = await status(root, settings, repo, true);
+    const current = await status(root, settings, repo, projectId, true);
     return fn(root, settings, current);
   });
 }
@@ -119,7 +126,8 @@ async function mainRepository(project: ReviewScope, settings: Config) {
   const dir = (typeof project === 'string' ? project : project.projectDir) ?? settings.projectDir;
   if (!dir) throw Error('请先将本地代码项目接入这个 Wiki，以识别项目主仓。');
   const bound = await binding(dir);
-  if (bound.repo.toLowerCase() !== (await wiki(project)).toLowerCase())
+  const targetWiki = await wiki(project);
+  if (bound.repo.toLowerCase() !== targetWiki.repo.toLowerCase() || bound.projectId !== targetWiki.projectId)
     throw Error('本地项目的 Wiki 绑定已改变。');
   const remotes = (await git(dir, ['remote'])).split(/\r?\n/);
   const remote = remotes.includes('upstream') ? 'upstream' : 'origin';
@@ -171,17 +179,20 @@ export async function rememberReviewProject(project: ReviewScope, action: 'enabl
     return main;
   });
 }
-export async function knownReviewTarget(repo: string) {
-  const saved = await config(location(repo));
+export async function knownReviewTarget(repo: string, projectId: string) {
+  const saved = await config(location(repo, projectId));
   return saved.projectDir ? saved.target : undefined;
 }
 async function articles(project: ReviewScope) {
-  const repo = await wiki(project);
+  const { repo, projectId } = await wiki(project);
   const local = typeof project === 'string' ? project : project.projectDir;
-  const source = local ? await binding(local) : { repo, projectDir: join(location(repo), 'knowledge') };
-  if (source.repo.toLowerCase() !== repo.toLowerCase()) throw Error('Wiki 绑定已更改。');
+  const source = local
+    ? await binding(local)
+    : { repo, projectId, projectDir: join(location(repo, projectId), 'knowledge') };
+  if (source.projectId !== projectId || source.repo.toLowerCase() !== repo.toLowerCase())
+    throw Error('Wiki 绑定已更改。');
   const { snapshot, entries } = await listTeamKnowledge(source, '', true);
-  return { snapshot, entries: entries.filter((entry) => !isMemberInbox('wiki/' + entry.path)) };
+  return { snapshot, entries: entries.filter((entry) => !isMemberInbox(projectId + '/' + entry.path)) };
 }
 export async function reviewSkillSources(project: ReviewScope) {
   const { snapshot, entries } = await articles(project);
@@ -217,6 +228,7 @@ async function launch(
   job: Job,
   action: 'generate' | 'publish',
   repo: string,
+  projectId: string,
 ) {
   const dir = join(root, 'runs', job.id);
   const log = await open(job.log, 'a', 0o600);
@@ -253,15 +265,15 @@ async function launch(
   } finally {
     await log.close();
   }
-  return status(root, { ...settings, latest: job.id }, repo);
+  return status(root, { ...settings, latest: job.id }, repo, projectId);
 }
 export function generateReviewSkill(project: ReviewScope, stateDir?: string) {
   return edit(project, async (root, settings) => {
     const main = await mainRepository(project, settings);
-    const repo = await wiki(project);
+    const { repo, projectId } = await wiki(project);
     if (typeof project !== 'string' && !project.projectDir && settings.target !== main.target)
       throw Error('项目主仓已变更，请从目标代码项目手动执行检视更新。');
-    const preferences = await readConfig(curatorPaths(repo, { stateDir }).config);
+    const preferences = await readConfig(curatorPaths(repo, { stateDir, projectId }).config);
     const headRepository = await publicationHead(main.target, preferences.reviewSkillViaFork === true);
     const { snapshot, entries } = await articles(project);
     const notes = entries.map(({ path, body }) => ({ path, body }));
@@ -291,6 +303,7 @@ export function generateReviewSkill(project: ReviewScope, stateDir?: string) {
       },
       'generate',
       repo,
+      projectId,
     );
   });
 }
@@ -300,11 +313,11 @@ export function publishReviewSkill(project: ReviewScope, id: string) {
     if (!job || id !== job.id || job.phase !== 'ready') throw Error('请重新预览当前已通过评测的候选。');
     const main = await mainRepository(project, settings);
     if (main.target !== job.target) throw Error('候选不属于当前项目主仓，请重新生成。');
-    const repo = await wiki(project);
-    const preferences = await readConfig(curatorPaths(repo, {}).config);
+    const { repo, projectId } = await wiki(project);
+    const preferences = await readConfig(curatorPaths(repo, { projectId }).config);
     const head = await publicationHead(main.target, preferences.reviewSkillViaFork === true);
     if ((job.headRepository ?? job.target) !== head)
       throw Error('提交来源已改变，请点「立即更新」从新来源重新评测。');
-    return launch(root, { ...settings, ...main }, job, 'publish', repo);
+    return launch(root, { ...settings, ...main }, job, 'publish', repo, projectId);
   });
 }

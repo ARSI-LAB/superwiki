@@ -14,4 +14,4 @@ Describe how you checked the result.
 
 ## Suggested location
 
-Optionally link an existing wiki entry or the original submission.
+Optionally link the existing entry or suggest the Git repository and work domain according to the Wiki homepage. Link the original submission when correcting it.

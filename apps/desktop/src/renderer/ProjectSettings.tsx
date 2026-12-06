@@ -103,11 +103,11 @@ export function Settings() {
       <section className="settings-connection" aria-label="项目连接">
         <header className="settings-repository">
           <Icon name={project ? 'folder' : 'book'} />
-          <h2>{project ? base(project.dir) : '团队知识库'}</h2>
+          <h2>{project ? base(project.dir) : home.team?.title}</h2>
         </header>
         <dl className="settings-facts">
           <div>
-            <dt>团队 Wiki</dt>
+            <dt>团队知识库</dt>
             <dd>
               <a
                 href={url}
@@ -127,11 +127,15 @@ export function Settings() {
                 <code>{project.dir}</code>
               ) : (
                 <>
-                  <span>尚未加入</span>
+                  <span>尚未连接。选择代码目录后，即可打开项目首页并使用个人工作区。</span>
                   <Button
                     kind="primary"
                     icon="folder"
-                    action={() => run(async () => navigate('/join', { state: { attach: true } }))}
+                    action={() =>
+                      run(async () =>
+                        navigate('/welcome', { state: { attach: true, returnTo: '/settings' } }),
+                      )
+                    }
                   >
                     加入本地代码项目
                   </Button>
@@ -139,6 +143,23 @@ export function Settings() {
               )}
             </dd>
           </div>
+          {project && (
+            <div>
+              <dt>知识库中的项目</dt>
+              <dd>
+                {home.team?.title ?? project.projectId}
+                <Button
+                  action={() =>
+                    run(async () =>
+                      navigate('/welcome', { state: { project, repo: project.repo, returnTo: '/settings' } }),
+                    )
+                  }
+                >
+                  更换绑定项目
+                </Button>
+              </dd>
+            </div>
+          )}
           {project && (
             <>
               <div>
@@ -150,16 +171,22 @@ export function Settings() {
                     </span>
                   ) : (
                     <>
-                      <span>{info.status === 'rejected' ? '无法读取' : '只读接入'}</span>
+                      <span>{info.status === 'rejected' ? '无法读取' : '接入未完成'}</span>
                       <Button
                         action={() =>
-                          run(async () => {
-                            await api.join(project.dir, project.repo);
-                            window.location.reload();
-                          })
+                          run(async () =>
+                            navigate('/welcome', {
+                              state: {
+                                project,
+                                repo: project.repo,
+                                projectId: project.projectId,
+                                returnTo: '/settings',
+                              },
+                            }),
+                          )
                         }
                       >
-                        设置个人目录
+                        完成成员接入
                       </Button>
                     </>
                   )}
@@ -222,7 +249,7 @@ export function Settings() {
           <h2 id="remove-project-heading">{project ? '移除本地项目' : '移除知识库记录'}</h2>
           <p id="remove-project-hint">
             {project
-              ? '项目会从工作台列表移除。之后可通过「打开本地项目」重新添加。'
+              ? '项目会从工作台列表移除。之后可通过「本地代码目录」重新添加。'
               : '移除这台电脑上的知识库记录，GitHub 仓库会保留。'}
           </p>
         </div>
@@ -266,7 +293,7 @@ export function Settings() {
           </div>
           <p>
             {project
-              ? `本地代码、Wiki 绑定、草稿和已安装的 Skill 都会保留。${project.personal ? '该项目的个人助手会关闭。' : ''}`
+              ? `本地代码、Wiki 绑定、草稿和已安装的 Skill 都会保留。${project.personal ? '该项目的个人自动化会关闭。' : ''}`
               : '这条记录将从本机工作台移除，GitHub 仓库会保留。'}
           </p>
         </Modal>

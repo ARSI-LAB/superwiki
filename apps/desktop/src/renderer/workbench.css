@@ -1655,31 +1655,40 @@ main h1[tabindex='-1']:focus-visible {
 .windows .welcome > .chrome {
   background: var(--sidebar);
 }
-.welcome-inner,
+.startup {
+  margin: auto;
+  padding: 0 24px var(--welcome-drag-height);
+  display: grid;
+  justify-items: center;
+}
+.startup .mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+}
+.startup .mark svg {
+  width: 36px;
+  height: 36px;
+}
+.startup strong {
+  margin-top: 12px;
+  font-size: 26px;
+  font-weight: 620;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+}
+.startup-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
 .form-page {
   margin: auto;
   width: min(calc(100% - 48px), 550px);
   padding: 24px 0 44px;
-}
-.welcome-inner .mark {
-  width: 56px;
-  height: 56px;
-  border-radius: 15px;
-}
-.welcome-inner .mark svg {
-  width: 36px;
-  height: 36px;
-}
-.welcome-inner h1 {
-  font-size: 46px;
-  line-height: 1.1;
-  letter-spacing: -2.5px;
-  margin: 18px 0 9px;
-}
-.welcome-inner > p {
-  margin: 0 0 30px;
-  font-size: 17px;
-  color: var(--muted);
 }
 .choices {
   border: 1px solid var(--line);
@@ -1757,40 +1766,8 @@ main h1[tabindex='-1']:focus-visible {
   display: grid;
   gap: 17px;
 }
-.field-row {
-  display: flex;
-  gap: 8px;
-}
-.field-row input {
-  flex: 1;
-}
 .form-page > .link {
   padding-left: 0;
-}
-.form-page input[readonly] {
-  background: var(--sidebar);
-  color: var(--muted);
-}
-.join-details {
-  padding: 12px 14px;
-  background: var(--sidebar);
-  border-radius: var(--control-radius);
-  font-size: 14px;
-}
-.join-details h2 {
-  margin: 0;
-  font-size: inherit;
-  font-weight: 650;
-}
-.join-details ul {
-  margin: 6px 0 0;
-  padding-inline-start: 20px;
-}
-.join-details li + li {
-  margin-top: 4px;
-}
-.join-details code {
-  overflow-wrap: anywhere;
 }
 dialog {
   --dialog-top: clamp(24px, 8dvh, 64px);
@@ -2053,16 +2030,6 @@ body:has(:is(.modal-footer, .form-page, .ide-review-body) .error[role='alert']) 
   width: 16px;
   height: 16px;
 }
-.project-picker section {
-  margin: 18px 0;
-}
-.project-picker .choice small {
-  overflow-wrap: anywhere;
-}
-.current-project {
-  margin-left: auto;
-}
-
 .assistant-modes {
   width: fit-content;
   max-width: 100%;
@@ -2124,8 +2091,7 @@ body:has(:is(.modal-footer, .form-page, .ide-review-body) .error[role='alert']) 
   cursor: default;
   opacity: 0.65;
 }
-.rail-brand .mark,
-.welcome-inner .mark {
+.rail-brand .mark {
   border-radius: 7px;
   background: #354863;
 }

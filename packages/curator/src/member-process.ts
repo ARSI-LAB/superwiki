@@ -19,7 +19,15 @@ export async function launchMemberWorker(member: MemberPaths, task: Task, once =
   const previousReady = await readJson<string>(readyFile);
   const logFile = join(member.root, 'assistant.log');
   const child = await spawnWorker(
-    ['--member-project', member.project.projectDir, '--member-task', task, ...(once ? ['--once'] : [])],
+    [
+      '--project-id',
+      member.project.projectId,
+      '--member-project',
+      member.project.projectDir,
+      '--member-task',
+      task,
+      ...(once ? ['--once'] : []),
+    ],
     logFile,
   );
   child.detach();

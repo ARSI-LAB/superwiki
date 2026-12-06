@@ -6,13 +6,14 @@ import { defineCommand } from './command.js';
 export const projectCommands = [
   defineCommand({
     name: 'project join',
+    flags: ['project-id', 'keep-local-skill'],
     argument: '<owner/repo>',
-    flags: ['read-only'],
-    description: '接入团队 Wiki，安装 Skill 并同步',
-    run: ({ project, argument, values }) => core.join(project, argument, values['read-only']),
+    description: '按 --project-id 绑定 Wiki 项目，安装 Skill 并同步',
+    run: ({ project, argument, values }) =>
+      core.join(project, argument, core.projectId(values['project-id']), values['keep-local-skill']),
     format(result) {
       const { snapshot } = result;
-      return `已加入 ${result.repo}\n项目  ${result.projectDir}${result.memberDir ? '\n个人目录  ' + result.memberDir : ''}\nSkill  ${result.skillPath}\n知识版本  ${snapshot.commit}\n索引  ${snapshot.root}/index.md`;
+      return `已加入 ${result.repo} / ${result.projectId}\n项目  ${result.projectDir}${result.memberDir ? '\n个人目录  ' + result.memberDir : ''}\nSkill  ${result.skillPath}${result.preservedSkillFiles.length ? '\n已保留本地 Skill 文件  ' + result.preservedSkillFiles.join('、') : ''}\n知识版本  ${snapshot.commit}\n索引  ${snapshot.root}/PROJECT.md`;
     },
   }),
   defineCommand({
@@ -22,9 +23,9 @@ export const projectCommands = [
     format(result) {
       const { snapshot } = result;
       return [
-        `团队仓库  ${result.repo}`,
+        `团队仓库  ${result.repo} / ${result.projectId}`,
         `项目  ${result.projectDir}`,
-        `成员  ${result.memberLogin || '只读接入'}`,
+        `成员  ${result.memberLogin || '接入未完成'}`,
         `知识版本  ${snapshot?.commit ?? '尚未同步'}`,
         snapshot?.stale && '上次同步使用了离线缓存',
       ]
@@ -33,13 +34,28 @@ export const projectCommands = [
     },
   }),
   defineCommand({
-    name: 'wiki init',
+    name: 'wiki projects',
     argument: '<owner/repo>',
-    flags: ['update-cli'],
-    description: '初始化团队仓库或迁移旧版接入说明',
-    run: ({ argument, values }) => core.init(argument, values['update-cli']),
+    description: '列出 Wiki 可绑定的项目',
+    run: ({ argument }) => core.listWikiProjects(argument),
+    format: (rows) => rows.map((p) => p.id + '  ' + p.title).join('\n'),
+  }),
+  defineCommand({
+    name: 'wiki add-project',
+    argument: '<owner/repo>',
+    flags: ['project-id', 'title'],
+    description: '在现有 Wiki 创建项目',
+    run: ({ argument, values }) =>
+      core.addWikiProject(argument, core.projectId(values['project-id']), values.title),
+  }),
+  defineCommand({
+    name: 'wiki init',
+    flags: ['project-id', 'title'],
+    argument: '<owner/repo>',
+    description: '初始化团队 Wiki 仓库',
+    run: ({ argument, values }) => core.init(argument, core.projectId(values['project-id']), values.title),
     format(result) {
-      return `团队知识库已初始化 · ${result.repo}\n\n安装桌面客户端并接入\n${result.desktopPrompt}\n\n仅使用 CLI 接入\n${result.prompt}`;
+      return `团队知识库已初始化 · ${result.repo} / ${result.projectId}\n\n安装桌面客户端并接入\n${result.desktopPrompt}\n\n仅使用 CLI 接入\n${result.prompt}`;
     },
   }),
   defineCommand({
@@ -47,7 +63,7 @@ export const projectCommands = [
     description: '同步正式知识快照',
     run: ({ project }) => core.sync(project),
     format(result) {
-      return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}`;
+      return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo} / ${result.projectId}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}`;
     },
   }),
   defineCommand({

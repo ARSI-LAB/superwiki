@@ -7,12 +7,8 @@ export function hasLabel(item: LabelledItem, label: string) {
 }
 
 export function submissionBranch(ref: string) {
-  const match = /^submissions\/([A-Za-z\d-]+)\/([A-Za-z\d][\w.-]{0,127})$/.exec(ref);
-  return match ? { login: match[1], id: match[2] } : undefined;
-}
-
-export function isMemorySubmission(id: string) {
-  return /^memory-[a-f0-9]{12}-[a-f0-9]{12}$/.test(id);
+  const match = /^submissions\/([A-Za-z\d-]+)\/([a-z0-9][a-z0-9_-]*)\/([A-Za-z\d][\w.-]{0,127})$/.exec(ref);
+  return match ? { login: match[1], projectId: match[2]!, id: match[3]! } : undefined;
 }
 
 export function isSubmissionPull(item: LabelledItem, ref: string, sameRepository: boolean) {

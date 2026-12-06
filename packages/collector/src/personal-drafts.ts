@@ -1,14 +1,14 @@
 import * as core from '@superwiki/core';
 import type { Draft, Preview, Project, Submission, TreeEdit } from '@superwiki/core';
-import { active, ledgerPath, readLedger } from './personal-catalog.js';
+import { active, ledgerPath, readLedger, stageFile } from './personal-catalog.js';
 import { refreshGroup, selectGroup, withLedger } from './personal-store.js';
 import type { Group } from './personal-types.js';
 import { redact } from './privacy.js';
 
 function paths(p: Project, g: Group) {
   return g.conflict
-    ? [core.conflictPath(p.memberLogin!, g.id)]
-    : g.changes.map((c) => core.personalPage(p.memberLogin!, c.name));
+    ? [core.conflictPath(p.projectId, p.memberLogin!, g.id)]
+    : g.changes.map((c) => core.personalPage(p.projectId, p.memberLogin!, c.name));
 }
 function describe(p: Project, g: Group): Draft {
   const dispute = g.conflict;
@@ -48,10 +48,11 @@ async function view(p: Project, g: Group): Promise<Preview> {
   return {
     ...d,
     projectDir: p.projectDir,
+    projectId: p.projectId,
     repo: p.repo,
     changes,
     base: g.base,
-    hash: core.experienceDigest([p.repo, p.memberLogin, g.id, changes, g.conflict]),
+    hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
     pr: {
       title: g.title.slice(0, 230),
       path: changed.join('\n'),
@@ -83,6 +84,42 @@ export async function readDraft(dir: string, file: string) {
     if (body) draft.body = body.toString('utf8');
   }
   return draft;
+}
+export async function trashDraft(
+  dir: string,
+  file: string,
+  previous: string,
+  trash: (path: string) => Promise<void>,
+) {
+  const p = await core.binding(dir);
+  if (!selectGroup(await readLedger(await ledgerPath(p)), file, p.projectDir))
+    return core.trashDraft(dir, file, previous, trash);
+  return withLedger(p, async (ledger, path) => {
+    const group = selectGroup(ledger, file, p.projectDir);
+    if (!group || !active(group) || group.intent) throw Error('这份草稿已变化或正在分享，请刷新待分享列表。');
+    if (group.selected) {
+      const change = group.changes[0];
+      const inbox = await core.local(p, 'members', p.memberLogin!, 'inbox', change.name);
+      const staged = await stageFile(
+        p,
+        group.id + '-' + core.experienceDigest(change.after).slice(0, 12),
+        change.name,
+      );
+      if (file !== group.selected.file || (file !== inbox && file !== staged))
+        throw Error('草稿路径已变化，请刷新待分享列表。');
+      if (file === inbox) await core.trashDraft(dir, file, previous, trash);
+      else {
+        if ((await core.maybeRead(staged))?.toString('utf8') !== previous)
+          throw Error('草稿内容已变化，请刷新后再删除。');
+        await trash(staged);
+      }
+    } else if (describe(p, group).body !== previous) throw Error('改稿已变化，请刷新后再放弃。');
+    group.obsolete = true;
+    for (const [file, entry] of Object.entries(ledger.projections ?? {})) {
+      if (entry.group === group.id && entry.source) delete ledger.projections![file];
+    }
+    await core.writeJson(path, ledger);
+  });
 }
 export async function saveDraft(dir: string, file: string, body: string, previous?: string) {
   const p = await core.binding(dir),
@@ -144,7 +181,15 @@ export async function publish(
     if (!snapshot || snapshot.stale) throw Error('需要最新的团队快照。');
     const mirror = await core.mirror(p);
     if (found.intent && found.intent.base !== snapshot.commit) {
-      const branch = 'submissions/' + p.memberLogin + '/' + found.id + '-' + found.intent.tree.slice(0, 12);
+      const branch =
+        'submissions/' +
+        p.memberLogin +
+        '/' +
+        p.projectId +
+        '/' +
+        found.id +
+        '-' +
+        found.intent.tree.slice(0, 12);
       const remote = await core.git(mirror, ['ls-remote', '--refs', 'origin', 'refs/heads/' + branch]);
       const previous = JSON.parse(
         await core.github(p.repo, [
@@ -171,29 +216,37 @@ export async function publish(
     }
     const g = await refreshGroup(p, l, path, found),
       v = await view(p, g);
-    if ((expected?.hash ?? g.previewHash) !== v.hash || (expected && expected.repo !== p.repo))
+    if (
+      (expected?.hash ?? g.previewHash) !== v.hash ||
+      (expected && (expected.repo !== p.repo || expected.projectId !== p.projectId))
+    )
       throw Error('经验或变更组已变化，请重新预览并确认。');
     const login = (await core.currentLogin()).toLowerCase();
     if (login !== p.memberLogin || v.pr?.login !== login) throw Error('当前 GitHub 账号与成员经验不匹配。');
     if (redact(v.body) !== v.body) throw Error('待分享经验包含敏感内容。');
     if (!g.intent) {
       for (const change of g.changes) {
-        const archive = await core.local(p, 'cache', snapshot.commit, core.personalPage(login, change.name));
+        const archive = await core.local(
+          p,
+          'cache',
+          snapshot.commit,
+          core.personalPage(p.projectId, login, change.name),
+        );
         if (((await core.maybeRead(archive))?.toString('utf8') ?? null) !== change.before)
           throw Error('成员原文在复核时已变化，请重新预览。');
       }
       const edits: TreeEdit[] = g.conflict
         ? [
             {
-              path: core.conflictPath(login, g.id),
+              path: core.conflictPath(p.projectId, login, g.id),
               body: JSON.stringify(g.conflict, null, 2) + '\n',
               mode: '100644',
             },
           ]
         : g.changes.map((c) =>
             c.after === null
-              ? { path: core.personalPage(login, c.name), remove: true }
-              : { path: core.personalPage(login, c.name), mode: '100644', body: c.after },
+              ? { path: core.personalPage(p.projectId, login, c.name), remove: true }
+              : { path: core.personalPage(p.projectId, login, c.name), mode: '100644', body: c.after },
           );
       const tree = await core.writeGitTree(mirror, snapshot.commit, edits);
       g.intent = { base: snapshot.commit, tree, hash: v.hash };
@@ -204,7 +257,7 @@ export async function publish(
     if (intent.hash !== v.hash) throw Error('中断投稿与当前差异不一致。');
     const pr = await core.publishWikiRevision(
       mirror,
-      { repo: p.repo, id: g.id, base: intent.base, tree: intent.tree },
+      { repo: p.repo, projectId: p.projectId, id: g.id, base: intent.base, tree: intent.tree },
       { title: v.pr.title, target: p.repo, description: v.pr.body, login, submission: true },
     );
     const result = {

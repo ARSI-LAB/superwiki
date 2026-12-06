@@ -18,7 +18,7 @@ export function ledgerPath(p: Project) {
     p,
     'state',
     'personal-experience',
-    experienceDigest([p.repo.toLowerCase(), p.memberLogin]).slice(0, 24),
+    experienceDigest([p.repo.toLowerCase(), p.projectId, p.memberLogin]).slice(0, 24),
     'ledger.json',
   );
 }
@@ -48,9 +48,12 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
   const pages = new Map<string, Page>(),
     baseline = new Map<string, string>();
   if (snap) {
-    const archive = await local(p, 'cache', snap.commit, memberInbox(login));
+    const archive = await local(p, 'cache', snap.commit, memberInbox(p.projectId, login));
     for (const name of await files(archive)) {
-      const body = await readFile(await local(p, 'cache', snap.commit, personalPage(login, name)), 'utf8');
+      const body = await readFile(
+        await local(p, 'cache', snap.commit, personalPage(p.projectId, login, name)),
+        'utf8',
+      );
       pages.set(name, { name, id: pageId(name), body, remote: body });
       baseline.set('archive/' + name, experienceDigest(body));
     }
@@ -142,7 +145,7 @@ export function stageFile(p: Project, groupId: string, name: string) {
     p,
     'state',
     'personal-experience',
-    experienceDigest([p.repo.toLowerCase(), p.memberLogin]).slice(0, 24),
+    experienceDigest([p.repo.toLowerCase(), p.projectId, p.memberLogin]).slice(0, 24),
     'staged',
     groupId,
     name,

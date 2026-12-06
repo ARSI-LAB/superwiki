@@ -9,13 +9,13 @@ pnpm dev
 
 `pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新，主进程代码变更后会重新构建并重启 Electron，preload 变更后会重新构建并刷新窗口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
-在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。起始页和项目设置中的「检查本机环境」会显示桌面实际找到的 Git、gh、Codex 的版本、路径，以及 gh 的登录状态。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
+在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。桌面起始页会自动显示 Git、gh 和 Codex 的版本、路径及 gh 登录状态，项目设置中也可手动检查。创建、初始化或加入表单会在提交前列出缺项，修复后可点「重新检查」。普通成员首次接入需要 Git 和已登录的 gh。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
 
 | 命令 | 用途 |
 | --- | --- |
 | `pnpm check` | 构建共享包并运行类型、ESLint 和 Prettier 检查。 |
 | `pnpm format` | 按仓库规则整理 TypeScript、JavaScript 测试和桌面样式。 |
-| `pnpm test:unit` | 测试包和进程的导入边界、知识片段排序、引用核对，可独立运行。 |
+| `pnpm test:unit` | 测试包和进程的导入边界、Agent 分页搜索与阅读、固定版本引用核对，可独立运行。 |
 | `pnpm verify` | 本地完整验证。按工作区依赖顺序构建一次，然后运行静态检查、单元、集成和 Electron 测试；需要图形会话。 |
 | `pnpm test` | 构建 CLI 及其依赖，运行单元和集成测试。在临时 Git 仓库中验证成员接入、离线快照、分享和 Curator 处理流程，GitHub 交互使用测试替身。 |
 | `pnpm test:dev` | 在临时源码副本中触发两次主进程热重启，每次检查真实窗口的首页和 IPC。 |
@@ -49,10 +49,10 @@ SUPERWIKI_TEST_REAL_DREAMING=1 node --test --test-name-pattern='真实 Codex' te
 
 ## Windows 安装与升级验收
 
-在已登录桌面的原生 Windows PowerShell 中，从源码仓库运行以下命令。脚本会以当前源码构建两个版本号不同、测试应用标识相同的 NSIS 包，通过本机 HTTP 更新源验证启动后自动下载、选择「稍后」并退出、再次启动后点击「安装并重启」，以及升级后恢复工作区和快捷方式。旧版是测试用基线，工作台使用独立的测试数据。
+在已登录桌面的原生 Windows PowerShell 中，从源码仓库运行以下命令。脚本会以当前源码构建两个版本号不同、测试应用标识相同的 NSIS 包，通过本机 HTTP 更新源验证下载、安装和自动重启。旧版是测试用基线；工作台使用独立的测试数据。
 
 ```powershell
-$run = Join-Path $env:TEMP ("superwiki-upgrade-" + [guid]::NewGuid().ToString("N"))
+$run = Join-Path $env:TEMP ("swu-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 .\scripts\windows-dist-smoke.ps1 -Root $run -Source (Get-Location).Path
 ```
 
@@ -72,7 +72,7 @@ pnpm --filter superwiki... run build
 pnpm superwiki --help
 ```
 
-CLI 可以在纯终端中使用。接入团队前，在同一发行版内运行 `gh auth status --active --hostname github.com`，确认登录账号。如果 `gh` 无法识别 `--active`，请更新 Linux 版 GitHub CLI。使用知识库问答或助手时，再用 `command -v codex`、`codex --version` 和 `codex login status` 检查 Linux 版 Codex。
+CLI 可以在纯终端中使用。接入团队前，在同一发行版内运行 `gh auth status --active --hostname github.com`，确认登录账号。如果 `gh` 无法识别 `--active`，请更新 Linux 版 GitHub CLI。使用 Agent 助手或自动化时，再用 `command -v codex`、`codex --version` 和 `codex login status` 检查 Linux 版 Codex。
 
 桌面工作台需要 WSLg。在有图形会话的 WSL 终端运行 `pnpm dev`，即可在 Windows 桌面看到工作台。打开项目时选择 Linux 路径，例如 `/home/<用户名>/src/my-project`。如果 Electron 提示缺少共享库，可在仓库根目录运行 `ldd apps/desktop/node_modules/electron/dist/electron | grep 'not found'` 查看缺项。本次验证使用的 Ubuntu 26.04 已有 GTK 3，通过以下命令补齐了 NSS、音频库和中文字体：
 
@@ -90,8 +90,8 @@ sudo apt install libnss3 libasound2t64 fonts-noto-cjk
 
    ```sh
    python3 tests/e2e/prepare-demo.py ./artifacts/team-demo
-   superwiki project join owner/test-wiki --project ./artifacts/team-demo/A
-   superwiki project join owner/test-wiki --project ./artifacts/team-demo/B
+   superwiki project join owner/test-wiki --project-id storefront --project ./artifacts/team-demo/A
+   superwiki project join owner/test-wiki --project-id storefront --project ./artifacts/team-demo/B
    python3 tests/e2e/member-session.py A ./artifacts/team-demo --out ./artifacts/team-demo/session-A
    ```
 
@@ -106,7 +106,7 @@ sudo apt install libnss3 libasound2t64 fonts-noto-cjk
 
 ## 知识整理与问题跟进配置
 
-Curator 默认轮询。桌面「团队知识 → 团队助手」按仓库在本机保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
+Curator 默认轮询。桌面「团队知识 → 团队自动化」按仓库在本机保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
 
 配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
 

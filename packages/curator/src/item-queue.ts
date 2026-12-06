@@ -55,9 +55,9 @@ export function createItemQueue(
       if (!match) continue;
       const number = Number(match[1]);
       if (terminal.has(number) || open.has(number)) continue;
-      const journal = await readJson<{ result?: Result; prepared?: unknown }>(join(dir.items, file));
+      const journal = await readJson<{ result?: Result; archive?: unknown }>(join(dir.items, file));
       if (journal?.result && ['merged', 'closed'].includes(journal.result.status)) terminal.add(number);
-      else if (journal?.prepared || journal?.result) {
+      else if (journal?.archive || journal?.result) {
         observed.delete('submission:' + number);
         enqueue('submission', number);
       }
@@ -81,7 +81,7 @@ export function createItemQueue(
   }
 
   async function drain(status: Status, stopped: () => boolean) {
-    const errors: string[] = [];
+    const errors: { kind: Kind; message: string }[] = [];
     const history = (status.history ??= {});
     while (!stopped() && queue.size) {
       const [key, item] = queue.entries().next().value!;
@@ -102,7 +102,7 @@ export function createItemQueue(
             .slice(0, 60);
         }
       } catch (error) {
-        errors.push(kind + ' #' + number + ': ' + (error as Error).message);
+        errors.push({ kind, message: kind + ' #' + number + ': ' + (error as Error).message });
       }
     }
     return errors;

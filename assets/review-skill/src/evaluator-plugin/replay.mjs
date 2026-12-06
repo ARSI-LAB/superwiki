@@ -208,6 +208,7 @@ export async function withReviewTree(repo, headSha, docs, use, signal) {
     await stripInstructions(root);
     if (docs) {
       const skillRoot = join(root, '.cc-review-mounted-skill');
+      await rm(skillRoot, { recursive: true, force: true });
       await mkdir(skillRoot);
       for (const [path, text] of docs) {
         const dest = join(skillRoot, path);

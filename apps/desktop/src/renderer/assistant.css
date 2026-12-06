@@ -7,7 +7,6 @@
 .assistant-header,
 .assistant-inbox > header,
 .assistant-task-heading,
-.assistant-form-actions,
 .assistant-project,
 .assistant-target,
 .assistant-notice {
@@ -189,17 +188,26 @@
   flex: 1 1 12em;
   max-width: 100%;
 }
-.assistant-fields {
+.assistant-fields,
+.assistant-webhook-fields {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
 }
-.assistant-fields > label {
+.assistant-webhook-fields {
+  width: 100%;
+}
+.assistant-webhook-fields > p,
+.assistant-webhook-fields > .assistant-setting-error {
+  flex-basis: 100%;
+}
+.assistant-fields > label,
+.assistant-webhook-fields > label {
   width: 128px;
   max-width: 100%;
 }
-.assistant-fields > label input {
+.assistant-fields label input:not([type='radio']) {
   width: 100%;
 }
 .assistant-fields label,
@@ -210,6 +218,44 @@
   overflow-wrap: anywhere;
   margin: 0;
   color: var(--muted);
+}
+.assistant-setting-error {
+  display: block;
+  font-size: 13px;
+  color: var(--danger);
+}
+.assistant-repository {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.assistant-repository dd {
+  min-width: 0;
+  margin: 0;
+}
+.assistant-repository a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  color: var(--task-accent);
+  font-weight: 560;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+}
+.assistant-repository a:hover {
+  text-decoration-color: currentColor;
+}
+.assistant-repository svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
 }
 .assistant-inbox > header {
   margin-bottom: 12px;
@@ -287,23 +333,6 @@
 }
 .assistant-task-error p {
   margin-top: 6px;
-}
-@container (width > 670px) {
-  .member-tasks {
-    grid-template-areas:
-      'sync review'
-      'bounty review';
-    grid-template-rows: max-content 1fr;
-  }
-  .member-tasks > [data-task='sync'] {
-    grid-area: sync;
-  }
-  .member-tasks > [data-task='review'] {
-    grid-area: review;
-  }
-  .member-tasks > [data-task='bounty'] {
-    grid-area: bounty;
-  }
 }
 @container (max-width: 670px) {
   .assistant-task-grid {

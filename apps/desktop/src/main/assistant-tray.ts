@@ -3,7 +3,7 @@ import { app, dialog, Menu, nativeImage, Tray, type MenuItemConstructorOptions }
 import { reviewScope, type Settings } from './settings.js';
 import { appIcon } from './app-icon.js';
 import { ensureToolPath } from './environment.js';
-import { findBinding } from '@superwiki/core';
+import { findBinding, withProjectSelection } from '@superwiki/core';
 import {
   configureMember,
   memberStatus,
@@ -26,7 +26,7 @@ function assistantTrayImage() {
   return image;
 }
 
-type Team = { repo: string; dirs: string[] };
+type Team = { repo: string; projectId: string; dirs: string[] };
 
 export function assistantTray(settings: () => Settings, open: () => Promise<void>) {
   let tray: Tray | undefined;
@@ -39,12 +39,13 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
   function action(team: Team, fn: () => Promise<unknown>) {
     return async () => {
       try {
-        if (!settings().teams.some((t) => t.repo === team.repo)) throw Error('该 Wiki 已从工作台移除');
+        if (!settings().teams.some((t) => t.repo === team.repo && t.projectId === team.projectId))
+          throw Error('该 Wiki 已从工作台移除');
         await ensureToolPath();
         await fn();
       } catch (error) {
         signature = '';
-        dialog.showErrorBox('助手操作失败', String(error));
+        dialog.showErrorBox('自动化操作失败', String(error));
       } finally {
         await refresh();
       }
@@ -53,13 +54,18 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
   async function update() {
     const rows = await Promise.all(
       settings().teams.map(async (team) => {
-        const state = await curatorStatus(team.repo);
+        const state = await curatorStatus(team.repo, team);
         const members = (
           await Promise.all(
             team.dirs.map(async (dir) => {
               try {
                 const binding = await findBinding(dir);
-                if (!binding?.memberLogin || binding.repo !== team.repo) return;
+                if (
+                  !binding?.memberLogin ||
+                  binding.repo !== team.repo ||
+                  binding.projectId !== team.projectId
+                )
+                  return;
                 return { dir, enabled: (await memberStatus(dir)).config.enabled };
               } catch {
                 return;
@@ -91,10 +97,10 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
       tray.on('click', () => void open());
       if (process.platform === 'darwin') tray.on('right-click', () => tray?.popUpContextMenu(contextMenu));
     }
-    tray.setToolTip('SuperWiki 助手');
+    tray.setToolTip('SuperWiki 自动化');
     const menu: MenuItemConstructorOptions[] = [{ label: '打开 SuperWiki', click: () => void open() }];
     for (const { team, members, running, stopping, once, tasks } of rows) {
-      menu.push({ type: 'separator' }, { label: team.repo, enabled: false });
+      menu.push({ type: 'separator' }, { label: team.repo + ' / ' + team.projectId, enabled: false });
       for (const { dir, enabled } of members) {
         const folder = basename(dir);
         const suffix =
@@ -102,31 +108,31 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
             ? ' · ' + (members.filter((m) => basename(m.dir) === folder).length > 1 ? dir : folder)
             : '';
         menu.push({
-          label: '个人助手' + suffix,
+          label: '个人自动化' + suffix,
           type: 'checkbox',
           checked: enabled,
           toolTip: dir,
           click: action(team, async () => {
             if (
               !settings()
-                .teams.find((t) => t.repo === team.repo)
+                .teams.find((t) => t.repo === team.repo && t.projectId === team.projectId)
                 ?.dirs.includes(dir) ||
               (await findBinding(dir))?.repo !== team.repo
             )
               throw Error('本地目录的绑定已更改');
-            await configureMember(dir, !enabled);
+            await withProjectSelection({ ...team, dir }, () => configureMember(dir, !enabled));
           }),
         });
       }
       menu.push({
-        label: '团队助手 · ' + (stopping ? '正在停止' : running ? '运行中' : '已关闭'),
+        label: '团队自动化 · ' + (stopping ? '正在停止' : running ? '运行中' : '已关闭'),
         submenu: [
           {
-            label: running ? '关闭团队助手' : '开启团队助手',
+            label: running ? '关闭团队自动化' : '开启团队自动化',
             enabled: !stopping && !once && (running || Object.values(tasks).some(Boolean)),
             click: action(team, async () => {
-              if (running) await controlCurator(team.repo, 'stop');
-              else await startCurator(team.repo);
+              if (running) await controlCurator(team.repo, 'stop', team);
+              else await startCurator(team.repo, team);
             }),
           },
           { type: 'separator' },
@@ -142,7 +148,12 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
                     : '自动跟进提问',
             checked: tasks[kind],
             click: action(team, async () => {
-              await setCuratorTask(team.repo, kind, !tasks[kind], reviewScope(settings(), team.repo));
+              await setCuratorTask(
+                team.repo,
+                kind,
+                !tasks[kind],
+                reviewScope(settings(), team.repo, team.projectId),
+              );
             }),
           })),
         ],

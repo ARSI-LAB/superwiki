@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { findBinding, syncCodexMemory, locked, writeJson } from '@superwiki/core';
+import { withProjectSelection, findBinding, locked, writeJson } from '@superwiki/core';
 import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
 import { webhook } from './webhook.js';
@@ -12,8 +12,7 @@ import { launchMemberWorker } from './member-process.js';
 import {
   memberPaths,
   configAt,
-  scheduledSlot,
-  scheduleFor,
+  reviewSlot,
   active,
   exists,
   workerPaths,
@@ -24,14 +23,17 @@ import {
   type MemberConfig,
 } from './member-state.js';
 
-export async function runMember(project: string, task: Task, once = false) {
+export async function runMember(project: string, task: Task, once = false, expectedProjectId?: string) {
   const p = await memberPaths(project);
+  if (expectedProjectId && p.project.projectId !== expectedProjectId) throw Error('本地目录已切换项目。');
   const config = await configAt(p);
   if (!tasks.includes(task) || (!once && !active(config, task))) return;
   const lease = await acquire(workerPaths(p, task).lock, once ? 'once' : 'resident');
   if (!lease) return;
   try {
-    await runOwnedMember(p, task, config, lease, once);
+    await withProjectSelection({ ...p.project, dir: p.project.projectDir }, () =>
+      runOwnedMember(p, task, config, lease, once),
+    );
   } finally {
     await lease.release();
   }
@@ -51,7 +53,11 @@ async function runOwnedMember(
   const worker = workerPaths(p, task);
   async function verifyBinding() {
     const bound = await findBinding(p.project.projectDir);
-    if (bound?.repo !== p.project.repo || bound.memberLogin !== config.login)
+    if (
+      bound?.repo !== p.project.repo ||
+      bound.projectId !== p.project.projectId ||
+      bound.memberLogin !== config.login
+    )
       throw Error('项目绑定已变化，请重新开启助手。');
   }
   const progress = await taskProgress(p, task);
@@ -101,30 +107,25 @@ async function runOwnedMember(
       const requestFile = worker.request;
       const manual = once || (await exists(requestFile));
       try {
-        if (task !== 'scan') {
-          const slot = scheduledSlot(config, task, now);
-          progress.nextRun = once ? undefined : scheduledSlot(config, task, now, true);
-          const since = scheduleFor(config, task).since;
-          const due = slot && since && slot > (progress.lastRun ?? '') && slot >= since;
+        if (task === 'review') {
+          const slot = reviewSlot(config, now);
+          progress.nextRun = once ? undefined : reviewSlot(config, now, true);
+          const due = slot && slot > (progress.lastRun ?? '') && slot >= config.enabledAt;
           if (manual || (due && now.getTime() >= retryAt)) {
-            progress.activity = task === 'sync' ? '正在同步个人记忆' : '正在整理项目经验';
+            progress.activity = '正在整理项目经验';
             await persist();
             await rm(requestFile, { force: true });
             await verifyBinding();
-            if (task === 'sync') {
-              progress.result = await syncCodexMemory(p.project.projectDir, controller.signal);
-            } else {
-              const since = progress.lastRun ?? new Date(now.getTime() - 7 * 86400_000).toISOString();
-              const sessions = await collectRecentSessions(p.project.projectDir, since, controller.signal);
-              const count = sessions.filter((s) => s.status === 'created' || s.status === 'updated').length;
-              progress.result = count
-                ? '已准备 ' + count + ' 份经验草稿'
-                : sessions.some((s) => s.status === 'empty')
-                  ? '没有新的可分享经验'
-                  : '会话资料无变化，已跳过整理';
-              const sharing = await sharePending(p, controller.signal);
-              if (sharing) progress.result += ' · ' + sharing;
-            }
+            const since = progress.lastRun ?? new Date(now.getTime() - 7 * 86400_000).toISOString();
+            const sessions = await collectRecentSessions(p.project.projectDir, since, controller.signal);
+            const count = sessions.filter((s) => s.status === 'created' || s.status === 'updated').length;
+            progress.result = count
+              ? '已准备 ' + count + ' 份经验草稿'
+              : sessions.some((s) => s.status === 'empty')
+                ? '没有新的可分享经验'
+                : '会话资料无变化，已跳过整理';
+            const sharing = await sharePending(p, controller.signal);
+            if (sharing) progress.result += ' · ' + sharing;
             progress.lastRun = now.toISOString();
             progress.error = undefined;
           }

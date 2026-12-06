@@ -34,7 +34,11 @@ function citation(c: Candidate, ref: string, docs: Page[], p: Project, base: str
   const commit = revision && /^[a-f0-9]{40}$/.test(revision) ? revision : base;
   return commit &&
     ((revision && /^[a-f0-9]{40}$/.test(revision)) || (d.remote !== null && d.body === d.remote))
-    ? '[' + d.name + '](' + repositoryFileUrl(p.repo, commit, personalPage(p.memberLogin!, d.name)) + ')'
+    ? '[' +
+        d.name +
+        '](' +
+        repositoryFileUrl(p.repo, commit, personalPage(p.projectId, p.memberLogin!, d.name)) +
+        ')'
     : d.name + '（本地版本 ' + experienceDigest(d.body).slice(0, 12) + '）';
 }
 function withSources(body: string, old: string, sources: string[], candidate: Candidate) {
@@ -160,6 +164,7 @@ async function plan(
     ]);
     if (ledger.groups[conflictId]?.published) continue;
     const conflict = checkConflict(
+      p.projectId,
       {
         id: conflictId,
         login,
@@ -168,7 +173,7 @@ async function plan(
         observations: dispute.observations,
         options: dispute.options,
         sources: dispute.evidence.map(cite),
-        targets: dispute.targets.map((ref) => personalPage(login, names.get(ref)!)),
+        targets: dispute.targets.map((ref) => personalPage(p.projectId, login, names.get(ref)!)),
       },
       login,
       conflictId,
@@ -206,7 +211,11 @@ export async function adjudicate(
   const { decision, queries, sources } = await decide(p, c, pages, view.base, ledger, signal);
   const { groups, related } = await plan(p, c, ledger, view, pages, decision);
   const bindingNow = await binding(p.projectDir);
-  if (bindingNow.repo !== p.repo || bindingNow.memberLogin !== p.memberLogin)
+  if (
+    bindingNow.repo !== p.repo ||
+    bindingNow.projectId !== p.projectId ||
+    bindingNow.memberLogin !== p.memberLogin
+  )
     throw Error('成员或 Wiki 绑定已更改。');
   if ((await catalog(p, ledger)).fingerprint !== view.fingerprint)
     throw Error('调查期间个人经验发生了变化，请重试；候选已保存。');

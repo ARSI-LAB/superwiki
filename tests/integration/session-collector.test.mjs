@@ -32,17 +32,18 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     await mkdir(cwd);
     await exec('git', ['init', '-q'], { cwd });
   }
-  const state = path.join(project, '.superwiki');
+  const binding = path.join(project, '.superwiki');
+  const state = path.join(binding, 'projects/example/test-wiki/storefront');
   await exec('git', ['remote', 'add', 'origin', 'git@github.com:example/source-code.git'], { cwd: project });
-  await mkdir(state);
+  await mkdir(binding);
   await writeFile(
-    path.join(state, 'config.json'),
-    JSON.stringify({ formatVersion: 1, repo: 'example/test-wiki', memberLogin: 'member' }),
+    path.join(binding, 'config.json'),
+    JSON.stringify({ projectId: 'storefront', repo: 'example/test-wiki', memberLogin: 'member' }),
   );
   await mkdir(path.join(elsewhere, '.superwiki'));
   await writeFile(
     path.join(elsewhere, '.superwiki', 'config.json'),
-    JSON.stringify({ formatVersion: 1, repo: 'example/other-wiki', memberLogin: 'other' }),
+    JSON.stringify({ projectId: 'storefront', repo: 'example/other-wiki', memberLogin: 'other' }),
   );
   const model = await collectorService(t),
     env = {
@@ -155,7 +156,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   await appendFile(file, jsonl([output('retest', 'new evidence 3')]));
   model.responses.push({ ...exampleExperience, rollout_summary: '# 第三次复测\n\n增补结论。' });
   const progressKey = createHash('sha256')
-    .update(JSON.stringify(['example/test-wiki', 'member', 'real-thread']))
+    .update(JSON.stringify(['example/test-wiki', 'storefront', 'member', 'real-thread']))
     .digest('hex');
   const progressPath = path.join(state, 'state', 'collector', progressKey + '.json');
   model.managerResponses.push(503);
@@ -205,13 +206,13 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
 
   // 分享后，新证据补回同一份已归档的成员经验。
   const commit = 'a'.repeat(40),
-    archived = 'wiki/members/member/inbox/' + path.basename(supplement.draftPath);
+    archived = 'storefront/members/inbox/member/' + path.basename(supplement.draftPath);
   const archive = path.join(state, 'cache', commit, archived);
   await mkdir(path.dirname(archive), { recursive: true });
   await writeFile(archive, generated);
   await writeFile(
     path.join(state, 'state', 'current.json'),
-    JSON.stringify({ repo: 'example/test-wiki', commit }),
+    JSON.stringify({ repo: 'example/test-wiki', projectId: 'storefront', commit }),
   );
   await appendFile(file, jsonl([output('fourth', 'more evidence')]));
   model.responses.push({ ...exampleExperience, rollout_summary: '# 第四次复测\n\n已归档的结论得到补充。' });

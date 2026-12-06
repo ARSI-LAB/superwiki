@@ -1,12 +1,15 @@
 import { useRef, useState } from 'react';
+import { createPath, useLocation, useNavigate } from 'react-router-dom';
 import type { ProjectSelection } from '../shared';
 import { Icon } from './Icon';
 import { api, base } from './model';
 import { Button } from './ui';
 import { useWorkbench } from './workbench';
 
-export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
-  const { home, go, run, busy } = useWorkbench();
+function ProjectChoices({ dismiss }: { dismiss: () => void }) {
+  const { home, run, busy } = useWorkbench();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [unavailable, setUnavailable] = useState<ProjectSelection | null>(null);
   const names = new Set<string>();
   const duplicateNames = new Set<string>();
@@ -19,11 +22,14 @@ export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
   }
   return (
     <>
-      {home.teams.map(({ repo, dirs }) => (
-        <section key={repo} aria-label={repo}>
+      {home.teams.map(({ repo, projectId, title, dirs }) => (
+        <section key={repo + '/' + projectId} aria-label={repo + ' / ' + title}>
           <div className="choices">
             {(dirs.length ? dirs : [null]).map((dir) => {
-              const current = home.team?.repo === repo && (home.project?.dir ?? null) === dir;
+              const current =
+                home.team?.repo === repo &&
+                home.team.projectId === projectId &&
+                (home.project?.dir ?? null) === dir;
               return (
                 <button
                   key={dir ?? repo}
@@ -33,21 +39,21 @@ export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
                   ref={(button) => {
                     // Chromium reads the native attribute when opening a popover.
                     // React's autoFocus only requests focus when the button mounts.
-                    button?.toggleAttribute('autofocus', Boolean(dismiss && current));
+                    button?.toggleAttribute('autofocus', current);
                   }}
                   title={dir ?? undefined}
                   aria-current={current || undefined}
                   onClick={() => {
-                    if (current && dismiss) {
+                    if (current) {
                       dismiss();
                       return;
                     }
                     run(async () => {
                       try {
-                        await api.switchProject({ repo, dir });
+                        await api.switchProject({ repo, projectId, dir });
                         window.location.reload();
                       } catch (error) {
-                        setUnavailable({ repo, dir });
+                        setUnavailable({ repo, projectId, dir });
                         throw error;
                       }
                     });
@@ -55,12 +61,11 @@ export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
                 >
                   <Icon name={dir ? 'folder' : 'book'} />
                   <span>
-                    <strong>{dir ? base(dir) : repo}</strong>
-                    <small>{dir ? '团队 Wiki · ' + repo : '尚未接入本地项目'}</small>
+                    <strong>{title}</strong>
+                    <small>{dir ? base(dir) + ' · ' + repo : repo}</small>
                     {dir && duplicateNames.has(base(dir)) && <small>{home.parentLabels[dir]}</small>}
                   </span>
-                  {current &&
-                    (dismiss ? <Icon name="check" /> : <small className="current-project">当前</small>)}
+                  {current && <Icon name="check" />}
                 </button>
               );
             })}
@@ -82,12 +87,20 @@ export function ProjectChoices({ dismiss }: { dismiss?: () => void }) {
           </Button>
         </div>
       )}
-      <div className="project-actions actions">
-        <Button kind={dismiss ? 'link' : 'primary'} icon="plus" action={() => go('/welcome')}>
-          添加项目
-        </Button>
-        {!dismiss && home.team && <Button action={() => go('/')}>返回当前项目</Button>}
-      </div>
+      {location.pathname !== '/welcome' && (
+        <div className="project-actions actions">
+          <Button
+            kind="link"
+            icon="plus"
+            disabled={busy}
+            action={() =>
+              run(async () => navigate('/welcome', { state: { returnTo: createPath(location) } }))
+            }
+          >
+            添加项目
+          </Button>
+        </div>
+      )}
     </>
   );
 }
@@ -96,7 +109,7 @@ export function ProjectSwitcher() {
   const { home, busy } = useWorkbench();
   const popup = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const name = home.project ? base(home.project.dir) : (home.team?.repo ?? '团队知识库');
+  const name = home.team?.title ?? '打开已有项目';
   return (
     <div className="project-switch" role="group" aria-label="当前项目">
       <button

@@ -104,13 +104,15 @@ def main():
     sync_command = re.compile(r"\bsuperwiki(?:\.cmd)?\s+wiki\s+sync\b", re.IGNORECASE)
     assert any(event.get("exit_code") == 0 and sync_command.search(event["command"])
                for event in commands), "未观察到成功的主动同步"
-    snapshot = read_json(project / ".superwiki/state/current.json")
-    drafts = [f.name for f in (project / ".superwiki/drafts").glob("*.md")]
+    binding = read_json(project / ".superwiki/config.json")
+    local = project / ".superwiki/projects" / binding["repo"].lower() / binding["projectId"]
+    snapshot = read_json(local / "state/current.json")
+    drafts = [f.name for f in (local / "drafts").glob("*.md")]
     if args.role == "A":
         assert drafts, "未观察到成员 A 自动留下草稿"
     else:
         response = (out / "final.txt").read_text(encoding="utf-8")
-        prefix = 'https://github.com/' + snapshot["repo"] + '/blob/' + snapshot["commit"] + '/wiki/'
+        prefix = 'https://github.com/' + snapshot["repo"] + '/blob/' + snapshot["commit"] + '/' + binding['projectId'] + '/'
         paths = [unquote(link) for link in re.findall(re.escape(prefix) + r'([^\s)<>]+\.md)', response)]
         root = Path(snapshot["root"])
         entries = {p.relative_to(root).as_posix() for p in root.rglob("*.md") if p.name != "index.md"}

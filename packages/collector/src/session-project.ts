@@ -72,6 +72,7 @@ export class SessionProjects {
       const result = await this.get(meta);
       return result.project.projectDir === this.expected?.projectDir &&
         result.project.repo === this.expected.repo &&
+        result.project.projectId === this.expected.projectId &&
         result.project.memberLogin === this.expected.memberLogin
         ? result
         : null;
@@ -82,10 +83,11 @@ export class SessionProjects {
     }
   }
   private async match(project: Project, bound: string | null, remote: string | null, local: boolean) {
-    let rules = this.rules.get(project.projectDir);
+    const bindingKey = JSON.stringify([project.projectDir, project.repo, project.projectId]);
+    let rules = this.rules.get(bindingKey);
     if (!rules) {
       rules = boundRepositoryDirectories(project);
-      this.rules.set(project.projectDir, rules);
+      this.rules.set(bindingKey, rules);
     }
     const dirs = await rules;
     const source = await this.repos.lookup(remote);
@@ -115,7 +117,9 @@ export class SessionProjects {
     }
     if (!matches.length) return null;
     const bindings = new Set(
-      matches.map(({ route: { project: p } }) => JSON.stringify([p.repo.toLowerCase(), p.memberLogin])),
+      matches.map(({ route: { project: p } }) =>
+        JSON.stringify([p.repo.toLowerCase(), p.projectId, p.memberLogin]),
+      ),
     );
     const exact = matches.filter((m) => m.exact);
     const choices = exact.length ? exact : matches;
@@ -142,7 +146,7 @@ export class SessionProjects {
       project,
       'state',
       'fork-bindings',
-      experienceDigest([remote, project.repo.toLowerCase(), codeProject?.id]) + '.json',
+      experienceDigest([remote, project.repo.toLowerCase(), project.projectId, codeProject?.id]) + '.json',
     );
     const saved = await readJson<string>(file);
     if (!project.memberLogin || (login ?? saved)?.toLowerCase() !== project.memberLogin.toLowerCase())

@@ -42,6 +42,7 @@ async function session<T>(
       ) {
         s = {
           repo: project.repo,
+          projectId: project.projectId,
           id: randomUUID(),
           base: snapshot.commit,
           tree: await git(dir, ['rev-parse', snapshot.commit + '^{tree}']),
@@ -60,8 +61,8 @@ async function session<T>(
   });
 }
 
-async function filesAt(dir: string, tree: string): Promise<EditorFile[]> {
-  const raw = await gitBytes(dir, ['ls-tree', '-rz', tree]);
+async function filesAt(dir: string, tree: string, id: string): Promise<EditorFile[]> {
+  const raw = await gitBytes(dir, ['ls-tree', '-rz', tree, '--', id]);
   return raw
     .toString()
     .split('\0')
@@ -73,7 +74,8 @@ async function filesAt(dir: string, tree: string): Promise<EditorFile[]> {
     });
 }
 function verify(s: Session, revision: string) {
-  if (revision !== s.base + ':' + s.tree) throw Error('工作区已更新，请先复制当前编辑，再重新打开工作区。');
+  if (revision !== s.projectId + ':' + s.base + ':' + s.tree)
+    throw Error('工作区已更新，请先复制当前编辑，再重新打开工作区。');
 }
 function validPath(path: string) {
   if (
@@ -85,7 +87,10 @@ function validPath(path: string) {
   }
 }
 async function view(dir: string, s: Session) {
-  const [files, baseFiles] = await Promise.all([filesAt(dir, s.tree), filesAt(dir, s.base)]);
+  const [files, baseFiles] = await Promise.all([
+    filesAt(dir, s.tree, s.projectId),
+    filesAt(dir, s.base, s.projectId),
+  ]);
   const originals = new Map(baseFiles.map((f) => [f.path, f]));
   const entries = files.map((f) => {
     const original = originals.get(f.path);
@@ -97,8 +102,9 @@ async function view(dir: string, s: Session) {
     files: entries,
     changes: entries.filter((f) => f.change).length + originals.size,
     repo: s.repo,
+    projectId: s.projectId,
     base: s.base,
-    revision: s.base + ':' + s.tree,
+    revision: s.projectId + ':' + s.base + ':' + s.tree,
     receipt: s.receipt,
   };
 }
@@ -108,7 +114,7 @@ export function wikiEditor(projectDir: string) {
 export function wikiFile(projectDir: string, revision: string, path: string) {
   return session(projectDir, async (dir, s) => {
     verify(s, revision);
-    const file = (await filesAt(dir, s.tree)).find((f) => f.path === path);
+    const file = (await filesAt(dir, s.tree, s.projectId)).find((f) => f.path === path);
     if (!file) throw Error('此文件已移动或删除，请从工作区选择文件。');
     if (!['100644', '100755'].includes(file.mode)) return { text: null };
     // The shared Git command transport can return at most 64 MiB.
@@ -122,11 +128,13 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
   return session(projectDir, async (dir, s, persist) => {
     verify(s, revision);
     validPath(change.path);
-    const files = await filesAt(dir, s.tree);
+    const files = await filesAt(dir, s.tree, s.projectId);
     const source = files.find((f) => f.path === change.path);
     if (!source && change.kind !== 'save') throw Error('文件不存在。');
     const target = change.kind === 'move' ? change.destination : change.path;
     validPath(target);
+    if (![target, change.path].every((p) => p.startsWith(s.projectId + '/')))
+      throw Error('只能编辑当前项目。');
     if ([target, change.path].some(isMemberInbox))
       throw Error('成员 inbox 保存原始材料，请通过待分享提交补充。');
     if (
@@ -138,13 +146,12 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
       )
     )
       throw Error('目标路径已被占用。');
-    if (change.kind !== 'remove' && target.startsWith('wiki/')) {
+    if (change.kind !== 'remove') {
       const keys = new Map<string, string>();
       // Compare the new name against the remaining paths, including directory prefixes.
       if (target !== source?.path) {
         for (const file of files) {
-          if (file.path !== source?.path && file.path.startsWith('wiki/') && !isMemberInbox(file.path))
-            checkWikiPath(file.path, keys);
+          if (file.path !== source?.path && !isMemberInbox(file.path)) checkWikiPath(file.path, keys);
         }
       }
       checkWikiPath(target, keys);
@@ -182,7 +189,11 @@ export function wikiDiff(projectDir: string, revision: string) {
 
 export function publishWikiEdit(projectDir: string, revision: string, title: string, pushRepo: string) {
   return session(projectDir, async (dir, s, persist) => {
-    if (s.receipt && revision === s.receipt.base + ':' + s.receipt.tree && revision !== s.base + ':' + s.tree)
+    if (
+      s.receipt &&
+      revision === s.projectId + ':' + s.receipt.base + ':' + s.receipt.tree &&
+      revision !== s.projectId + ':' + s.base + ':' + s.tree
+    )
       return s.receipt;
     verify(s, revision);
     const original = await git(dir, ['rev-parse', s.base + '^{tree}']);

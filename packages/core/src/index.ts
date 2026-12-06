@@ -1,11 +1,11 @@
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
 export { SuperWikiError } from './errors.js';
-export { hasLabel, isMemorySubmission, submissionBranch, isSubmissionPull } from './github-items.js';
+export { hasLabel, submissionBranch, isSubmissionPull } from './github-items.js';
 export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
-export { isMemberInbox, memberInbox, codexMemoryEntry, validWikiSegment } from './wiki-format.js';
+export { isMemberInbox, memberInbox, projectId, validWikiSegment } from './wiki-format.js';
 export {
   assetsRoot,
   command,
@@ -19,23 +19,29 @@ export {
 } from './adapters.js';
 export {
   init,
+  inspectDirectory,
+  listWikiProjects,
+  addWikiProject,
   createWiki,
+  wikiFromCheckout,
   join,
   projectPrompt,
   publishedPrompt,
   memberPromptFromCache,
 } from './workspace.js';
 export { sync, listKnowledge, listTeamKnowledge, getProject } from './knowledge.js';
-export { checkWikiPath, checkWikiFormat, readWikiTree, InvalidWikiTree } from './wiki-tree.js';
+export { checkWikiPath, readWikiTree, InvalidWikiTree } from './wiki-tree.js';
+export { readWikiFormat, previewWikiFormat, publishWikiFormat } from './wiki-format-edit.js';
 export {
   createAssistantDraft,
   listDrafts,
   readDraft,
   saveDraft,
+  trashDraft,
   preview,
   previewForPublish,
 } from './drafts.js';
-export { readProjectMemory, syncCodexMemory } from './codex-memory.js';
+export { readProjectMemory } from './codex-memory.js';
 export {
   experienceDigest,
   experienceBranch,
@@ -60,7 +66,17 @@ export {
   type TeamQuestion,
 } from './activity.js';
 export type { Snapshot } from './knowledge.js';
-export { binding, findBinding, local, locked, readJson, sha, writeJson, type Project } from './local.js';
+export {
+  withProjectSelection,
+  binding,
+  findBinding,
+  local,
+  locked,
+  readJson,
+  sha,
+  writeJson,
+  type Project,
+} from './local.js';
 export { gitRemoteId, knownProjectLocations, projectRemote } from './project-locations.js';
 export {
   CodeRepositories,

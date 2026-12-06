@@ -111,8 +111,8 @@ async function opinions(
   }
   return result;
 }
-async function humanFeedback(repo: string, d: ExperienceConflict, pr: number) {
-  const host = makeHost(repo);
+async function humanFeedback(repo: string, projectId: string, d: ExperienceConflict, pr: number) {
+  const host = makeHost(repo, projectId);
   type Review = Comment & { html_url: string; state?: string; submitted_at?: string };
   async function rows(kind: string): Promise<Review[]> {
     const pages: Review[][] = JSON.parse(
@@ -172,30 +172,35 @@ async function at(dir: string, ref: string, path: string) {
 }
 export async function reconcileConflicts(
   repo: string,
+  projectId: string,
   dir: string,
   base: string,
   meta: Meta,
   decide = investigate,
 ) {
-  const paths = (await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', 'curator/conflicts']))
+  const paths = (
+    await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', projectId + '/curator/conflicts'])
+  )
     .split('\0')
     .filter(Boolean);
   const results: { id: string; url: string; status: string }[] = [];
   for (const path of paths) {
-    const match = /^curator\/conflicts\/([a-z\d-]+)\/(pc-[\da-f]{24})\.json$/.exec(path);
+    const match = /^curator\/conflicts\/([a-z\d-]+)\/(pc-[\da-f]{24})\.json$/.exec(
+      path.slice(projectId.length + 1),
+    );
     if (!match) continue;
     const [, login, id] = match,
-      dispute = checkConflict(JSON.parse(await at(dir, base, path)), login, id);
-    const branch = 'decisions/' + login + '/' + id,
+      dispute = checkConflict(projectId, JSON.parse(await at(dir, base, path)), login, id);
+    const branch = 'decisions/' + projectId + '/' + login + '/' + id,
       ref = 'refs/heads/' + branch,
-      doc = 'curator/decisions/' + login + '/' + id + '.md';
+      doc = projectId + '/curator/decisions/' + login + '/' + id + '.md';
     const pr = await pull(repo, branch, meta.default_branch);
     if (pr && pr.state !== 'OPEN') {
       results.push({ id, url: pr.url, status: pr.state });
       continue;
     }
-    const host = makeHost(repo),
-      feedback = pr ? await humanFeedback(repo, dispute, pr.number) : [];
+    const host = makeHost(repo, projectId),
+      feedback = pr ? await humanFeedback(repo, projectId, dispute, pr.number) : [];
     const head = (await git(dir, ['ls-remote', '--refs', meta.clone_url, ref])).split('\t')[0];
     let priorVersion = '',
       priorStatus = '';
@@ -210,19 +215,21 @@ export async function reconcileConflicts(
     }
     const targets = dispute.targets.length
       ? dispute.targets
-      : [personalPage(login, 'decision-' + id + '.md')];
-    const inspectedTree = await git(dir, ['ls-tree', base, '--', path, 'wiki', 'curator/decisions']);
+      : [personalPage(projectId, login, 'decision-' + id + '.md')];
+    const inspectedTree = await git(dir, ['ls-tree', base, '--', projectId, 'format.md']);
     const version = experienceDigest(['decision-note-v2', inspectedTree, feedback]);
     let status = priorStatus,
       content = '';
     const sourceCommit = await git(dir, ['log', '-1', '--format=%H', base, '--', path]);
-    const source = repositoryFileUrl(repo, sourceCommit, conflictPath(login, id));
+    const source = repositoryFileUrl(repo, sourceCommit, conflictPath(projectId, login, id));
     if (priorVersion !== version) {
-      const wiki = await wikiAt(dir, base, dispute.question + ' ' + targets.join(' '));
+      const wiki = await wikiAt(dir, base, projectId, dispute.question + ' ' + targets.join(' '));
       const targetText: Record<string, string> = {};
       for (const t of targets)
         targetText[t] = (await git(dir, ['ls-tree', base, '--', t])) ? await at(dir, base, t) : '';
-      const history = (await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', 'curator/decisions']))
+      const history = (
+        await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', projectId + '/curator/decisions'])
+      )
         .split('\0')
         .filter(Boolean);
       const earlier = [];
@@ -259,7 +266,7 @@ export async function reconcileConflicts(
       for (const edit of f.edits) {
         if (
           !targets.includes(edit.path) ||
-          personalPage(login, posix.basename(edit.path)) !== edit.path ||
+          personalPage(projectId, login, posix.basename(edit.path)) !== edit.path ||
           !edit.body?.trim()
         )
           throw Error('裁决超出成员经验范围。');
@@ -284,7 +291,7 @@ export async function reconcileConflicts(
           login: await host.login(),
         });
       if (pr) {
-        const latest = await humanFeedback(repo, dispute, pr.number);
+        const latest = await humanFeedback(repo, projectId, dispute, pr.number);
         if (experienceDigest(latest) !== experienceDigest(feedback)) throw Error('PR 有新回复，请重新处理。');
       }
       const remoteBase = (
@@ -341,12 +348,19 @@ export async function reconcileConflicts(
   return results;
 }
 
-export async function reviewExperienceConflicts(repo: string, opts: Options = {}) {
+export async function reviewExperienceConflicts(repo: string, opts: Options) {
+  const { projectId } = opts;
   const paths = await ensureState(repo, opts),
     dir = join(paths.root, 'conflict-git');
   return locked(join(paths.root, 'conflicts.lock'), async () => {
-    const meta = await makeHost(repo).meta();
-    const results = await reconcileConflicts(repo, dir, await checkout(dir, meta), meta);
+    const meta = await makeHost(repo, projectId).meta();
+    const results = await reconcileConflicts(
+      repo,
+      projectId,
+      dir,
+      await checkout(dir, meta, projectId),
+      meta,
+    );
     if (results.length)
       await storeJson(join(paths.root, 'experience-conflicts.json'), {
         repo,

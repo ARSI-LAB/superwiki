@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { appendFile, cp, mkdir, readFile, readdir } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile } from 'node:fs/promises';
 import { dirname, join as pathJoin, resolve } from 'node:path';
 import {
   assetsRoot,
@@ -8,14 +7,14 @@ import {
   currentLogin,
   defaultHead,
   git,
-  gitBytes,
   github,
   memberPrompt,
   repoSlug,
   repoURL,
 } from './adapters.js';
 import { cached, syncBound } from './knowledge.js';
-import { readSnapshotTree } from './wiki-tree.js';
+import { projectId } from './wiki-format.js';
+import { wikiProjectsAt, readWikiTree } from './wiki-tree.js';
 import {
   atomicWrite,
   binding,
@@ -24,15 +23,18 @@ import {
   locked,
   maybeRead,
   projectRoot,
+  readBinding,
   readJson,
   scratch,
   skillRelative,
   writeJson,
+  writeNewFile,
   type Project,
 } from './local.js';
 
-import { desktopPrompt, onboardingOptions } from './onboarding.js';
+import { desktopPrompt, onboardingOptions, wikiFromRemote } from './onboarding.js';
 import { prepareMember } from './member-profile.js';
+import { inspectMemberSkill, installMemberSkill } from './member-skill.js';
 import { rememberProjectLocation } from './project-locations.js';
 
 const labels = [
@@ -41,34 +43,22 @@ const labels = [
   ['superwiki-review', 'C07923', '需要审阅的知识变更'],
 ];
 
-function onboardingBlock(readme: string) {
+function onboardingPrompt(readme: string) {
   const heading = /^## 开始使用[ \t]*\r?$/m.exec(readme);
-  if (!heading) return null;
+  if (!heading) return;
   const start = heading.index + heading[0].length;
   const section = readme.slice(start).split(/^## /m, 1)[0]!;
   const fence = /^`{3}text\r?\n([\s\S]*?)\r?\n`{3}(?=\r?$)/gm;
-  const first = fence.exec(section);
-  if (!first) return null;
-  const desktopHeading = '### 安装桌面客户端并接入';
-  const before = section.slice(0, first.index).trimEnd();
-  if (!before.endsWith(desktopHeading))
-    return { prompt: first[1]!, start: start + first.index, length: first[0].length };
-  const second = fence.exec(section);
-  if (!second || section.slice(first.index + first[0].length, second.index).trim() !== '### 仅使用 CLI 接入')
-    return null;
-  const from = before.length - desktopHeading.length;
-  return { prompt: second[1]!, start: start + from, length: fence.lastIndex - from };
+  const cliSection = section.split(/^### 仅使用 CLI 接入[ \t]*\r?$/m)[1];
+  return cliSection && fence.exec(cliSection)?.[1];
 }
 
 export function memberPromptFromCache(repo: string, block = '') {
-  const target =
-    /^superwiki project join (\S+) --json\r?$/m.exec(block)?.[1] ??
-    /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block)?.[1];
+  const target = /^superwiki wiki projects (\S+) --json\r?$/m.exec(block)?.[1];
   if (target?.toLowerCase() === repoURL(repo).toLowerCase()) {
-    const guide =
-      /^(?:若本机缺少支持 project join 的 CLI，请先按此指南安装：|官方安装说明：[ \t]*)(https:\/\/\S+)\s*$/m.exec(
-        block,
-      )?.[1];
+    const guide = /^若本机缺少支持 project join 的 CLI，请先按此指南安装：(https:\/\/\S+)\s*$/m.exec(
+      block,
+    )?.[1];
     return memberPrompt(repo, guide);
   }
   return memberPrompt(repo);
@@ -76,7 +66,7 @@ export function memberPromptFromCache(repo: string, block = '') {
 
 async function promptAtCommit(repo: string, checkout: string, commit: string): Promise<string> {
   const readme = await git(checkout, ['show', commit + ':README.md']).catch(() => '');
-  return memberPromptFromCache(repo, onboardingBlock(readme)?.prompt);
+  return memberPromptFromCache(repo, onboardingPrompt(readme));
 }
 
 export async function projectPrompt(projectDir: string): Promise<string> {
@@ -102,76 +92,124 @@ export async function publishedPrompt(repo: string): Promise<string> {
   });
 }
 
-export async function init(input: string, updateCli = false) {
+export async function wikiFromCheckout(dir: string) {
+  const root = await projectRoot(dir);
+  const origin = await git(root, ['config', '--get', 'remote.origin.url']).catch(() => '');
+  const repo = wikiFromRemote(origin);
+  if (!repo)
+    throw Error('这个目录没有可识别的 GitHub origin 地址。请选择团队知识库的克隆，或输入 GitHub 地址。');
+  if (!(await wikiProjectsAt(root, 'HEAD')).length) throw Error('知识库中没有项目。');
+  return repo;
+}
+
+async function projectLabel(repo: string, id: string) {
+  await github(repo, [
+    'label',
+    'create',
+    'project:' + id,
+    '--color',
+    '4168AF',
+    '--description',
+    'Wiki 项目 ' + id,
+    '--force',
+  ]);
+}
+function projectLink(id: string, title: string) {
+  const label = title.trim().replace(/[\\[\]*_`<>~&]/g, '\\$&');
+  return '- [' + label + '](' + id + '/PROJECT.md)';
+}
+async function seedProject(dir: string, id: string, title: string) {
+  if (typeof title !== 'string' || !title.trim() || /[\r\n]/.test(title)) throw Error('请填写单行项目名称。');
+  const target = pathJoin(dir, projectId(id));
+  await mkdir(target);
+  await cp(pathJoin(assetsRoot(), 'project-template'), target, { recursive: true });
+  const formPath = '.github/ISSUE_TEMPLATE/' + id + '.yml';
+  const form =
+    (await maybeRead(await checked(dir, 'templates/bounty.yml')))?.toString() ??
+    (await readFile(pathJoin(assetsRoot(), 'wiki-template/templates/bounty.yml'), 'utf8'));
+  if (!(await writeNewFile(await checked(dir, formPath), form.replaceAll('{{projectId}}', id))))
+    throw Error('团队提问表单已存在：' + formPath);
+  const marker = pathJoin(target, 'PROJECT.md');
+  await atomicWrite(
+    marker,
+    (await readFile(marker, 'utf8')).replace('{{title}}', () => title.trim()),
+  );
+}
+export function listWikiProjects(input: string) {
+  return scratch(async (dir) => {
+    await git(dir, ['clone', '--quiet', '--bare', '--depth=1', repoURL(repoSlug(input)) + '.git', '.']);
+    return wikiProjectsAt(dir, 'HEAD');
+  });
+}
+export function addWikiProject(input: string, id: string, title = id) {
+  const repo = repoSlug(input);
+  projectId(id);
+  return scratch(async (dir) => {
+    await git(dir, ['clone', '--quiet', '--depth=1', repoURL(repo) + '.git', '.']);
+    const projects = await wikiProjectsAt(dir, 'HEAD');
+    if (projects.some((p) => p.id === id)) throw Error('此项目已存在，请选择已有项目或更换项目名称。');
+    await seedProject(dir, id, title);
+    const readme = await checked(dir, 'README.md');
+    const original = (await maybeRead(readme))?.toString() ?? '';
+    const link = projectLink(id, title);
+    await atomicWrite(
+      readme,
+      /^## 项目\r?$/m.test(original)
+        ? original.replace(/^## 项目\r?$/m, () => '## 项目\n\n' + link)
+        : original.trimEnd() + '\n\n## 项目\n\n' + link + '\n',
+    );
+    await git(dir, ['add', '--', id, '.github/ISSUE_TEMPLATE/' + id + '.yml', 'README.md']);
+    await commitIdentity(dir, await currentLogin());
+    await git(dir, ['commit', '-m', '添加 Wiki 项目 ' + id]);
+    await projectLabel(repo, id);
+    await git(dir, ['push', 'origin', 'HEAD']);
+    return { repo, projectId: id, title };
+  });
+}
+export async function init(input: string, id: string, title = id) {
+  projectId(id);
   const repo = repoSlug(input);
   const url = repoURL(repo);
   const details = JSON.parse(
-    await github(repo, ['repo', 'view', repo, '--json', 'isEmpty,hasIssuesEnabled,defaultBranchRef']),
+    await github(repo, ['repo', 'view', repo, '--json', 'hasIssuesEnabled,defaultBranchRef']),
   );
   if (!details.hasIssuesEnabled) throw new Error('请为团队 Wiki 仓库启用 GitHub Issues。');
-  const { branch, prompt } = await scratch(async (dir) => {
+  const result = await scratch(async (dir) => {
     await git(dir, ['init', '--quiet']);
     await git(dir, ['remote', 'add', 'origin', url + '.git']);
     const refs = await git(dir, ['ls-remote', '--refs', 'origin']);
     if (refs) {
       const name = await defaultHead(dir);
       await git(dir, ['fetch', '--depth=1', 'origin', 'refs/heads/' + name]);
-      await readSnapshotTree(dir, 'FETCH_HEAD');
-      if (!updateCli) return { branch: name, prompt: await promptAtCommit(repo, dir, 'FETCH_HEAD') };
-      const readme = (
-        await gitBytes(dir, ['show', 'FETCH_HEAD:README.md']).catch(() => Buffer.alloc(0))
-      ).toString();
-      const block = onboardingBlock(readme);
-      const prompt = memberPrompt(repo);
-      if (block?.prompt.replaceAll('\r\n', '\n') === prompt) return { branch: name, prompt };
-      const pinned = /^安装包 Git blob：([a-f0-9]{40,64})\r?$/m.exec(block?.prompt ?? '')?.[1];
-      const target = /^团队知识库：[ \t]*(\S+)\s*$/m.exec(block?.prompt ?? '')?.[1];
-      if (!block || !pinned || target?.toLowerCase() !== url.toLowerCase())
-        throw new Error('首页使用自定义安装说明，请维护者核对后更新。');
-      const installerFile = 'superwiki-cli.tgz';
-      const previous = await git(dir, ['ls-tree', 'FETCH_HEAD', '--', installerFile]);
-      if (previous !== '100644 blob ' + pinned + '\t' + installerFile)
-        throw new Error('现有安装包与首页记录不一致，请维护者核对 ' + installerFile);
-      const release = await github('FangchengDou/superwiki', ['release', 'view', '--json', 'assets']);
-      const assets: { name: string; state: string }[] = JSON.parse(release).assets;
-      if (
-        !assets.some(
-          (asset) => /^superwiki-\d+\.\d+\.\d+\.tgz$/.test(asset.name) && asset.state === 'uploaded',
-        )
-      )
-        throw new Error('最新正式版尚无 CLI 安装包，已保留团队安装包和首页。');
-      const eol = readme.includes('\r\n') ? '\r\n' : '\n';
-      const updated =
-        readme.slice(0, block.start) +
-        onboardingOptions(prompt).replaceAll('\n', eol) +
-        readme.slice(block.start + block.length);
-      await git(dir, ['read-tree', 'FETCH_HEAD']);
-      await git(dir, ['update-ref', 'HEAD', 'FETCH_HEAD']);
-      await atomicWrite(pathJoin(dir, 'README.md'), updated);
-      await git(dir, ['update-index', '--force-remove', '--', installerFile]);
-      await git(dir, ['add', '--force', '--', 'README.md']);
-      await commitIdentity(dir, await currentLogin());
-      await git(dir, ['commit', '-m', '迁移成员接入说明至官方发行版']);
-      await git(dir, ['push', 'origin', 'HEAD:refs/heads/' + name]);
-      return { branch: name, prompt };
+      const projects = await wikiProjectsAt(dir, 'FETCH_HEAD');
+      await readWikiTree(dir, 'FETCH_HEAD', id);
+      return {
+        branch: name,
+        prompt: await promptAtCommit(repo, dir, 'FETCH_HEAD'),
+        title: projects.find((p) => p.id === id)!.title,
+      };
     }
     const prompt = memberPrompt(repo, process.env.SUPERWIKI_INSTALL_URL || undefined);
     const name: string = details.defaultBranchRef?.name || 'main';
     await git(dir, ['check-ref-format', 'refs/heads/' + name]);
     await git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/' + name]);
     await cp(pathJoin(assetsRoot(), 'wiki-template'), dir, { recursive: true });
+    await seedProject(dir, id, title);
     await atomicWrite(
       pathJoin(dir, 'README.md'),
-      '# 团队知识库\n\n[阅读正式知识](wiki/index.md)\n\n## 开始使用\n\n选择一种接入方式，将对应提示词粘贴到本地代码项目的 Agent 会话。\n\n' +
+      '# 团队知识库\n\n## 项目\n\n' +
+        projectLink(id, title) +
+        '\n\n## 开始使用\n\n选择一种接入方式，将对应提示词粘贴到本地代码项目的 Agent 会话。\n\n' +
         onboardingOptions(prompt) +
         '\n',
     );
     await commitIdentity(dir, await currentLogin());
-    await git(dir, ['add', '--', '.github', 'wiki', 'curator', 'templates', 'superwiki.json', 'README.md']);
+    await git(dir, ['add', '--', '.github', id, 'format.md', 'templates', 'README.md']);
     await git(dir, ['commit', '-m', '初始化团队 Wiki']);
     await git(dir, ['push', 'origin', 'HEAD:refs/heads/' + name]);
-    return { branch: name, prompt };
+    return { branch: name, prompt, title: title.trim() };
   });
+  await projectLabel(repo, id);
   for (const [name, color, description] of labels) {
     await github(repo, [
       'label',
@@ -184,18 +222,26 @@ export async function init(input: string, updateCli = false) {
       '--force',
     ]);
   }
-  return { repo, url, branch, prompt, desktopPrompt: desktopPrompt(prompt) };
+  return { repo, projectId: id, url, ...result, desktopPrompt: desktopPrompt(result.prompt) };
 }
 
-export async function createWiki(name: string, visibility: 'private' | 'public' = 'private') {
+export async function createWiki(
+  name: string,
+  id: string,
+  title: string,
+  visibility: 'private' | 'public' = 'private',
+) {
+  projectId(id);
+  if (!title?.trim() || /[\r\n]/.test(title)) throw Error('请填写单行项目名称。');
   if (!['private', 'public'].includes(visibility)) throw new Error('请选择 private 或 public。');
   const repo = repoSlug(name.includes('/') ? name : (await currentLogin()) + '/' + name);
+  await command('git', ['--version']);
   await command('gh', ['repo', 'create', repo, '--' + visibility]);
   try {
-    return await init(repo);
+    return await init(repo, id, title);
   } catch (err) {
     throw new Error(
-      `已创建 ${repo}。初始化未完成，可用 superwiki wiki init ${repo} 继续。\n${err instanceof Error ? err.message : String(err)}`,
+      `已创建 ${repo}。初始化未完成，可用 superwiki wiki init ${repo} --project-id ${id} 继续。\n${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
     );
   }
@@ -216,67 +262,63 @@ async function excludeLocal(projectDir: string) {
   });
 }
 
-function contentHash(data: Buffer) {
-  return createHash('sha256').update(data).digest('hex');
+export async function inspectDirectory(cwd: string) {
+  const dir = await projectRoot(cwd);
+  const binding = await readBinding(dir);
+  return {
+    dir,
+    repo: binding?.repo ?? null,
+    projectId: binding?.projectId ?? null,
+    personal: !!binding?.memberLogin,
+    skillConflicts: await inspectMemberSkill(dir),
+  };
 }
 
-async function installSkill(project: Project) {
-  const source = pathJoin(assetsRoot(), 'skills/superwiki');
-  const file = await local(project, 'state/skill-files.json');
-  const previous = (await readJson<Record<string, string>>(file)) || {};
-  const installed: Record<string, string> = {};
-  for (const item of await readdir(source, { withFileTypes: true })) {
-    if (!item.isFile()) continue;
-    const target = await checked(project.projectDir, '.agents/skills/superwiki', item.name);
-    const origin = await readFile(pathJoin(source, item.name));
-    const existing = await maybeRead(target);
-    if (existing && !existing.equals(origin) && contentHash(existing) !== previous[item.name])
-      throw new Error('本地成员 Skill 有独立修改：' + target);
-    if (!existing?.equals(origin)) await atomicWrite(target, origin);
-    installed[item.name] = contentHash(origin);
-  }
-  await writeJson(file, installed);
-}
-
-export async function join(projectDir: string, input: string, readOnly = false) {
+export async function join(projectDir: string, input: string, id: string, keepLocalSkill = false) {
   const root = await projectRoot(projectDir);
   const candidate = repoSlug(input);
+  projectId(id);
   const state = await checked(root, '.superwiki/state/join.lock');
   await excludeLocal(root);
   const result = await locked(state, async () => {
     const config = await checked(root, '.superwiki/config.json');
-    const prior = await readJson<{ formatVersion?: number; repo?: string; memberLogin?: string }>(config);
-    if (prior && (prior.formatVersion !== 1 || prior.repo?.toLowerCase() !== candidate.toLowerCase())) {
-      throw new Error('本项目已绑定其他知识库或配置版本不兼容。请检查 ' + config);
+    const stored = await readJson<{ repo?: string; projectId?: string; memberLogin?: string }>(config);
+    const prior = stored?.projectId ? stored : undefined;
+    if (prior && prior.repo?.toLowerCase() !== candidate.toLowerCase()) {
+      throw new Error('本项目绑定的知识库与请求不符。请检查 ' + config);
     }
     const repo = prior?.repo ?? candidate;
     const project: Project = {
       projectDir: root,
+      projectId: id,
       repo,
-      formatVersion: 1,
       skillPath: pathJoin(root, skillRelative),
     };
+    await inspectMemberSkill(root, keepLocalSkill === true);
+    // A first-time member needs a GitHub identity before fetching the Wiki.
+    const firstLogin = !prior?.memberLogin ? await currentLogin() : undefined;
     await mkdir(await local(project, 'drafts'), { recursive: true });
     const snapshot = await syncBound(project);
-    if (readOnly) {
-      await installSkill(project);
-      if (!prior) await writeJson(config, { repo, formatVersion: 1 });
-      return { ...project, memberLogin: prior?.memberLogin, memberDir: undefined, snapshot };
-    }
-    const memberLogin = await currentLogin()
-      .then((login) => login.toLowerCase())
-      .catch((err) => {
+    const memberLogin = (
+      firstLogin ??
+      (await currentLogin().catch((err) => {
         if (snapshot.stale && prior?.memberLogin && /^[a-z\d][a-z\d-]*$/.test(prior.memberLogin))
           return prior.memberLogin;
         throw err;
-      });
-    // Bind the repository before materializing member files so a partial join
-    // cannot seed a later join to a different team with this team's profile.
-    if (!prior) await writeJson(config, { repo, formatVersion: 1 });
+      }))
+    ).toLowerCase();
+
     const memberDir = await prepareMember(project, memberLogin, snapshot.commit);
-    await installSkill(project);
-    await writeJson(config, { repo, formatVersion: 1, memberLogin });
-    return { ...project, memberLogin, memberDir, snapshot };
+    const preservedSkillFiles = await installMemberSkill(root, keepLocalSkill === true);
+    await writeJson(config, { repo, projectId: id, memberLogin });
+    return {
+      ...project,
+      memberLogin,
+      memberDir,
+      preservedSkillFiles,
+      draftDir: await local(project, 'drafts'),
+      snapshot,
+    };
   });
   await rememberProjectLocation(root);
   return result;

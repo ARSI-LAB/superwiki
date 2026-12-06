@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
-import { memberInbox, validWikiSegment } from './wiki-format.js';
+import { memberInbox, projectId, validWikiSegment } from './wiki-format.js';
 
 export const experienceDigest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const experienceBranch = /^(pe-[0-9a-f]{24}|pc-[0-9a-f]{24})-[0-9a-f]{12}$/;
-export function personalPage(login: string, name: string) {
+export function personalPage(project: string, login: string, name: string) {
   if (
     !/^[a-z\d][a-z\d-]*$/i.test(login) ||
     !validWikiSegment(name) ||
@@ -14,7 +14,7 @@ export function personalPage(login: string, name: string) {
     name.toLowerCase() === 'skill.md'
   )
     throw Error('无效的成员经验文件名。');
-  return memberInbox(login) + '/' + name;
+  return memberInbox(project, login) + '/' + name;
 }
 export interface ExperienceConflict {
   id: string;
@@ -26,11 +26,11 @@ export interface ExperienceConflict {
   sources: string[];
   targets: string[];
 }
-export function conflictPath(login: string, id: string) {
+export function conflictPath(project: string, login: string, id: string) {
   if (!/^[a-z0-9][a-z0-9-]*$/i.test(login) || !/^pc-[a-f0-9]{24}$/.test(id)) throw Error('无效的冲突编号。');
-  return 'curator/conflicts/' + login.toLowerCase() + '/' + id + '.json';
+  return projectId(project) + '/curator/conflicts/' + login.toLowerCase() + '/' + id + '.json';
 }
-export function checkConflict(value: ExperienceConflict, login: string, id: string) {
+export function checkConflict(project: string, value: ExperienceConflict, login: string, id: string) {
   const strings = (v: unknown, n: number) =>
     Array.isArray(v) &&
     v.length >= n &&
@@ -53,7 +53,9 @@ export function checkConflict(value: ExperienceConflict, login: string, id: stri
     !strings(value.sources, 2) ||
     !Array.isArray(value.targets) ||
     value.targets.length > 64 ||
-    !value.targets.every((p) => typeof p === 'string' && personalPage(login, posix.basename(p)) === p)
+    !value.targets.every(
+      (p) => typeof p === 'string' && personalPage(project, login, posix.basename(p)) === p,
+    )
   )
     throw Error('冲突材料缺少有效双方证据、范围或来源。');
   return value;

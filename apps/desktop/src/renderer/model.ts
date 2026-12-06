@@ -6,20 +6,20 @@ export const when = (t?: string | null) =>
 export const base = (dir: string) => dir.split(/[/\\]/).filter(Boolean).at(-1) || dir;
 export const labels = {
   home: '首页',
-  assistant: '个人助手',
+  assistant: '个人自动化',
   tasks: '我的待办',
   drafts: '待分享',
   submissions: '我的分享',
   editor: '编辑知识库',
   knowledge: '知识库',
-  ask: '知识库问答',
+  ask: 'Agent 助手',
   bounties: '团队问答',
   reviews: '审阅分享',
-  curator: '团队助手',
+  curator: '团队自动化',
   settings: '项目设置',
 };
 export const curatorOwnerHint =
-  '建议每个项目只由一位维护者在一台电脑上启用团队助手，避免重复处理同一份分享或提问。';
+  '建议每个项目只由一位维护者在一台电脑上启用团队自动化，避免重复处理同一份分享或提问。';
 export const states: Record<string, string> = {
   submitted: '已提交',
   processing: '整理中',

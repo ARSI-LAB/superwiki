@@ -73,7 +73,9 @@ function ArticleBody({
         <span className="snapshot-meta">
           快照 <code>{snapshot.commit.slice(0, 8)}</code>
         </span>
-        <Button action={() => go('/editor?file=' + encodeURIComponent('wiki/' + article.path))}>
+        <Button
+          action={() => go('/editor?file=' + encodeURIComponent(snapshot.projectId + '/' + article.path))}
+        >
           编辑此页
         </Button>
         <External url={url} kind="link">
@@ -122,16 +124,16 @@ export function Knowledge() {
     sessionStorage.removeItem('joinedProject');
   }, []);
   const [query, setQuery] = useState(
-    rules && !entries.some((e) => e.path === 'project/index.md') ? 'project/' : '',
+    rules && !entries.some((e) => e.path === 'rule/index.md') ? 'rule/' : '',
   );
-  const [selected, select] = useState(rules ? 'project/index.md' : reader.current.article);
+  const [selected, select] = useState(rules ? 'rule/index.md' : reader.current.article);
   const [resultPath, setResultPath] = useState('');
   const [openedPath, setOpenedPath] = useState('');
   const [expanded, setExpanded] = useState(reader.current.expanded);
   const [searchExpanded, setSearchExpanded] = useState(new Map<string, boolean>());
   const treeElement = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const citation = wikiCitation(query.trim(), snapshot.repo);
+  const citation = wikiCitation(query.trim(), snapshot.repo, snapshot.projectId);
   const citationPath = citation?.path;
   const otherVersion = !!citation && citation.commit !== snapshot.commit;
   const term = query.trim().toLocaleLowerCase();

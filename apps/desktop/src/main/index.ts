@@ -1,11 +1,12 @@
-import { app, clipboard, dialog, Menu, shell } from 'electron';
+import { app, clipboard, dialog, Menu, powerMonitor, shell } from 'electron';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as personal from '@superwiki/collector';
 import * as core from '@superwiki/core';
-import { askKnowledge, memberStatus, resumeMember } from '@superwiki/curator';
+import { memberStatus, resumeCurator, resumeMember } from '@superwiki/curator';
 import { activityRefreshMs } from '../shared.js';
 import { createActivityFeed } from './activity-feed.js';
+import { agentEdits } from './agent-edits.js';
 import { appIcon } from './app-icon.js';
 import { assistantRequests } from './assistant-requests.js';
 import { assistantTray } from './assistant-tray.js';
@@ -19,10 +20,11 @@ import { desktopUpdates } from './updates.js';
 import { createWorkbenchWindow } from './workbench-window.js';
 import { createWorkspaceSession } from './workspace-session.js';
 
-const storeFile = path.join(app.getPath('userData'), 'workspaces.json');
+const storeFile = path.join(app.getPath('userData'), 'project-workspaces.json');
 const session = createWorkspaceSession(storeFile, () => {
   feed.reset();
   shares.invalidatePreview();
+  edits.clear();
 });
 const { current, checkSession, withSettings } = session;
 const workbench = createWorkbenchWindow();
@@ -45,6 +47,7 @@ const shares = new DraftShares(
       window.webContents.send('superwiki:shares', session.id, shares.list());
   },
 );
+const edits = agentEdits(session);
 
 function register() {
   registerDesktopRequests(
@@ -52,6 +55,7 @@ function register() {
       window: workbench.current,
       pageUrl,
       session: () => session.id,
+      selection: () => session.settings.active,
       checkSession,
       withSettings,
     },
@@ -59,6 +63,7 @@ function register() {
       ...workbench.requests,
       ...projectRequests(session, persist),
       ...assistantRequests(session, refreshTray),
+      ...edits.requests,
       desktopUpdate: desktopUpdates.status,
       checkDesktopUpdate: desktopUpdates.check,
       downloadDesktopUpdate: desktopUpdates.download,
@@ -92,6 +97,8 @@ function register() {
         if (typeof previous !== 'string') throw Error('缺少草稿的原始版本，请重新载入草稿。');
         await personal.saveDraft(current(), file, body, previous);
       },
+      trashDraft: (file, previous) =>
+        personal.trashDraft(current(), file, previous, (target) => shell.trashItem(target)),
       preview: async (file) => {
         const started = session.id;
         const result = await personal.preview(current(), file);
@@ -108,7 +115,6 @@ function register() {
         if (error) throw Error('无法打开知识库目录：' + error);
       },
       sync: () => core.sync(current()),
-      askKnowledge: (question, context) => askKnowledge(current(), question, context),
       knowledge: (query) => core.listKnowledge(current(), query),
       wikiEditor: () => core.wikiEditor(current()),
       wikiFile: (revision, path) => core.wikiFile(current(), revision, path),
@@ -146,15 +152,6 @@ else {
       if (!app.isPackaged) app.dock?.setIcon(appIcon);
       try {
         await session.load();
-        if (session.settings.active) {
-          try {
-            await verifySelection(session.settings.active);
-          } catch {
-            // A checkout can be moved or rebound while the app is closed. Keep its
-            // entry available in the picker for retry or removal.
-            await persist({ ...session.settings, active: null });
-          }
-        }
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
           dialog.showErrorBox('无法读取工作台配置', storeFile + '\n' + String(err));
@@ -162,17 +159,25 @@ else {
           return;
         }
       }
-      for (const team of session.settings.teams)
-        for (const dir of team.dirs)
-          void verifySelection({ repo: team.repo, dir })
-            .then(async () => {
-              if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
-                await ensureToolPath();
-                await resumeMember(dir);
-                await refreshTray();
-              }
-            })
-            .catch((error) => console.warn('助手未恢复', String(error)));
+      function restoreAutomation() {
+        for (const team of session.settings.teams) {
+          void resumeCurator(team.repo, team, ensureToolPath).catch((error) =>
+            console.warn('团队自动化未恢复', String(error)),
+          );
+          for (const dir of team.dirs)
+            void verifySelection({ repo: team.repo, projectId: team.projectId, dir })
+              .then(async () => {
+                if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
+                  await ensureToolPath();
+                  await resumeMember(dir);
+                  await refreshTray();
+                }
+              })
+              .catch((error) => console.warn('个人自动化未恢复', String(error)));
+        }
+      }
+      restoreAutomation();
+      powerMonitor.on('resume', restoreAutomation);
       await refreshTray();
       setInterval(refreshTray, 15000).unref();
       register();

@@ -26,27 +26,33 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
   }
   return {
     start: async (repo) => {
-      const state = await startCurator(allowedTeam(repo));
+      const state = await startCurator(allowedTeam(repo), activeTeam());
       await refreshTray();
       return state;
     },
     setCuratorTask: async (repo, kind, enabled) => {
       const team = allowedTeam(repo);
-      const state = await setCuratorTask(team, kind, enabled, reviewScope(session.settings, team));
+      const state = await setCuratorTask(
+        team,
+        kind,
+        enabled,
+        reviewScope(session.settings, team, activeTeam().projectId),
+      );
       await refreshTray();
       return state;
     },
-    configureCurator: (repo, config) => configureCurator(allowedTeam(repo), config),
+    configureCurator: (repo, config) => configureCurator(allowedTeam(repo), config, activeTeam()),
     controlCurator: async (repo, command, kind) => {
       const team = allowedTeam(repo);
       if (command === 'scan' && kind === 'reviewSkill')
-        await rememberReviewProject(reviewScope(session.settings, team));
-      if (command === 'scan') await startCurator(team, { once: true, kind });
-      else await controlCurator(team, command);
+        await rememberReviewProject(reviewScope(session.settings, team, activeTeam().projectId));
+      if (command === 'scan')
+        await startCurator(team, { projectId: activeTeam().projectId, once: true, kind });
+      else await controlCurator(team, command, activeTeam());
       await refreshTray();
     },
-    status: (repo) => curatorStatus(allowedTeam(repo)),
-    reviewSkillStatus: () => reviewSkillStatus({ repo: activeTeam().repo }),
+    status: (repo) => curatorStatus(allowedTeam(repo), activeTeam()),
+    reviewSkillStatus: () => reviewSkillStatus(activeTeam()),
     assistant: () => memberStatus(current()),
     configureAssistant: async (enabled, options) => {
       const dir = current();

@@ -43,7 +43,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     url: `https://github.com/${repo}/issues/${number}`,
     body: '问题的现场条件与验证要求。',
     assignees: [{ login: assignee }],
-    labels: [label('bounty')],
+    labels: [label('bounty'), label('project:storefront')],
     updatedAt: new Date().toISOString(),
     comments: [receipt('bounty', 'assigned', '请核验现场证据。')],
   });
@@ -53,9 +53,9 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     author: { login: author },
     url: `https://github.com/${repo}/pull/${number}`,
     state: 'OPEN',
-    headRefName: `submissions/${author}/item-${number}`,
-    labels: ['superwiki-submission', ...flags].map(label),
-    files: [{ path: 'wiki/project/rules.md' }],
+    headRefName: `submissions/${author}/storefront/item-${number}`,
+    labels: ['superwiki-submission', 'project:storefront', ...flags].map(label),
+    files: [{ path: 'storefront/rule/rules.md' }],
     comments: [receipt('submission', 'review', '需要维护者确认规则适用范围。')],
     updatedAt: new Date().toISOString(),
     isCrossRepository: false,
@@ -80,7 +80,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     ...pull(23, '直接修正 Wiki 首页', 'worker', [], 'REVIEW_REQUIRED'),
     labels: [],
     comments: [],
-    headRefName: 'wiki-edit/manual',
+    headRefName: 'wiki-edit/storefront/manual',
     isCrossRepository: true,
   };
   const items = page.locator('[data-act="activity-item"]');
@@ -155,7 +155,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
       [host.issues[1].url, host.pulls.mine.url].sort(),
     );
     const receipts = async () =>
-      JSON.parse(await readFile(path.join(data, 'workspaces.json'), 'utf8')).teams.find(
+      JSON.parse(await readFile(path.join(data, 'project-workspaces.json'), 'utf8')).teams.find(
         (team) => team.repo === repo,
       ).notified;
     assert.deepEqual((await receipts()).sort(), [
@@ -203,10 +203,6 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     const freeform = '恢复后需要核对输出：\n\n    示例命令\n\n- 请提供对照记录。\n';
     await body.fill(freeform);
     const dialogHeading = questionDialog.getByRole('heading').first();
-    // Compare the resting layout before and after the error, independent of the opening scale animation.
-    await questionDialog.evaluate((dialog) => {
-      for (const animation of dialog.getAnimations()) animation.finish();
-    });
     const dialogPosition = await position(dialogHeading);
     await writeFile(env.GH_STATE, JSON.stringify({ ...host, offline: true }));
     await button('提交团队问题').click();
@@ -221,7 +217,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     const { issues } = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
     assert.equal(issues.length, 5);
     const created = issues.at(-1);
-    assert.deepEqual(created.labels, [label('bounty')]);
+    assert.deepEqual(created.labels, [label('bounty'), label('project:storefront')]);
     assert.equal(created.title, '[团队提问] 如何验证 #42？');
     assert.equal(created.body, freeform);
     assert.equal(
@@ -311,11 +307,11 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     assert.equal(await items.count(), 2);
     await item('直接修正 Wiki 首页').waitFor();
     await item('团队规则待审').click();
-    assert.equal(await button('打开 PR 讨论').getAttribute('data-value'), host.pulls.review.url);
-    assert.equal(
-      await button('在 GitHub 查看改动').getAttribute('data-value'),
-      host.pulls.review.url + '/files',
-    );
+    const reviewActions = page.getByRole('dialog').locator('footer').getByRole('button');
+    assert.deepEqual(await reviewActions.allTextContents(), ['关闭详情', '在 GitHub 中审阅']);
+    assert.equal(await button('在 GitHub 中审阅').getAttribute('data-value'), host.pulls.review.url);
+    await button('在 GitHub 中审阅').click();
+    assert.ok((await app.evaluate(() => globalThis.openedReminderUrls)).includes(host.pulls.review.url));
     assert.match(await page.getByRole('dialog').innerText(), /需要维护者确认规则适用范围/);
     await go('关闭详情');
     host.issues[0].state = 'CLOSED';
@@ -365,7 +361,7 @@ test(
     assert.equal((await refresh()).stale, false);
     await refresh();
     assert.deepEqual(await app.evaluate(() => globalThis.removedReminders), [expired]);
-    const settings = JSON.parse(await readFile(path.join(fixture.data, 'workspaces.json'), 'utf8'));
+    const settings = JSON.parse(await readFile(path.join(fixture.data, 'project-workspaces.json'), 'utf8'));
     assert.deepEqual(settings.teams[0].notified, [other]);
   },
 );

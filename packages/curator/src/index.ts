@@ -9,6 +9,7 @@ export {
   configureReviewSkill,
   controlCurator,
   setCuratorTask,
+  resumeCurator,
   startCurator,
 } from './curator-control.js';
 export { curatorStatus } from './curator-status.js';
@@ -24,3 +25,6 @@ export {
   reviewSkillStatus,
   type ReviewSkillStatus,
 } from './review-skill.js';
+
+export { tool, type AgentTools } from './agent-tools.js';
+export { draftTools, projectIssueTools, issueNumber } from './project-tools.js';

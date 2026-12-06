@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { git, gitBytes, github } from './adapters.js';
 import { local, maybeRead, readJson, writeJson, type Project } from './local.js';
 import { snapshotState } from './knowledge.js';
-import { validWikiSegment } from './wiki-format.js';
+import { projectId, validWikiSegment } from './wiki-format.js';
 
 export const projectsHome = () =>
   process.env.SUPERWIKI_PROJECTS_HOME || join(homedir(), '.superwiki', 'projects');
-export const repositoryIndex = 'wiki/repos/index.md';
+export const repositoryIndex = (project: string) => projectId(project) + '/repos/index.md';
 export interface CodeRepository {
   id: number;
   name: string;
@@ -74,7 +74,7 @@ export function repositoryDirectories(markdown: string) {
       directories.has(id) ||
       used.has(key)
     )
-      throw Error('wiki/repos/index.md 的 superwiki-project 仓库 ID 或目录无效或重复。');
+      throw Error('代码仓库索引中的 superwiki-project 仓库 ID 或目录无效或重复。');
     directories.set(id, dir);
     used.add(key);
   }
@@ -85,7 +85,7 @@ export async function boundRepositoryDirectories(p: Project) {
   if (!snap || !(await maybeRead(await local(p, 'wiki-git', '.git', 'HEAD'))))
     return new Map<number, string>();
   const dir = await local(p, 'wiki-git');
-  const entry = await git(dir, ['ls-tree', snap.commit, '--', repositoryIndex]);
+  const entry = await git(dir, ['ls-tree', snap.commit, '--', repositoryIndex(p.projectId)]);
   if (!entry) return new Map<number, string>();
   const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\t/.exec(entry);
   if (!blob) throw Error('代码仓库索引必须是普通文件。');

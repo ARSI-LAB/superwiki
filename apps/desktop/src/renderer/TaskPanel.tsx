@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { TriggerModes } from './ui';
 import { Icon } from './Icon';
 import { when } from './model';
@@ -93,8 +93,8 @@ export function ScheduleFields({
   minutes: number | string;
   disabled: boolean;
   changeMode(mode: 'daily' | 'poll' | 'webhook'): void;
-  changeTime(time: string): void;
-  changeMinutes(minutes: string): void;
+  changeTime(time: string): Promise<boolean>;
+  changeMinutes(minutes: string): Promise<boolean>;
   children?: ReactNode;
 }) {
   return (
@@ -111,25 +111,179 @@ export function ScheduleFields({
         change={changeMode}
       />
       {mode === 'daily' && (
-        <label>
-          本机时间
-          <input type="time" disabled={disabled} value={time} onChange={(e) => changeTime(e.target.value)} />
-        </label>
+        <ScheduleInput label="本机时间" type="time" value={time} disabled={disabled} commit={changeTime} />
       )}
       {mode === 'poll' && (
+        <ScheduleInput
+          label={intervalLabel}
+          type="number"
+          value={String(minutes)}
+          disabled={disabled}
+          commit={changeMinutes}
+        />
+      )}
+      {mode === 'webhook' && children}
+    </div>
+  );
+}
+
+function ScheduleInput({
+  label,
+  type,
+  value,
+  disabled,
+  commit,
+}: {
+  label: string;
+  type: 'time' | 'number';
+  value: string;
+  disabled: boolean;
+  commit(value: string): Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState('');
+  const errorId = useId();
+  return (
+    <label>
+      <span>{label}</span>
+      <input
+        data-save-setting
+        type={type}
+        min={type === 'number' ? 1 : undefined}
+        max={type === 'number' ? 10080 : undefined}
+        required
+        disabled={disabled}
+        value={draft ?? value}
+        aria-invalid={Boolean(error) || undefined}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(event) => {
+          setDraft(event.currentTarget.value);
+          setError('');
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+        onBlur={async (event) => {
+          if (draft === undefined) return;
+          if (draft === value) {
+            setDraft(undefined);
+            return;
+          }
+          if (!event.currentTarget.validity.valid) {
+            setError(type === 'time' ? '请填写有效的本机时间。' : '请输入 1 到 10080 的整数分钟。');
+            return;
+          }
+          if (await commit(draft)) setDraft((current) => (current === draft ? undefined : current));
+        }}
+      />
+      {error && (
+        <span id={errorId} className="assistant-setting-error" role="alert">
+          {error}
+        </span>
+      )}
+    </label>
+  );
+}
+
+type WebhookPatch = { port?: number; publicUrl?: string; secret?: string };
+
+export function WebhookSettings({
+  port,
+  publicUrl,
+  hasSecret,
+  disabled,
+  commit,
+}: {
+  port: number;
+  publicUrl?: string;
+  hasSecret: boolean;
+  disabled: boolean;
+  commit(patch: WebhookPatch): Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<{ port?: string; publicUrl?: string; secret?: string }>({});
+  const [error, setError] = useState('');
+  const team = publicUrl !== undefined;
+  const edit = (patch: typeof draft) => {
+    setDraft({ ...draft, ...patch });
+    setError('');
+  };
+  async function save() {
+    const patch: WebhookPatch = {};
+    if (draft.port !== undefined && Number(draft.port) !== port) {
+      const value = Number(draft.port);
+      if (!Number.isInteger(value) || value < 1 || value > 65535) {
+        setError('监听端口须为 1 到 65535 的整数。');
+        return;
+      }
+      patch.port = value;
+    }
+    if (draft.publicUrl !== undefined && draft.publicUrl.trim() !== publicUrl) {
+      const value = draft.publicUrl.trim();
+      const url = URL.parse(value);
+      if (value && (url?.protocol !== 'https:' || url.username || url.password || url.hash)) {
+        setError('请填写有效的公网 HTTPS 回调地址。');
+        return;
+      }
+      patch.publicUrl = value;
+    }
+    if (draft.secret?.trim()) patch.secret = draft.secret;
+    if ((!hasSecret && !patch.secret) || !Object.keys(patch).length) return;
+    if (await commit(patch)) setDraft((current) => (current === draft ? {} : current));
+  }
+
+  return (
+    <div
+      className="assistant-webhook-fields"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) void save();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur();
+      }}
+    >
+      {team && (
         <label>
-          {intervalLabel}
+          公网 HTTPS 回调地址
           <input
-            type="number"
-            min={1}
-            max={10080}
+            data-save-setting
+            type="url"
             disabled={disabled}
-            value={minutes}
-            onChange={(e) => changeMinutes(e.target.value)}
+            value={draft.publicUrl ?? publicUrl}
+            onChange={(event) => edit({ publicUrl: event.currentTarget.value })}
           />
         </label>
       )}
-      {mode === 'webhook' && children}
+      <label>
+        {team ? '本机监听端口' : '监听端口'}
+        <input
+          data-save-setting
+          type="number"
+          min={1}
+          max={65535}
+          disabled={disabled}
+          value={draft.port ?? port}
+          onChange={(event) => edit({ port: event.currentTarget.value })}
+        />
+      </label>
+      <label>
+        {team ? '签名密钥' : 'Webhook 密钥'}
+        <input
+          data-save-setting
+          type="password"
+          autoComplete="new-password"
+          disabled={disabled}
+          placeholder={hasSecret ? '已设置，留空沿用' : ''}
+          value={draft.secret ?? ''}
+          onChange={(event) => edit({ secret: event.currentTarget.value })}
+        />
+      </label>
+      {error ? (
+        <span className="assistant-setting-error" role="alert">
+          {error}
+        </span>
+      ) : (
+        !hasSecret && <p>填写签名密钥后将自动保存 Webhook 设置。</p>
+      )}
     </div>
   );
 }

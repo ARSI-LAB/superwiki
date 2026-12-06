@@ -148,7 +148,7 @@ export async function decide(
     if (q.kind === 'document' && d) source = redact(d.body);
     else if (q.kind === 'history' && d && base) {
       const dir = await mirror(p),
-        path = personalPage(p.memberLogin!, d.name);
+        path = personalPage(p.projectId, p.memberLogin!, d.name);
       if (!q.query)
         return {
           versions: (await git(dir, ['log', '--format=%H', '--max-count=24', base, '--', path]))

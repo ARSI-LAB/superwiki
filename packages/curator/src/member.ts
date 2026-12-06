@@ -11,7 +11,6 @@ import {
   configAt,
   exists,
   enabledOption,
-  scheduleFor,
   memberPaths,
   optionsFor,
   repliesAt,
@@ -35,21 +34,18 @@ async function taskStatus(p: MemberPaths, task: Task) {
   return { ...progress, lock, requested, manualAt };
 }
 async function snapshot(p: MemberPaths) {
-  const [{ secret, ...config }, review, sync, scan, replies] = await Promise.all([
+  const [{ secret, ...config }, review, scan, replies] = await Promise.all([
     configAt(p),
     taskStatus(p, 'review'),
-    taskStatus(p, 'sync'),
     taskStatus(p, 'scan'),
     repliesAt(p),
   ]);
   const workers = {
     review: active(config, 'review') && Boolean(review.lock),
-    sync: active(config, 'sync') && Boolean(sync.lock),
     scan: active(config, 'scan') && Boolean(scan.lock),
   };
   const taskBusy = {
     review: Boolean(review.lock && (!workers.review || review.activity || review.requested)),
-    sync: Boolean(sync.lock && (!workers.sync || sync.activity || sync.requested)),
     scan: Boolean(scan.lock && (!workers.scan || scan.activity || scan.requested)),
   };
   return {
@@ -61,10 +57,6 @@ async function snapshot(p: MemberPaths) {
       reviewManualAt: review.manualAt,
       scanManualAt: scan.manualAt,
       lastReview: review.lastRun,
-      syncManualAt: sync.manualAt,
-      lastSync: sync.lastRun,
-      nextSync: workers.sync ? sync.nextRun : undefined,
-      syncResult: sync.result,
       nextReview: workers.review ? review.nextRun : undefined,
       result: review.result,
       lastScan: scan.lastScan,
@@ -73,10 +65,8 @@ async function snapshot(p: MemberPaths) {
           ? dailySlot(config.bountyTime, new Date(), true)
           : undefined,
       lastDelivery: scan.lastDelivery,
-      activity: [review.lock && review.activity, sync.lock && sync.activity, scan.lock && scan.activity]
-        .filter(Boolean)
-        .join(' · '),
-      errors: { review: review.error, sync: sync.error, scan: scan.error },
+      activity: [review.lock && review.activity, scan.lock && scan.activity].filter(Boolean).join(' · '),
+      errors: { review: review.error, scan: scan.error },
     },
     replies: Object.values(replies)
       .filter((r) => r.status === 'ready')
@@ -98,8 +88,7 @@ export async function memberReply(
 function settings(config: MemberConfig, task: Task) {
   if (task === 'scan')
     return [config.bountyMode, config.bountyTime, config.pollMinutes, config.port, config.secret];
-  const { frequency, time, minutes } = scheduleFor(config, task);
-  return [frequency, frequency === 'interval' ? minutes : time];
+  return [config.frequency, config.frequency === 'interval' ? config.reviewMinutes : config.time];
 }
 async function applyConfig(p: MemberPaths, old: MemberConfig, config: MemberConfig) {
   for (const task of tasks) {
@@ -149,13 +138,11 @@ export async function configureMember(
       config.enabled = false;
     }
     const now = new Date().toISOString();
-    for (const task of ['review', 'sync'] as const) {
-      if (
-        active(config, task) &&
-        (!active(old, task) || digest(settings(old, task)) !== digest(settings(config, task)))
-      )
-        config[task === 'review' ? 'enabledAt' : 'syncEnabledAt'] = now;
-    }
+    if (
+      active(config, 'review') &&
+      (!active(old, 'review') || digest(settings(old, 'review')) !== digest(settings(config, 'review')))
+    )
+      config.enabledAt = now;
     if (
       active(config, 'scan') &&
       config.bountyMode === 'daily' &&

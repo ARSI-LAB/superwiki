@@ -78,7 +78,7 @@ async function checkout(root, name, source, member, wiki = 'team/wiki') {
     await mkdir(path.join(dir, '.superwiki'));
     await writeFile(
       path.join(dir, '.superwiki/config.json'),
-      JSON.stringify({ formatVersion: 1, repo: wiki, memberLogin: member }),
+      JSON.stringify({ projectId: 'storefront', repo: wiki, memberLogin: member }),
     );
     await rememberProjectLocation(dir);
   }
@@ -108,7 +108,10 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   const first = await session(folder, dev, 'first', renamed.full_name);
   const result = await collectSession(first);
   const body = await readFile(result.draftPath, 'utf8');
-  assert.equal(path.dirname(result.draftPath), path.join(main, '.superwiki/members/anna/inbox'));
+  assert.equal(
+    path.dirname(result.draftPath),
+    path.join(main, '.superwiki/projects/team/wiki/storefront/members/anna/inbox'),
+  );
   assert.match(body, /Dev\/Renamed|dev\/renamed/);
   assert.ok(body.includes('https://github.com/dev/renamed/commit/' + sha));
   assert.ok(body.includes('[Team/Main](https://github.com/Team/Main)（`github.com:100`）'));
@@ -127,7 +130,10 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   const bob = await checkout(root, 'bob', leaf.full_name, 'bob', 'other/wiki');
   const own = await session(folder, bob, 'bob-only', leaf.full_name);
   const bobResult = await collectSession(own);
-  assert.equal(path.dirname(bobResult.draftPath), path.join(bob, '.superwiki/members/bob/inbox'));
+  assert.equal(
+    path.dirname(bobResult.draftPath),
+    path.join(bob, '.superwiki/projects/other/wiki/storefront/members/bob/inbox'),
+  );
   await assert.rejects(collectSession(first), /多个已接入/);
   assert.deepEqual(await collectRecentSessions(main, '1970-01-01'), []);
   const unrelated = 'different-project.md';
@@ -150,18 +156,22 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   );
   assert.ok(compared.directory.some((row) => row.name === path.basename(result.draftPath)));
   assert.ok(!compared.directory.some((row) => row.name === unrelated));
-  const mirror = path.join(bob, '.superwiki/wiki-git');
+  const mirror = path.join(bob, '.superwiki/projects/other/wiki/storefront/wiki-git');
   await git(bob, 'init', '-q', mirror);
-  await mkdir(path.join(mirror, 'wiki/repos'), { recursive: true });
+  await mkdir(path.join(mirror, 'storefront/repos'), { recursive: true });
   await writeFile(
-    path.join(mirror, 'wiki/repos/index.md'),
+    path.join(mirror, 'storefront/repos/index.md'),
     '<!-- superwiki-project: github.com:301 product-edition -->\n',
   );
   await git(mirror, 'add', '.');
   await git(mirror, 'commit', '-qm', 'Register independent project');
   await writeFile(
-    path.join(bob, '.superwiki/state/current.json'),
-    JSON.stringify({ repo: 'other/wiki', commit: await git(mirror, 'rev-parse', 'HEAD') }),
+    path.join(bob, '.superwiki/projects/other/wiki/storefront/state/current.json'),
+    JSON.stringify({
+      repo: 'other/wiki',
+      projectId: 'storefront',
+      commit: await git(mirror, 'rev-parse', 'HEAD'),
+    }),
   );
   const separate = await session(folder, bob, 'edition', leaf.full_name);
   const edition = await collectSession(separate);
@@ -217,15 +227,14 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
     await mkdir(path.dirname(p), { recursive: true });
     await writeFile(p, text);
   };
-  await write('superwiki.json', '{"formatVersion":1}');
-  await write('wiki/index.md', '# Wiki');
-  await write('wiki/project/format.md', '# 本库格式');
-  const page = 'wiki/repos/old-name/memory/check.md';
+  await write('format.md', '# 本库格式');
+  await write('storefront/PROJECT.md', '# 项目');
+  const page = 'storefront/repos/old-name/memory/check.md';
   const oldIndex =
     '# 已有目录\n\n| 仓库 | 知识入口 |\n| --- | --- |\n| [主仓](https://github.com/Team/Main) | [项目](old-name/memory/check.md) |\n';
-  await write('wiki/repos/index.md', oldIndex);
+  await write('storefront/repos/index.md', oldIndex);
   await write(page, '# 已观察的现象');
-  const source = (author) => 'wiki/members/' + author + '/inbox/test.md';
+  const source = (author) => 'storefront/members/inbox/' + author + '/test.md';
   const original = (repo) => '# 项目经验\n\n代码仓库：[' + repo + '](https://github.com/' + repo + ')。\n';
   await write(source('anna'), original(renamed.full_name));
   await git(work, 'add', '.');
@@ -234,62 +243,86 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
   const host = {
     meta: async () => ({ default_branch: 'main', clone_url: bare }),
     login: async () => 'anna',
-    otherBounties: async () => [],
+    teamIssues: async () => [],
     createQuestion: async () => ({ number: 1 }),
   };
-  const decide = (target, registered) => (ctx) => {
-    const s = ctx.pending[0],
-      ref = ctx.codeRepositories[s][0].project;
+  let member = 'anna';
+  const decide = (target, registered) => async (dir, ctx) => {
+    const s = source(member);
+    const ref = ctx.codeRepositories[s][0].project;
     assert.equal(ref.id, 100);
     assert.equal(ref.directory, registered);
-    const body = (ctx.pages[target] ?? '# 已观察的现象') + '\n\n[原件](' + ctx.sourceURL + s + '#L1)';
-    return {
-      summary: '收录同一项目的观察',
-      questions: [],
-      bundles: [],
-      outcomes: [{ source: s, status: 'stored', pages: [target], reason: '来源一致' }],
-      edits: [{ path: target, body }],
-    };
+    const file = path.join(dir, target);
+    await mkdir(path.dirname(file), { recursive: true });
+    const body =
+      (await readFile(file, 'utf8').catch(() => '# 已观察的现象')) +
+      '\n\n[原件](https://github.com/' +
+      ctx.repo +
+      '/blob/' +
+      ctx.base +
+      '/' +
+      s +
+      '#L1)';
+    await writeFile(file, body);
+    return '收录同一项目的观察';
   };
   await assert.rejects(
-    dream('team/wiki', run, host, true, decide('wiki/repos/renamed/memory/check.md', 'old-name')),
+    dream(
+      'team/wiki',
+      'storefront',
+      run,
+      host,
+      true,
+      decide('storefront/repos/renamed/memory/check.md', 'old-name'),
+    ),
     /与来源的代码项目不符/,
   );
   // Even before assigning a numeric ID, two legacy entries for the same root
   // must be resolved in the Wiki instead of choosing one by filename.
   await write(
-    'wiki/repos/index.md',
+    'storefront/repos/index.md',
     oldIndex + '| [成员仓](https://github.com/Dev/Renamed) | [旧入口](second/memory/check.md) |\n',
   );
-  await write('wiki/repos/second/memory/check.md', '# 另一个历史入口');
+  await write('storefront/repos/second/memory/check.md', '# 另一个历史入口');
   await git(work, 'add', '.');
   await git(work, 'commit', '-qm', 'Document competing legacy entries');
   await git(work, 'push', bare, 'main');
   await assert.rejects(
-    dream('team/wiki', run, host, true, (ctx) => {
-      assert.deepEqual(ctx.codeRepositories[ctx.pending[0]][0].directoryChoices, ['old-name', 'second']);
-      return decide(page, undefined)(ctx);
+    dream('team/wiki', 'storefront', run, host, true, (dir, ctx) => {
+      assert.deepEqual(ctx.codeRepositories[source(member)][0].directoryChoices, ['old-name', 'second']);
+      return decide(page, undefined)(dir, ctx);
     }),
     /已有多个目录/,
   );
-  await write('wiki/repos/index.md', oldIndex);
+  await write('storefront/repos/index.md', oldIndex);
   await git(work, 'add', '.');
   await git(work, 'commit', '-qm', 'Clarify historical entry');
   await git(work, 'push', bare, 'main');
-  const first = await dream('team/wiki', run, host, true, decide(page, 'old-name'));
-  assert.match(await git(bare, 'show', first.commit + ':wiki/repos/index.md'), /github\.com:100 old-name/);
+  const first = await dream('team/wiki', 'storefront', run, host, true, decide(page, 'old-name'));
+  assert.match(
+    await git(bare, 'show', first.commit + ':storefront/repos/index.md'),
+    /github\.com:100 old-name/,
+  );
   await git(work, 'pull', '--ff-only', bare, 'main');
+  member = 'bob';
   await write(source('bob'), original(leaf.full_name));
   await git(work, 'add', '.');
   await git(work, 'commit', '-qm', 'Second member');
   await git(work, 'push', bare, 'main');
   const before = await git(bare, 'rev-parse', 'main');
   await assert.rejects(
-    dream('team/wiki', run, host, true, decide('wiki/repos/leaf/memory/check.md', 'old-name')),
+    dream(
+      'team/wiki',
+      'storefront',
+      run,
+      host,
+      true,
+      decide('storefront/repos/leaf/memory/check.md', 'old-name'),
+    ),
     /与来源的代码项目不符/,
   );
   assert.equal(await git(bare, 'rev-parse', 'main'), before);
-  const done = await dream('team/wiki', run, host, true, decide(page, 'old-name'));
+  const done = await dream('team/wiki', 'storefront', run, host, true, decide(page, 'old-name'));
   const final = await git(bare, 'show', done.commit + ':' + page);
   assert.ok(final.includes(source('anna')) && final.includes(source('bob')));
   assert.equal(
@@ -304,33 +337,23 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
   await git(work, 'add', '.');
   await git(work, 'commit', '-qm', 'New observation awaiting project scope');
   await git(work, 'push', bare, 'main');
-  await dream('team/wiki', run, host, true, (ctx) => ({
-    summary: '待确认项目范围',
-    questions: [{ title: '下游是否独立维护', body: '请确认此观察的维护范围。', sources: ctx.pending }],
-    bundles: [],
-    edits: [],
-    outcomes: [{ source: source('carol'), status: 'waiting', pages: [], reason: '待确认维护范围' }],
-  }));
+  await dream('team/wiki', 'storefront', run, host, true, async (_dir, ctx) => {
+    assert.equal(ctx.codeRepositories[source('carol')][0].project.id, 100);
+    return '待确认项目范围';
+  });
   await write(
-    'wiki/repos/index.md',
-    (await readFile(path.join(work, 'wiki/repos/index.md'), 'utf8')) +
+    'storefront/repos/index.md',
+    (await readFile(path.join(work, 'storefront/repos/index.md'), 'utf8')) +
       '\n<!-- superwiki-project: github.com:301 edition -->\n',
   );
   await git(work, 'add', '.');
   await git(work, 'commit', '-qm', 'Register independent downstream');
   await git(work, 'push', bare, 'main');
   let revisited = false;
-  await dream('team/wiki', run, host, true, (ctx) => {
-    assert.deepEqual(ctx.pending, [source('carol')]);
+  await dream('team/wiki', 'storefront', run, host, false, async (_dir, ctx) => {
     assert.equal(ctx.codeRepositories[source('carol')][0].project.id, 301);
     revisited = true;
-    return {
-      summary: '经确认限于下游',
-      questions: [],
-      bundles: [],
-      edits: [],
-      outcomes: [{ source: source('carol'), status: 'skipped', pages: [], reason: '没有可收录的新信息' }],
-    };
+    return '经确认限于下游';
   });
   assert.equal(revisited, true);
   assert.throws(

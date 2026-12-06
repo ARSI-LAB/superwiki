@@ -30,6 +30,7 @@ interface SkillFile {
   bytes: Buffer;
 }
 export interface Preview extends Draft {
+  projectId: string;
   base?: string | null;
   changes?: {
     path: string;
@@ -70,7 +71,7 @@ export async function draftPath(p: Project, input: string) {
   const name = basename(target);
   const id = name.replace(/\.md$/i, '');
   if ((dir !== drafts && dir !== inbox) || !idPattern.test(id))
-    throw new Error('请选择 .superwiki/drafts/ 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
+    throw new Error('请选择 当前项目草稿目录 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
   const file = await checked(dir, name);
   if (id === name && (await existingStat(file))?.isDirectory()) {
     return { id, inboxLogin, file, entry: await checked(dir, name, 'SKILL.md'), skill: true };
@@ -102,6 +103,24 @@ export async function saveDraft(projectDir: string, file: string, body: string, 
     return describe(target.id, target.file, body);
   });
 }
+export async function trashDraft(
+  projectDir: string,
+  file: string,
+  previous: string,
+  trash: (path: string) => Promise<void>,
+) {
+  const project = await binding(projectDir);
+  const target = await draftPath(project, file);
+  await locked(await submissionStateFile(project, target, 'lock'), async () => {
+    const current = await draftPath(project, file);
+    if (current.file !== file) throw Error('草稿路径已变化，请刷新待分享列表。');
+    const record = await readJson<Submission>(await submissionStateFile(project, current, 'receipt'));
+    if (record?.repo === project.repo && record.number > 0) throw Error('这份草稿已分享，请刷新待分享列表。');
+    if (decode(await readFile(current.entry)) !== previous) throw Error('草稿内容已变化，请刷新后再删除。');
+    await trash(current.file);
+  });
+}
+
 /** Install a complete new draft atomically without replacing the member's edits. */
 export async function createAssistantDraft(projectDir: string, id: string, body: string) {
   const project = await binding(projectDir);
@@ -196,6 +215,7 @@ export async function readSelection(p: Project, input: string) {
   const preview: Preview = {
     ...describe(target.id, target.file, body),
     projectDir: p.projectDir,
+    projectId: p.projectId,
     repo: p.repo,
     hash: target.skill
       ? digest(JSON.stringify(manifest.map((f) => [f.path, f.mode, f.hash])))
@@ -231,7 +251,7 @@ export async function checkDraftIdentity(p: Project, draft: Preview, login: stri
 }
 
 export function submissionDescription(draft: Preview, login: string) {
-  const path = memberInbox(login) + '/' + draft.id + (draft.files ? '' : '.md');
+  const path = memberInbox(draft.projectId, login) + '/' + draft.id + (draft.files ? '' : '.md');
   return {
     login,
     title: draft.title.slice(0, 240),
