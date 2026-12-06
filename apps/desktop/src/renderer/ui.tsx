@@ -226,9 +226,14 @@ export function Modal({
     <dialog
       ref={dialog}
       aria-labelledby="modal-heading"
-      onClose={close}
+      onClose={(event) => {
+        if (event.currentTarget.isConnected && !event.currentTarget.open) close();
+      }}
       onCancel={(event) => {
-        if (preventCancel) event.preventDefault();
+        // Let React remove the dialog before the launcher can reopen it.
+        // Native Escape otherwise hides it before the queued close event updates state.
+        event.preventDefault();
+        if (!preventCancel) close();
       }}
     >
       <div className="modal">
