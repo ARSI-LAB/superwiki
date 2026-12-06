@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 test('直接转人工的分享能轮询到关闭、重开与合并，并在重启后保留最终状态', { timeout: 45_000 }, async (t) => {
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-curator-lifecycle-'));
   const bin = path.join(temp, 'bin');
-  const dir = path.join(temp, 'state/demo/wiki');
+  const dir = path.join(temp, 'state/demo/wiki/storefront');
   await mkdir(bin);
   await installGh(bin, new URL('./fixtures/curator-lifecycle-gh.mjs', import.meta.url));
   const phaseFile = path.join(temp, 'phase');
@@ -32,6 +32,8 @@ test('直接转人工的分享能轮询到关闭、重开与合并，并在重�
   delete env.SUPERWIKI_WEBHOOK_PORT;
   const args = [
     entry,
+    '--project-id',
+    'storefront',
     '--repo',
     'demo/wiki',
     '--state-dir',
@@ -83,14 +85,18 @@ test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
   t.after(() => rm(temp, { recursive: true, force: true }));
   await installGh(temp, "console.error('offline'); process.exit(1);");
   const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
-  const proc = spawn(process.execPath, [cli, 'curator', 'run', '--once', '--repo', 'demo/wiki', '--json'], {
-    env: {
-      ...process.env,
-      PATH: temp + path.delimiter + process.env.PATH,
-      SUPERWIKI_CURATOR_HOME: path.join(temp, 'state'),
+  const proc = spawn(
+    process.execPath,
+    [cli, 'curator', 'run', '--once', '--project-id', 'storefront', '--repo', 'demo/wiki', '--json'],
+    {
+      env: {
+        ...process.env,
+        PATH: temp + path.delimiter + process.env.PATH,
+        SUPERWIKI_CURATOR_HOME: path.join(temp, 'state'),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  );
   let stdout = '';
   let stderr = '';
   proc.stdout.on('data', (chunk) => {
@@ -101,7 +107,7 @@ test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
   });
   assert.equal((await once(proc, 'close'))[0], 1);
   assert.equal(stdout, '');
-  assert.deepEqual(JSON.parse(stderr), { error: 'gh: offline' });
+  assert.deepEqual(JSON.parse(stderr), { error: 'gh: offline', code: 'COMMAND_FAILED' });
 });
 
 test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签名投递', { timeout: 20_000 }, async (t) => {
@@ -115,7 +121,7 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   const { port } = probe.address();
   await new Promise((resolve) => probe.close(resolve));
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-webhook-'));
-  const opts = { stateDir: path.join(temp, 'state') };
+  const opts = { projectId: 'storefront', stateDir: path.join(temp, 'state') };
   const repo = 'demo/wiki';
   const secret = 'test-signature-key';
   const config = { mode: 'webhook', port, publicUrl: 'https://example.org/github', secret };
@@ -128,7 +134,17 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   const entry = fileURLToPath(new URL('../../packages/curator/dist/run.js', import.meta.url));
   const child = spawn(
     process.execPath,
-    [entry, '--repo', repo, '--state-dir', opts.stateDir, '--interval-ms', '100'],
+    [
+      entry,
+      '--project-id',
+      'storefront',
+      '--repo',
+      repo,
+      '--state-dir',
+      opts.stateDir,
+      '--interval-ms',
+      '100',
+    ],
     {
       env: {
         ...process.env,
@@ -181,11 +197,15 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   assert.equal((await curatorStatus(repo, opts)).recent[0]?.status, 'review');
   const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
   function request(action) {
-    const output = execFileSync(process.execPath, [cli, 'curator', action, '--repo', repo, '--json'], {
-      encoding: 'utf8',
-      env: { ...process.env, SUPERWIKI_CURATOR_HOME: opts.stateDir },
-    });
-    assert.deepEqual(JSON.parse(output), { repo, requested: action });
+    const output = execFileSync(
+      process.execPath,
+      [cli, 'curator', action, '--project-id', 'storefront', '--repo', repo, '--json'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, SUPERWIKI_CURATOR_HOME: opts.stateDir },
+      },
+    );
+    assert.deepEqual(JSON.parse(output), { repo, projectId: 'storefront', requested: action });
   }
   request('scan');
   const scanned = await waitStatus((s) => s.recent[0]?.status === 'closed');
@@ -213,7 +233,7 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
 test('每天审阅在本机设定时间只触发一次，提问轮询独立继续', { timeout: 20000 }, async (t) => {
   const { configureCurator, curatorStatus } = await import('../../packages/curator/dist/index.js');
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-schedules-'));
-  const opts = { stateDir: path.join(temp, 'state') };
+  const opts = { projectId: 'storefront', stateDir: path.join(temp, 'state') };
   const repo = 'demo/wiki';
   await configureCurator(
     repo,
@@ -250,6 +270,8 @@ test('每天审阅在本机设定时间只触发一次，提问轮询独立继�
       '--import',
       pathToFileURL(clock).href,
       entry,
+      '--project-id',
+      'storefront',
       '--repo',
       repo,
       '--state-dir',
@@ -284,4 +306,39 @@ test('每天审阅在本机设定时间只触发一次，提问轮询独立继�
   const status = await curatorStatus(repo, opts);
   assert.equal(new Date(status.history.submission.lastScan).getHours(), 18);
   assert.equal(new Date(status.history.submission.nextScan).getDate(), 2);
+});
+
+test('并发启动接管旧进程锁时只产生一个有效持有者', async (t) => {
+  const { acquire, owner } = await import('../../packages/curator/dist/worker-process.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'superwiki-worker-lease-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'process.lock');
+  const expired = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+  await once(expired, 'exit');
+  await writeFile(
+    file,
+    JSON.stringify({ pid: expired.pid, token: 'old', startedAt: new Date(0).toISOString() }),
+  );
+  await utimes(file, new Date(0), new Date(0));
+
+  const acquired = (await Promise.all(Array.from({ length: 12 }, () => acquire(file)))).filter(Boolean);
+  assert.equal(acquired.length, 1);
+  const [first] = acquired;
+  assert.equal((await owner(file)).token, first.token);
+  assert.equal(await acquire(file, 'once'), undefined);
+  await first.release();
+
+  const next = await acquire(file, 'once');
+  assert.ok(next);
+  assert.notEqual(next.token, first.token);
+  await first.release();
+  assert.deepEqual(await owner(file), {
+    token: next.token,
+    startedAt: next.startedAt,
+    once: true,
+    configuring: false,
+    pid: process.pid,
+  });
+  await next.release();
+  assert.equal(await owner(file), undefined);
 });

@@ -37,7 +37,7 @@ export function EditorExplorer({
         files
           .filter((f) => f.path.includes('/'))
           .map((f) => f.path.split('/')[0] + '/')
-          .filter((p) => p !== 'wiki/' && !active.startsWith(p)),
+          .filter((p) => !active.startsWith(p)),
       ),
   );
   useEffect(() => {

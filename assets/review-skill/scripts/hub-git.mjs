@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { format } from 'prettier';
 import {
@@ -25,19 +24,6 @@ export function command(program, args, opts = {}) {
     timeout: 180000,
     ...opts,
   });
-}
-
-export async function atomicJson(path, value) {
-  await mkdir(dirname(path), { recursive: true });
-  const temp = path + '.' + randomUUID() + '.tmp';
-  try {
-    await writeFile(temp, JSON.stringify(value, null, 2) + '\n', {
-      flag: 'wx',
-    });
-    await rename(temp, path);
-  } finally {
-    await rm(temp, { force: true });
-  }
 }
 
 export function github(repo, headRepository = repo) {

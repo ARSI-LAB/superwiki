@@ -37,6 +37,7 @@
   "build": {
     "appId": "org.superwiki.desktop",
     "productName": "SuperWiki",
+    "icon": "src/main/superwiki-dock.png",
     "directories": {
       "output": "release"
     },
@@ -48,6 +49,10 @@
       {
         "from": "dist/main/cli",
         "to": "cli"
+      },
+      {
+        "from": "dist/main/cli/dist/assets/wiki-template/templates/member/inbox/.gitkeep",
+        "to": "cli/dist/assets/wiki-template/templates/member/inbox/.gitkeep"
       }
     ],
     "npmRebuild": false,

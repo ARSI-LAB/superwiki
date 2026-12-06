@@ -1,14 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
-import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
+import { defaultHead, git, repoSlug, repoURL } from './adapters.js';
 import { readGitBlobs } from './git-blobs.js';
 import {
   binding,
   checked,
   local,
   locked,
-  maybeRead,
   projectRoot,
   renameLocal,
   readJson,
@@ -17,24 +16,33 @@ import {
   type Project,
 } from './local.js';
 
-import { isMemberInbox, markdownTitle, validWikiSegment } from './wiki-format.js';
+import { markdownTitle } from './wiki-format.js';
+import { readWikiTree, type WikiBlob } from './wiki-tree.js';
 
-type WikiLocation = Pick<Project, 'projectDir' | 'repo'>;
+type WikiLocation = Pick<Project, 'projectDir' | 'repo' | 'projectId'>;
 
 export interface Snapshot {
+  formatPath: string;
+  projectId: string;
   repo: string;
   commit: string;
   root: string;
   syncedAt: string;
   stale: boolean;
 }
-async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
+export async function snapshotState(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
-  if (!state || state.repo !== p.repo || !sha(state.commit)) return null;
+  return state?.repo === p.repo && state.projectId === p.projectId && sha(state.commit) ? state : null;
+}
+
+async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
+  const state = await snapshotState(p);
+  if (!state) return null;
   const cache = await local(p, 'cache');
   await mkdir(cache, { recursive: true });
   try {
-    await materialize(await local(p, 'wiki-git'), state.commit, cache);
+    const checkout = await local(p, 'wiki-git');
+    await materialize(checkout, state.commit, cache, await readWikiTree(checkout, state.commit, p.projectId));
   } catch (error) {
     throw new Error(
       '无法校验或修复已缓存的 Wiki 提交 ' +
@@ -44,8 +52,16 @@ async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
       { cause: error },
     );
   }
-  const root = join(cache, state.commit, 'wiki');
-  return { repo: p.repo, commit: state.commit, syncedAt: state.syncedAt, root, stale: !!state.stale };
+  const root = join(cache, state.commit, p.projectId);
+  return {
+    repo: p.repo,
+    projectId: p.projectId,
+    formatPath: join(cache, state.commit, 'format.md'),
+    commit: state.commit,
+    syncedAt: state.syncedAt,
+    root,
+    stale: !!state.stale,
+  };
 }
 
 export async function cached(p: WikiLocation) {
@@ -68,71 +84,17 @@ export async function mirror(p: WikiLocation) {
   if (remotes.includes('origin')) {
     const origin = repoSlug(await git(target, ['config', '--get', 'remote.origin.url']));
     if (origin.toLowerCase() !== p.repo.toLowerCase()) {
-      if (await maybeRead(await local(p, 'config.json')))
-        throw new Error('本地 Wiki 检出的远端与项目绑定不符。');
-      // An interrupted first join can leave an origin before it creates a binding.
-      await git(target, ['remote', 'set-url', 'origin', repoURL(p.repo) + '.git']);
+      throw new Error('本地 Wiki 检出的远端与项目绑定不符。');
     }
   } else await git(target, ['remote', 'add', 'origin', repoURL(p.repo) + '.git']);
   return target;
-}
-
-export async function checkFormat(checkout: string, ref: string) {
-  let version;
-  try {
-    const item = await git(checkout, ['ls-tree', ref, '--', 'superwiki.json']);
-    if (!/^100644 blob /.test(item)) throw new Error();
-    version = JSON.parse(await git(checkout, ['show', ref + ':superwiki.json'])).formatVersion;
-  } catch {
-    throw new Error('Wiki 缺少可读的 superwiki.json，需要 formatVersion 1。');
-  }
-  if (version !== 1)
-    throw new Error('此 Wiki 的 formatVersion 为 ' + String(version) + '，当前客户端仅支持版本 1。');
-}
-
-interface WikiBlob {
-  oid: string;
-  size: number;
-  executable: boolean;
-}
-
-export class InvalidWikiTree extends Error {}
-
-export async function readWikiTree(checkout: string, commit: string) {
-  const files = new Map<string, WikiBlob>();
-  const entries = (await gitBytes(checkout, ['ls-tree', '-rzl', commit, '--', 'wiki']))
-    .toString()
-    .split('\0')
-    .filter(Boolean);
-  const keys = new Map<string, string>();
-  for (const entry of entries) {
-    if (isMemberInbox(entry.slice(entry.indexOf('\t') + 1))) continue;
-    const match = /^100(?:644|755) blob ([a-f0-9]{40,64}) +(\d+)\t(wiki\/.+)$/s.exec(entry);
-    if (!match) throw new InvalidWikiTree('正式知识只支持普通文件。');
-    const name = match[3]!;
-    const parts = name.split('/');
-    for (let i = 0; i < parts.length; i++) {
-      const segment = parts[i]!;
-      if (!validWikiSegment(segment)) throw new InvalidWikiTree('知识库含无效路径：' + name);
-      const prefix = parts.slice(0, i + 1).join('/');
-      const key = prefix.normalize('NFC').toLowerCase();
-      if (keys.has(key) && keys.get(key) !== prefix)
-        throw new InvalidWikiTree(
-          '知识库路径存在大小写或 Unicode 规范化冲突：' + keys.get(key) + ' / ' + prefix,
-        );
-      keys.set(key, prefix);
-    }
-    files.set(name, { oid: match[1]!, size: Number(match[2]), executable: entry.startsWith('100755 ') });
-  }
-  if (!files.has('wiki/index.md')) throw new InvalidWikiTree('知识库缺少 wiki/index.md。');
-  return files;
 }
 
 async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
   let found = 0;
   async function walk(dir: string, prefix: string): Promise<boolean> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
-      const name = prefix + '/' + entry.name;
+      const name = prefix ? prefix + '/' + entry.name : entry.name;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!(await walk(path, name))) return false;
@@ -152,22 +114,16 @@ async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
     }
     return true;
   }
-  const wiki = join(destination, 'wiki');
+
   try {
-    return (
-      (await lstat(destination)).isDirectory() &&
-      (await lstat(wiki)).isDirectory() &&
-      (await walk(wiki, 'wiki')) &&
-      found === files.size
-    );
+    return (await lstat(destination)).isDirectory() && (await walk(destination, '')) && found === files.size;
   } catch (err) {
     if (['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code || '')) return false;
     throw err;
   }
 }
 
-async function materialize(checkout: string, commit: string, cache: string) {
-  const files = await readWikiTree(checkout, commit);
+async function materialize(checkout: string, commit: string, cache: string, files: Map<string, WikiBlob>) {
   const destination = join(cache, commit);
   if (await matchesTree(destination, files)) return;
   const stage = await mkdtemp(join(cache, '.snapshot-'));
@@ -215,16 +171,17 @@ export async function syncBound(p: WikiLocation) {
       return previous;
     }
     const ref = 'refs/remotes/origin/' + branch;
-    await checkFormat(checkout, ref);
     const commit = await git(checkout, ['rev-parse', ref]);
     if (!sha(commit)) throw new Error('Git 返回了无效提交标识。');
     const cache = await local(p, 'cache');
     await mkdir(cache, { recursive: true });
-    await materialize(checkout, commit, cache);
+    await materialize(checkout, commit, cache, await readWikiTree(checkout, commit, p.projectId));
     const snapshot: Snapshot = {
       repo: p.repo,
+      projectId: p.projectId,
       commit,
-      root: join(cache, commit, 'wiki'),
+      root: join(cache, commit, p.projectId),
+      formatPath: join(cache, commit, 'format.md'),
       syncedAt: new Date().toISOString(),
       stale: false,
     };
@@ -240,14 +197,15 @@ export async function getProject(projectDir: string) {
   const p = await binding(projectDir);
   return {
     ...p,
+    draftDir: await local(p, 'drafts'),
     memberDir: p.memberLogin ? await local(p, 'members', p.memberLogin) : undefined,
     snapshot: await cached(p),
   };
 }
 
-export async function listKnowledge(projectDir: string, query = '') {
+export async function listKnowledge(projectDir: string, query = '', refresh = false) {
   const p = await binding(projectDir);
-  return listTeamKnowledge(p, query);
+  return listTeamKnowledge(p, query, refresh);
 }
 
 export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = false) {
@@ -264,12 +222,19 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
       const body = await readFile(full, 'utf8');
       if (query && !(path + '\n' + body).toLowerCase().includes(query.toLowerCase())) continue;
-      entries.push({ path, body, title: markdownTitle(body, child.name) });
+      const author = /^members\/inbox\/([^/]+)\//i.exec(path)?.[1];
+      const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
+      const title = markdownTitle(body, child.name);
+      entries.push({
+        path,
+        body,
+        title: author ? ['成员经验', author, date, title].filter(Boolean).join(' · ') : title,
+      });
     }
   }
   await walk(snapshot.root);
   entries.sort((a, b) =>
-    a.path === 'index.md' ? -1 : b.path === 'index.md' ? 1 : a.path.localeCompare(b.path),
+    a.path === 'PROJECT.md' ? -1 : b.path === 'PROJECT.md' ? 1 : a.path.localeCompare(b.path),
   );
   return { snapshot, entries };
 }

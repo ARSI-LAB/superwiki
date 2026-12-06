@@ -17,7 +17,10 @@ export function createWorkspaceSession(storeFile: string, onSwitch: () => void) 
   }
   async function persist(next: Settings) {
     await writeJson(storeFile, next);
-    const switched = settings.active?.repo !== next.active?.repo || settings.active?.dir !== next.active?.dir;
+    const switched =
+      settings.active?.repo !== next.active?.repo ||
+      settings.active?.dir !== next.active?.dir ||
+      settings.active?.projectId !== next.active?.projectId;
     settings = next;
     if (switched) {
       session = randomUUID();
@@ -29,7 +32,7 @@ export function createWorkspaceSession(storeFile: string, onSwitch: () => void) 
     return settings.active.dir;
   }
   function activeTeam() {
-    const team = settings.active && findTeam(settings, settings.active.repo);
+    const team = settings.active && findTeam(settings, settings.active.repo, settings.active.projectId);
     if (!team) throw Error('请先选择团队知识库。');
     return team;
   }

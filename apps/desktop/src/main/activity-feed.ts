@@ -19,6 +19,7 @@ export function createActivityFeed(
       dataDir,
       'activity',
       activeTeam().repo.toLowerCase(),
+      activeTeam().projectId,
       source === 'bounties' ? 'bounties-v3.json' : 'reviews-v1.json',
     );
   }
@@ -59,7 +60,9 @@ export function createActivityFeed(
   async function refreshTeamActivity(source: 'bounties' | 'reviews'): Promise<ActivitySnapshot> {
     const file = teamActivityFile(source);
     const repo = activeTeam().repo;
-    const list = await (source === 'bounties' ? core.listBounties(current()) : core.listReviews(repo));
+    const list = await (source === 'bounties'
+      ? core.listBounties(current())
+      : core.listReviews(repo, activeTeam().projectId));
     const activity = { ...list, refreshedAt: new Date().toISOString(), stale: false };
     await core.writeJson(file, { repo, activity }).catch(() => {
       // A failed cache write should not suppress a successful refresh.
@@ -124,7 +127,9 @@ export function createActivityFeed(
 
   async function refreshPersonalActivity() {
     const started = session.id;
-    const result = await core.listActivity(current());
+    const dir = current();
+    const { repo, projectId } = activeTeam();
+    const result = await core.withProjectSelection({ repo, projectId, dir }, () => core.listActivity(dir));
     if (session.id === started) {
       onActivity(result);
     }

@@ -73,9 +73,3 @@ export async function repairEvidenceBatches(source, reviewed, final, merged, pro
     await rm(repo, {recursive:true, force:true, maxRetries:4, retryDelay:150});
   }
 }
-
-export async function repairEvidence(repo, reviewed, final, merged) {
-  const parts = await repairEvidenceBatches(repo, reviewed, final, merged, JSON.stringify);
-  if (parts.length !== 1) throw Error('PR repair evidence exceeds one bounded triage context');
-  return parts[0];
-}

@@ -35,8 +35,8 @@ export async function readReviewInput({ reviewContextPath, systemPromptPath }) {
   return { protocol: reviewProtocol, context, raw };
 }
 
-/** Match prepare.mjs: the selected candidate supplies the entry and its routed
- * references. Repository guides come from the same frozen trusted revision. */
+/** Match prepare.mjs: the selected candidate supplies its entry and suggested topics.
+ * The replay also mounts its complete reference library. Repository guides come from the same frozen trusted revision. */
 export function selectReviewInput(input, docs, paths) {
   if (input.protocol !== reviewProtocol) {
     const routed = routeSkill(docs, paths);
@@ -44,7 +44,7 @@ export function selectReviewInput(input, docs, paths) {
       protocol: input.protocol,
       entry: input.originalPrompt,
       routed,
-      mount: routed,
+      mount: docs,
       guidance: JSON.stringify(Object.fromEntries(routed)),
       guidePaths: [],
     };
@@ -90,7 +90,7 @@ export function selectReviewInput(input, docs, paths) {
     protocol: input.protocol,
     entry,
     routed,
-    mount: null,
+    mount: docs,
     guidePaths: [...guidePaths],
     guidance: 'Trusted review context: ' + JSON.stringify(documents),
   };

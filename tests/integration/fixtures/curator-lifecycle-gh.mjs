@@ -18,7 +18,7 @@ const pr = {
   user: { login: 'member' },
   author_association: 'COLLABORATOR',
   html_url: 'https://github.com/' + slug + '/pull/51',
-  head: { ref: 'submissions/another-member/abc', sha: 'a'.repeat(40), repo: { full_name: slug } },
+  head: { ref: 'submissions/another-member/storefront/abc', sha: 'a'.repeat(40), repo: { full_name: slug } },
   base: { ref: 'main', repo: { full_name: slug } },
   labels: [{ name: 'superwiki-submission' }, { name: 'superwiki-review' }],
 };

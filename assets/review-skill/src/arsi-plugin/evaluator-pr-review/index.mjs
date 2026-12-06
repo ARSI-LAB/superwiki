@@ -37,7 +37,6 @@ async function identity() {
     './measurement.mjs',
     './case-cache.mjs',
     '../../codex.mjs',
-    '../../workspace-files.mjs',
     '../../review-layout.mjs',
     '../../evaluator-plugin/index.mjs',
     '../../evaluator-plugin/patch.yaml',

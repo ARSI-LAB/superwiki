@@ -22,11 +22,11 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
     [inland, '# 站点笔记\n\n河谷观测记录。\n'],
     ['members/observer.md', '# 观测成员\n\n负责海况核验。\n\n[现场经验](../观测/海岸/notes.md)\n'],
   ]) {
-    const target = path.join(editor, 'wiki', file);
+    const target = path.join(editor, 'storefront', file);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, body);
   }
-  await git('-C', editor, 'add', 'wiki');
+  await git('-C', editor, 'add', 'storefront');
   await git(
     '-C',
     editor,
@@ -50,6 +50,7 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
     if ((await folder(name).getAttribute('aria-expanded')) === 'false') await folder(name).click();
     assert.equal(await folder(name).getAttribute('aria-expanded'), 'true');
   };
+  assert.equal(await folder('skill').innerText(), 'skill');
   await expand('观测');
   await expand('观测/海岸');
   await file(coast).click();
@@ -100,10 +101,10 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
     await page.keyboard.insertText(value);
   };
   const updated =
-    (await git('--git-dir', gitdir, 'show', base + ':wiki/' + name)).stdout + '\n补充交接记录。\n';
+    (await git('--git-dir', gitdir, 'show', base + ':storefront/' + name)).stdout + '\n补充交接记录。\n';
   await replaceText(updated);
   await button('新建文件').click();
-  await page.getByLabel('仓库相对路径').fill('wiki/domains/编辑验收.md');
+  await page.getByLabel('仓库相对路径').fill('storefront/workflow/editor/编辑验收.md');
   await button('保存文件路径').click();
   await ready();
   await replaceText('# 交接说明\n\n请附上恢复轮次。\n');
@@ -126,12 +127,12 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   await button('预览 Markdown').click();
   await page.getByRole('region', { name: 'Markdown 预览' }).waitFor();
   const tabs = page.getByLabel('已打开的文件');
-  await tabs.getByTitle('wiki/' + name, { exact: true }).click();
+  await tabs.getByTitle('storefront/' + name, { exact: true }).click();
   await surface
     .getByText(/补充交接记录/)
     .first()
     .waitFor();
-  await tabs.getByTitle('wiki/domains/编辑验收.md', { exact: true }).click();
+  await tabs.getByTitle('storefront/workflow/editor/编辑验收.md', { exact: true }).click();
   await page.getByRole('heading', { name: '交接说明' }).waitFor();
   const separator = page.getByRole('separator', { name: '调整资源管理器宽度' });
   const width = Number(await separator.getAttribute('aria-valuenow'));
@@ -151,12 +152,12 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   await filter.press('Escape');
   await button('删除文件').click();
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
-  await tabs.getByTitle('wiki/domains/编辑验收.md', { exact: true }).waitFor();
+  await tabs.getByTitle('storefront/workflow/editor/编辑验收.md', { exact: true }).waitFor();
   await button('移动或重命名').click();
-  await page.getByLabel('仓库相对路径').fill('wiki/project/交接验收.md');
+  await page.getByLabel('仓库相对路径').fill('storefront/rule/交接验收.md');
   await button('保存文件路径').click();
   await ready();
-  const disposable = 'wiki/domains/delete-check.md';
+  const disposable = 'storefront/workflow/editor/delete-check.md';
   await button('新建文件').click();
   await page.getByLabel('仓库相对路径').fill(disposable);
   await button('保存文件路径').click();
@@ -175,9 +176,9 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
     .waitFor();
   await button('查看改动').click();
   const diff = await page.locator('.wiki-diff').innerText();
-  assert.ok(diff.includes('wiki/' + name));
-  assert.ok(diff.includes('wiki/project/交接验收.md'));
-  assert.ok(!diff.includes('wiki/domains/编辑验收.md'));
+  assert.ok(diff.includes('storefront/' + name));
+  assert.ok(diff.includes('storefront/rule/交接验收.md'));
+  assert.ok(!diff.includes('storefront/workflow/editor/编辑验收.md'));
   const revision = await page.evaluate(async () => (await window.superwiki.wikiEditor()).revision);
   await page.getByLabel('PR 标题').fill('更新交接文件');
   const fromFork = page.getByRole('checkbox', { name: '从 fork 提交' });
@@ -210,9 +211,9 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   assert.deepEqual(pr.labels, []);
   assert.equal((await git('--git-dir', gitdir, 'rev-parse', branch)).stdout.trim(), pushed);
   assert.equal((await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim(), base);
-  assert.equal((await git('--git-dir', gitdir, 'show', branch + ':wiki/' + name)).stdout, updated);
+  assert.equal((await git('--git-dir', gitdir, 'show', branch + ':storefront/' + name)).stdout, updated);
   assert.match(
-    (await git('--git-dir', gitdir, 'show', branch + ':wiki/project/交接验收.md')).stdout,
+    (await git('--git-dir', gitdir, 'show', branch + ':storefront/rule/交接验收.md')).stdout,
     /恢复轮次/,
   );
   const retried = await page.evaluate(

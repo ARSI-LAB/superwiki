@@ -1,43 +1,98 @@
-# 团队 Wiki 目录与收录规范
+# 团队 Wiki 的项目与目录格式
 
-一个逻辑项目共用一个团队 Wiki。大家在自己的代码检出准备草稿，通过 PR 一起维护正式条目和索引。成员和 Agent 阅读的快照取自团队仓库默认分支的一个 Git 提交。
+团队 Wiki 使用启用 Issues 的 GitHub 仓库，一个仓库可以承载多个逻辑项目。成员在本地 Git 检出中选择 Wiki 地址和项目，两项一起决定知识来源、投稿去向和自动化范围。多个检出可以绑定同一个项目，同一个代码仓的不同检出也可以分别绑定不同项目。
 
-## 建库后有哪些文件
+## 示例仓库
 
-`superwiki wiki init` 创建以下入口。团队可按需在各索引下添加条目。
+下面的团队同时维护商城和商家后台。两个项目都可以在项目首页链接同一个前端代码仓。
 
-| 团队仓库中的路径 | 用途 |
-| --- | --- |
-| `README.md` | 指向正式知识首页，提供已填入当前仓库地址的成员接入提示词。 |
-| `superwiki.json` | 声明仓库格式，当前客户端读取 `formatVersion: 1`。 |
-| `curator/memory.md` | 团队审定的 Curator 整理手册，独立于面向成员的 Wiki 快照。 |
-| `wiki/index.md` | 正式知识首页，链接项目、领域和成员三个索引。 |
-| `wiki/project/index.md` | 团队确认的项目规则和共同工作流程。 |
-| `wiki/domains/index.md` | 按任务领域查找可复用的做法和 Skill。 |
-| `wiki/members/index.md` | 查找成员职责、工作环境和个人经验。 |
-| `templates/member/` | 新成员的首页模板和待整理区骨架。首页中的 `{{login}}` 在加入时替换为 GitHub 登录名。 |
-| `.github/ISSUE_TEMPLATE/bounty.yml` | 在 GitHub 上征集团队证据的 Issue 表单。 |
+```text
+team-wiki/
+├── README.md                         团队首页和接入说明
+├── format.md                         全库目录及收录规范
+├── templates/                        成员接入与提问表单模板
+├── .github/ISSUE_TEMPLATE/           按项目生成的 GitHub 提问表单
+├── storefront/
+│   ├── PROJECT.md                    一级标题为「商城」
+│   ├── rule/退款审批.md
+│   ├── workflow/退款处理.md
+│   ├── skill/checkout-debug/
+│   │   ├── SKILL.md
+│   │   └── references/支付渠道.md
+│   ├── memory/支付渠道切换.md
+│   ├── curator/memory.md             商城的整理手册
+│   └── members/
+│       ├── index.md                  商城成员索引
+│       ├── alice/
+│       │   ├── index.md              Alice 在商城项目的职责
+│       │   └── 支付联调环境.md        已整理的个人经验
+│       ├── bob/index.md
+│       └── inbox/
+│           ├── alice/refund-timeout.md
+│           └── bob/test-payments/SKILL.md
+└── merchant-console/
+    ├── PROJECT.md                    一级标题为「商家后台」
+    ├── rule/
+    ├── workflow/商家入驻.md
+    ├── skill/
+    ├── memory/
+    ├── curator/memory.md
+    └── members/
+        ├── index.md
+        ├── alice/index.md
+        └── inbox/alice/onboarding.md
+```
 
-## 条目放在哪里
+下面是一份 `storefront/PROJECT.md`。成员绑定时看到「商城（storefront）」。项目覆盖哪些代码仓、由谁维护，都可以在这里说明。
 
-按读者要解决的问题选择位置。团队统一执行的约定放在 `wiki/project/`，特定任务中可复用的做法放在 `wiki/domains/<domain>/`，与成员现场或职责有关的记录放在 `wiki/members/<login>/`。正文可以用中文，路径建议使用简短、稳定的英文名称。同一条经验与多个主题相关时，让各索引用相对链接指向同一份正文。
+```markdown
+# 商城
 
-例如，某次中断的现场记录可以放在成员目录。从中验证出的通用恢复流程可整理成 `wiki/domains/experiments/resume-run/SKILL.md`，由 `wiki/domains/experiments/index.md` 链接。Skill 写明触发条件、操作步骤和完成条件，配套文件放在同一目录，保留相对路径。
+负责买家结账、支付和退款。相关代码在 [商城前端](https://github.com/acme/web) 和 [订单服务](https://github.com/acme/orders)。
 
-## 个人目录与待整理区
+- [退款审批规则](rule/退款审批.md)
+- [客服退款流程](workflow/退款处理.md)
+- [支付排障 Skill](skill/checkout-debug/SKILL.md)
+- [成员及分工](members/index.md)
+```
 
-`join` 会在**本地代码项目**的 `.superwiki/members/<login>/` 准备个人首页和 `inbox/`。已有成员从团队仓库的已收录资料开始，新成员使用团队模板。重复加入会保留本地编辑。个人首页通过 `superwiki member share-profile` 单独创建 PR，按需补上成员索引链接和空待整理区占位文件。
+## 项目发现、创建与绑定
 
-| 内容所在位置 | 何时对团队可见 |
-| --- | --- |
-| 本地的 `.superwiki/drafts/` 或个人目录的 `inbox/` | 由成员预览并选择单个 Markdown 文件或完整 Skill 目录分享。 |
-| 团队仓库的 `wiki/members/<login>/inbox/` | 投稿合并后永久保存原始材料，通过固定版本链接查看。正式快照、搜索和团队问题查证跳过归档材料。 |
-| 正式条目及其索引 | Dreaming 根据当前知识库更新正式正文和索引，引用原材料。成员同步后即可读取。 |
+客户端读取默认分支，在根目录的一级目录中查找普通文件 `PROJECT.md`。目录名是稳定标识，使用 1 至 42 个小写英文字母、数字、短横线或下划线，以字母或数字开头。`templates` 和 Windows 保留设备名不能用作标识。一级标题用作显示名，改标题可以保留绑定。README.md 的导航链接方便人工阅读，选择器直接读取 Git 提交。
 
-作者可在归档前修正同一份材料。归档后通过新材料补充、更正并引用原件。普通编辑和 Dreaming 均保留 inbox 原文。
+```shell
+superwiki wiki init acme/team-wiki --project-id storefront --title 商城
+superwiki wiki add-project acme/team-wiki --project-id merchant-console --title 商家后台
+superwiki wiki projects acme/team-wiki
+superwiki project join acme/team-wiki --project-id storefront
+superwiki project status --json
+```
 
-分享 Skill 时，SuperWiki 会把 Git 索引已记录的脚本可执行位带入 Wiki。为未跟踪的脚本跨平台声明权限，可在 Skill 根目录的 `.gitattributes` 写入 `scripts/*.sh superwiki-executable`。使用 `-superwiki-executable` 可显式设为普通文件。预览和发布使用同一份权限清单。
+初始化空 Wiki 时同时创建首个项目。添加项目会在默认分支创建项目骨架，并创建对应的 GitHub 提问表单和项目标签。在 GitHub 新建 Issue 时选择「团队提问 · storefront」，表单会自动带上 `bounty` 和 `project:storefront`。手工添加项目时可复制现有项目的目录结构，修改首页，创建对应的项目标签，并复制提问表单、改为该项目的名称和标签。桌面接入时选择本地目录、团队 Wiki 和项目。重复执行 join 可以切换同一 Wiki 内的项目。
 
-## 怎样整理正式知识
+手工建库时，在仓库根目录放置 `format.md` 和 `templates/member/index.md`。后者是首次接入成员的个人首页模板，`{{login}}` 会替换成其 GitHub 登录名。每个项目都需要自己的 `PROJECT.md`。项目改名时修改其中的一级标题即可，目录改名会改变项目标识，原绑定需要重新选择。
 
-维护者可以手动或定时运行 Dreaming。Agent 结合归档、正式正文和团队确认的 `curator/memory.md` 判断哪些改动可直接提交到默认分支。需要重大取舍或证据不足时保留原文，继续整理其他内容。任务卡显示运行摘要。手册由团队显式维护。
+本地 `.superwiki/config.json` 保存当前的 `repo`、`projectId` 和 `memberLogin`。每个绑定在 `.superwiki/projects/<owner>/<wiki>/<projectId>/` 下独立保存草稿、成员资料、快照与编辑状态。`project status --json` 的 `draftDir` 和 `memberDir` 返回可直接使用的绝对路径。切换后原项目的草稿留在原目录，再次切回即可继续编辑。
+
+## 知识收录与投稿
+
+| 项目内目录 | 适用内容 | 商城示例 |
+| --- | --- | --- |
+| rule/ | 团队确认的约束和适用条件 | 哪些退款必须审批 |
+| workflow/ | 人执行的步骤、输入和完成条件 | 客服处理退款的流程 |
+| skill/ | Agent 可重复执行的领域做法 | 包含入口 SKILL.md、脚本和参考资料的支付排障包 |
+| memory/ | 项目经历、决策背景和有依据的观察 | 支付渠道切换的原因 |
+| members/账号/ | 个人职责、环境及正式整理的成员知识 | Alice 的沙箱联调配置 |
+| members/inbox/账号/ | 原始投稿，按项目和作者归档 | Alice 分享的一次超时排查 |
+
+Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwiki draft preview refund-timeout`。预览显示目标仓库、完整路径和内容。确认后执行 `superwiki draft publish refund-timeout`，PR 的目标文件是 `storefront/members/inbox/alice/refund-timeout.md`。Skill 使用同样的命令预览和发布整个目录。成员个人首页通过 `superwiki member share-profile` 单独提交。要补充已整理的个人经验，可在 Wiki 编辑器内编辑 `storefront/members/alice/支付联调环境.md` 并发起修订 PR。
+
+原稿合并后持续保留。整理者可以将同一份观察分别引用到成员环境说明和团队退款流程，以默认分支的固定提交链接标注来源。后续更正通过新稿引用原稿。GitHub 登录名恰好为 inbox 的成员使用 members/@inbox/ 存放正式资料，以保留成员投稿目录。两种本地投稿来源（草稿目录和成员个人目录的 inbox）在同一项目、同一账号下共用草稿标识。不同项目可使用相同标识。
+
+## 阅读和自动化
+
+同步得到所选项目的固定版本快照，入口是 `PROJECT.md`。引用使用 GitHub 上的实际文件路径，例如 `https://github.com/acme/team-wiki/blob/<commit>/storefront/workflow/退款处理.md`。提问、检索、活动和编辑都跟随当前项目。团队提问同时带有 `bounty` 和 `project:<标识>` 标签。
+
+例如同一人把本地检出从商城改绑到商家后台，执行 `superwiki project join acme/team-wiki --project-id merchant-console` 后，新的投稿进入 `merchant-console/members/inbox/alice/`。若需要同时使用两套知识，可以给两个本地检出分别绑定项目。修改根目录的 `format.md` 会影响此 Wiki 的所有项目。
+
+Curator 按 Wiki 地址和项目标识保存任务开关、调度、锁、运行历史与 Dreaming 检查点。Dreaming 阅读根目录 `format.md` 和当前项目的 `curator/memory.md`，整理当前项目的正式知识，并保留成员 inbox 原稿。商城和商家后台可以分别启用或停用任务。

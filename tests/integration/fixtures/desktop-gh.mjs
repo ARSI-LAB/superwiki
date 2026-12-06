@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
@@ -44,8 +44,8 @@ if (args[0] === '--version') {
       process.exit(1);
     }
   }
-  if (command === 'api user' && existsSync(state + '.no-account')) {
-    appendFileSync(state + '.no-account', 'account lookup\n');
+  if (command === 'api user' && existsSync(state + '.login-error')) {
+    console.error(readFileSync(state + '.login-error', 'utf8'));
     process.exit(1);
   }
   if (command === 'api user' && existsSync(state + '.delay-login')) await delay(1000);

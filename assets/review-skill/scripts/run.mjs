@@ -6,14 +6,13 @@ import { parse, stringify } from 'yaml';
 import { createRuntime } from 'arsi';
 import { format } from 'prettier';
 import { collect } from './collect-github.mjs';
-import { atomicJson, command, materializeIncumbent, publishSkill, sourceState } from './hub-git.mjs';
+import { command, materializeIncumbent, publishSkill, sourceState } from './hub-git.mjs';
 import { reviewBaseline, skillPath } from './review-baseline.mjs';
 import { agentBinding, withExperimentEnv } from './experiment-env.mjs';
 import { collectionRoles, loadRoles, reserve, saveRoles } from './pr-roles.mjs';
 import { findingSummary, findingLimitSection, unmatchedSection } from './finding-report.mjs';
 import { organizerStatus, readSelection } from './selection.mjs';
-import { analyzerShards } from '../src/ingest/analyzer-shards.mjs';
-import { digest, readJson, redact } from '../src/ingest/common.mjs';
+import { atomicJson, digest, readJson, redact } from '../src/ingest/common.mjs';
 import {
   effectiveRoutes,
   nativeTopics,
@@ -132,7 +131,7 @@ async function evaluate() {
   });
   const paths = source.git(['ls-tree', '-r', '--name-only', '-z', source.parent]).split('\0').filter(Boolean);
   Object.assign(recipe.policy.config, {
-    shards: analyzerShards(fresh),
+    shards: fresh,
     taskIds: replay.cases.map((c) => c.id),
     repositoryPaths: [...new Set(paths.map((p) => p.split('/').slice(0, 3).join('/')))].sort(),
   });

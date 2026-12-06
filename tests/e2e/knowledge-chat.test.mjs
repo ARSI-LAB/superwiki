@@ -1,8 +1,9 @@
+import { callAgentTool } from '../integration/fixtures/agent-tools.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 test('首页进入临时问答页，可连续追问、引用原文，离开后清空对话', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture);
@@ -12,15 +13,53 @@ test('首页进入临时问答页，可连续追问、引用原文，离开后�
   const codexScript = `#!/usr/bin/env node
 const fs = require('node:fs');
 const input = fs.readFileSync(0, 'utf8');
-const { question, passages, conversation } = JSON.parse(input.trim().split('\\n').at(-1));
-if (question === '无依据的问题' && (conversation.at(-1)?.question !== '项目约定是什么？' || !conversation.at(-1).answer)) throw Error('缺少上一轮问答');
-if (question === '验证重试') {
-  const marker = require('node:path').join(__dirname, 'retried');
-  if (!fs.existsSync(marker)) { fs.writeFileSync(marker, '1'); process.exit(1); }
-}
-const content = question === '无依据的问题' ? { answer: '', sources: [] }
-  : { answer: Array(30).fill(passages[0].text.slice(0, 50)).join('\\n'), sources: [1] };
-fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1], JSON.stringify(content));`;
+const {question,conversation}=JSON.parse(input.trim().split('\\n').at(-1));
+const output=process.argv[process.argv.indexOf('--output-last-message')+1];
+const call=${callAgentTool};
+(async()=>{
+  let answer='',sources=[];
+  if(question.includes('帮我向团队提问：')) {
+    const reference=conversation.at(-1).answer;
+    if(!reference.includes('/blob/')) throw Error('缺少原文');
+    await call('propose_question',{title:'核实无依据的问题',body:'已查阅：'+reference});
+  } else if(question.includes('我想向团队提问')) answer='你希望团队核实什么？';
+  else if(question.includes('预览刷新间隔')) {
+    if(!conversation.at(-1).answer.includes('核实什么')) throw Error('缺少团队提问上下文');
+    await call('propose_question',{title:'预览刷新间隔是多少？',body:'请核对当前预览环境的配置。'});
+  } else if(question.includes('我想分享')) answer='你实际做了什么，观察到什么结果？';
+  else if(question.includes('确认显示了新构建')) {
+    if(!conversation.at(-1).answer.includes('实际做了什么'))throw Error('缺少经验上下文');
+    await call('propose_share',{body:'# 预览缓存刷新\\n\\n清理预览缓存再重试，确认显示了新构建。'});
+  } else if(question.includes('回滚条件')) {
+    const current=await call('read_format',{});
+    await call('propose_format',{original:current.body,body:current.body+'\\n写明回滚条件。\\n'});
+  } else if(question.includes('整理验收页')) {
+    const initial=await call('wiki_workspace',{});
+    const added=await call('write_wiki_file',{revision:initial.revision,path:'storefront/initial.md',body:'# 验收记录'});
+    const moved=await call('move_wiki_file',{revision:added.revision,path:'storefront/initial.md',destination:'storefront/acceptance.md'});
+    const page=await call('read_working_file',{revision:moved.revision,path:'storefront/acceptance.md'});
+    if(page.text!=='# 验收记录') throw Error('工作区内容未更新');
+    await call('publish_wiki',{revision:moved.revision,title:'添加验收记录'});
+    answer='已提交验收页。';
+  } else if(question.includes('第九个条目')) {
+    const page=await call('read_wiki',{path:'PROJECT.md',offset:'0'});
+    const proposal=await call('propose_question',{title:'核对条目',body:page.url});
+    await call('submit',{token:proposal.token});
+    await call('comment_issue',{number:'2',body:'请提供版本。'});
+    await call('set_issue_state',{number:'2',state:'closed'});
+    answer='已核对原文并创建问题。';sources=[page.path];
+  } else {
+    if(question==='验证重试'){
+      const marker=require('node:path').join(__dirname,'retried');
+      if(!fs.existsSync(marker)){fs.writeFileSync(marker,'1');process.exit(1);}
+    }
+    const search=await call('search_wiki',{query:question==='NimbusQuorum'?question:'',offset:'0'});
+    const page=await call('read_wiki',{path:search.matches[0].path,offset:'0'});
+    if(question!=='无依据的问题'){answer=Array(30).fill(page.text.slice(0,50)).join('\\n');sources=[page.path];}
+    else if(!conversation.at(-1).answer)throw Error('缺少上一轮问答');
+  }
+  fs.writeFileSync(output,JSON.stringify({answer,sources}));
+})().catch(e=>{console.error(e);process.exitCode=1;});`;
   if (process.platform === 'win32') {
     const entry = path.join(qaBin, 'node_modules/@openai/codex/bin');
     await mkdir(entry, { recursive: true });
@@ -38,10 +77,10 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
       globalThis.desktopTestClipboard = text;
     };
   });
-  const question = page.getByRole('textbox', { name: '知识库问题' });
+  const question = page.getByRole('textbox', { name: '给 Agent 的消息' });
   await question.fill('项目约定是什么？');
   await question.press('Enter');
-  const chatHeading = page.getByRole('heading', { name: '知识库问答', level: 1 });
+  const chatHeading = page.getByRole('heading', { name: 'Agent 助手', level: 1 });
   await chatHeading.waitFor();
   if (process.platform === 'darwin') assert.equal((await chatHeading.boundingBox()).y, 30);
   const answer = page.locator('.chat-turn');
@@ -55,7 +94,7 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
   assert.equal(await question.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight), true);
   assert.match(
     await link.getAttribute('href'),
-    /^https:\/\/github\.com\/example\/team-wiki\/blob\/[a-f0-9]{40}\/wiki\//,
+    /^https:\/\/github\.com\/example\/team-wiki\/blob\/[a-f0-9]{40}\/storefront\//,
   );
   await button('跳到最新消息').click();
   await button('跳到最新消息').waitFor({ state: 'hidden' });
@@ -66,24 +105,26 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
   assert.ok(copied.startsWith(await answer.locator('.chat-answer').textContent()));
   assert.ok(copied.includes(await link.getAttribute('href')));
   await question.fill('无依据的问题');
-  await button('发送问题').click();
+  await button('发送消息').click();
   await answer.getByRole('button', { name: '向团队提问' }).click();
-  const dialog = page.getByRole('dialog');
-  assert.equal(await dialog.getByLabel('问题正文').evaluate((node) => node === document.activeElement), true);
-  assert.ok((await dialog.getByLabel('问题正文').inputValue()).startsWith('无依据的问题'));
-  assert.equal(await dialog.locator('textarea').count(), 1);
-  assert.equal(await dialog.locator('textarea').evaluate((node) => getComputedStyle(node).resize), 'none');
-  assert.match(await dialog.getByLabel('问题正文').inputValue(), /github\.com\/example\/team-wiki\/blob\//);
-  await dialog.getByRole('button', { name: '取消' }).click();
-  assert.equal(await answer.count(), 2);
+  await button('预览并提交 Issue').click();
+  const dialog = page.getByRole('dialog', { name: '确认团队提问' });
+  const draft = await dialog.getByTestId('agent-edit-preview').textContent();
+  assert.match(draft, /核实无依据的问题/);
+  assert.match(draft, /github\.com\/example\/team-wiki\/blob\//);
+  await dialog.getByRole('button', { name: '返回对话' }).click();
+  assert.equal(await answer.count(), 3);
   await button('首页').click();
   await homeHeading.waitFor();
-  await button('知识库问答').click();
-  await page.getByText('想了解项目里的哪件事？').waitFor();
+  await button('Agent 助手').click();
+  await page.getByText('今天想做什么？').waitFor();
   assert.equal(await answer.count(), 0);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
   await page.waitForFunction(() => innerWidth === 760);
-  await button('项目有哪些开发约定？').click();
+  const scenarios = page.getByRole('group', { name: '常用场景' });
+  await scenarios.getByRole('button', { name: '把经验提交到知识库' }).waitFor();
+  await scenarios.getByRole('button', { name: '向团队提问' }).waitFor();
+  await scenarios.getByRole('button', { name: '查知识库' }).click();
   assert.equal(await question.inputValue(), '项目有哪些开发约定？');
   assert.equal(await question.evaluate((node) => document.activeElement === node), true);
   await question.press('Shift+Enter');
@@ -96,6 +137,143 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
   assert.equal(await answer.count(), 1);
   assert.equal(await question.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+  const archive = path.join(temp, 'archived');
+  const relativePath = 'storefront/members/inbox/mei/memory/rollout_summaries/session.md';
+  await fixture.git('clone', '-q', fixture.gitdir, archive);
+  await mkdir(path.dirname(path.join(archive, relativePath)), { recursive: true });
+  await writeFile(
+    path.join(archive, relativePath),
+    'thread_id: demo\nupdated_at: 2026-12-01T00:00:00Z\n\n# NimbusQuorum\nNimbusQuorum 的验收记录。',
+  );
+  await fixture.git('-C', archive, 'add', relativePath);
+  await fixture.git(
+    '-C',
+    archive,
+    '-c',
+    'user.name=Demo',
+    '-c',
+    'user.email=demo@example.invalid',
+    'commit',
+    '-qm',
+    '归档成员经验',
+  );
+  await fixture.git('-C', archive, 'push', 'origin', 'HEAD:main');
+  const commit = (await fixture.git('-C', archive, 'rev-parse', 'HEAD')).stdout.trim();
+  await question.fill('NimbusQuorum');
+  await question.press('Enter');
+  const evidence = page
+    .locator('.chat-turn')
+    .last()
+    .getByRole('link', { name: /mei.*2026-12-01.*NimbusQuorum/ });
+  await evidence.waitFor();
+  assert.equal(
+    await evidence.getAttribute('href'),
+    'https://github.com/' + fixture.repo + '/blob/' + commit + '/' + relativePath,
+  );
   await button('首页').click();
   await homeHeading.waitFor();
+  await button('Agent 助手').click();
+  const github = async () => JSON.parse(await readFile(fixture.env.GH_STATE, 'utf8'));
+
+  await t.test('常用场景通过对话起草团队问题，确认后创建 Issue', async () => {
+    await scenarios.getByRole('button', { name: '向团队提问' }).click();
+    assert.match(await question.inputValue(), /向团队提问/);
+    assert.equal(await question.evaluate((node) => document.activeElement === node), true);
+    await question.press('Enter');
+    await page.getByText('你希望团队核实什么？', { exact: true }).waitFor();
+    await question.fill('预览刷新间隔是多少？我想核对当前预览环境的配置。');
+    await question.press('Enter');
+    await button('预览并提交 Issue').click();
+    const preview = page.getByRole('dialog', { name: '确认团队提问' });
+    await preview.getByText(fixture.repo + ' / storefront', { exact: true }).waitFor();
+    assert.match(await preview.getByTestId('agent-edit-preview').textContent(), /预览刷新间隔是多少？/);
+    assert.deepEqual((await github()).issues ?? [], []);
+    await preview.getByRole('button', { name: '确认提交 Issue' }).click();
+    assert.equal(
+      await button('查看已提交的 Issue').getAttribute('data-value'),
+      'https://github.com/' + fixture.repo + '/issues/1',
+    );
+    const [issue] = (await github()).issues;
+    assert.equal(issue.title, '[团队提问] 预览刷新间隔是多少？');
+    assert.match(issue.body, /^请核对当前预览环境的配置。\n\n<!-- superwiki:chat [a-f0-9]{64} -->$/);
+    assert.deepEqual(issue.labels, [{ name: 'bounty' }, { name: 'project:storefront' }]);
+    await chatHeading.waitFor();
+  });
+
+  await t.test('口述经验后，Agent 在对话内整理并提交分享 PR', async () => {
+    await scenarios.getByRole('button', { name: '把经验提交到知识库' }).click();
+    assert.match(await question.inputValue(), /分享一条项目经验/);
+    await question.press('Enter');
+    await page.getByText('你实际做了什么，观察到什么结果？').waitFor();
+    await question.fill('当时我清理预览缓存再重试，确认显示了新构建。');
+    await question.press('Enter');
+    await button('预览并提交 PR').click();
+    const preview = page.getByRole('dialog', { name: '确认分享草稿' });
+    await preview.getByText(fixture.repo + ' / storefront', { exact: true }).waitFor();
+    const markdown = await preview.getByTestId('agent-edit-preview').textContent();
+    assert.match(markdown, /^# 预览缓存刷新\n/);
+    assert.match(markdown, /确认显示了新构建/);
+    assert.deepEqual(await page.evaluate(() => window.superwiki.drafts()), []);
+    assert.deepEqual((await github()).pulls, {});
+    await preview.getByRole('button', { name: '确认提交 PR' }).click();
+    assert.equal(
+      await button('查看已提交的 PR').getAttribute('data-value'),
+      'https://github.com/' + fixture.repo + '/pull/1',
+    );
+    assert.match(Object.values((await github()).pulls)[0].title, /预览缓存刷新/);
+    await chatHeading.waitFor();
+  });
+
+  await t.test('在对话里提出格式修改，检查差异后提交只改格式文件的 PR', async () => {
+    await question.fill('帮我修改知识库格式规范，故障处理条目要写明回滚条件。');
+    await question.press('Enter');
+    await button('预览并提交 PR').click();
+    const preview = page.getByRole('dialog', { name: '确认修改知识库格式' });
+    await preview.getByText('format.md', { exact: true }).waitFor();
+    assert.match(await preview.getByTestId('agent-edit-preview').textContent(), /^\+写明回滚条件。$/m);
+    assert.equal(Object.keys((await github()).pulls).length, 1);
+    await preview.getByRole('button', { name: '确认提交 PR' }).click();
+    await page
+      .getByRole('button', { name: '查看已提交的 PR' })
+      .and(page.locator('button[data-value$="/pull/2"]'))
+      .waitFor();
+    const branch = Object.values((await github()).pulls).find((pr) => pr.number === 2).headRefName;
+    const { stdout } = await fixture.git('--git-dir', fixture.gitdir, 'diff', '--name-only', 'main', branch);
+    assert.equal(stdout.trim(), 'format.md');
+  });
+  await t.test('复合请求可由 Agent 当轮查阅和直接创建 Issue', async () => {
+    await writeFile(fixture.env.GH_STATE, JSON.stringify({ ...(await github()), loseIssueResponse: true }));
+    await question.fill('查第九个条目的依据，直接向同事核实，回复后关闭。');
+    await question.press('Enter');
+    await page.getByText('已核对原文并创建问题。').waitFor();
+    const issues = (await github()).issues;
+    assert.equal(issues.length, 2);
+    assert.match(issues.at(-1).body, /\/blob\//);
+    assert.equal(issues.at(-1).state, 'CLOSED');
+    assert.equal(issues.at(-1).comments.length, 1);
+    assert.equal(await answer.last().getByRole('button', { name: '预览并提交 Issue' }).count(), 0);
+  });
+  await t.test('对话直接编辑、移动 Wiki 文件并提交实际的 Git 树', async () => {
+    await question.fill('整理验收页并直接提交 PR');
+    await question.press('Enter');
+    await page.getByText('已提交验收页。').waitFor();
+    const published = Object.values((await github()).pulls).find((pr) => pr.title === '添加验收记录');
+    assert.ok(published);
+    const { stdout } = await fixture.git(
+      '--git-dir',
+      fixture.gitdir,
+      'show',
+      published.headRefName + ':storefront/acceptance.md',
+    );
+    assert.equal(stdout.trim(), '# 验收记录');
+    const diff = await fixture.git(
+      '--git-dir',
+      fixture.gitdir,
+      'diff',
+      '--name-only',
+      'main',
+      published.headRefName,
+    );
+    assert.equal(diff.stdout.trim(), 'storefront/acceptance.md');
+  });
 });

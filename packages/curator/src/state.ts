@@ -1,13 +1,13 @@
+import { projectId } from '@superwiki/core';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { mkdir, readFile, open, stat, unlink } from 'node:fs/promises';
-import { randomUUID, createHash } from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
+import type { Mode, PublicConfig, Schedule, Task } from './config.js';
 
-export { writeJson as storeJson } from '@superwiki/core';
-import type { Mode, PublicConfig } from './config.js';
+export { readJson, storeJson, digest } from './runtime-files.js';
+export type { Task } from './config.js';
 
 export type Kind = 'submission' | 'bounty';
-export type Task = Kind | 'reviewSkill' | 'dreaming';
 export interface AssignmentEvent {
   id: number;
   action: 'assigned' | 'unassigned';
@@ -25,6 +25,7 @@ export interface Result {
   at: string;
 }
 export interface Status {
+  projectId: string;
   repo: string;
   running: boolean;
   stopping?: boolean;
@@ -36,6 +37,7 @@ export interface Status {
   pid?: number;
   startedAt?: string;
   config: PublicConfig;
+  schedules: Record<Task, Schedule>;
   activeMode?: Mode | 'daily' | 'mixed';
   history?: Partial<
     Record<Task, { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string }>
@@ -56,6 +58,7 @@ export interface Delivery {
   at: string;
 }
 export interface Options {
+  projectId: string;
   kind?: Task;
   stateDir?: string;
   pollIntervalMs?: number;
@@ -65,6 +68,7 @@ export function paths(repo: string, opts: Options) {
   const root = resolve(
     opts.stateDir ?? process.env.SUPERWIKI_CURATOR_HOME ?? join(homedir(), '.superwiki', 'curator'),
     ...repo.toLowerCase().split('/'),
+    projectId(opts.projectId),
   );
   return {
     root,
@@ -76,77 +80,6 @@ export function paths(repo: string, opts: Options) {
     items: join(root, 'items'),
     checkout: join(root, 'wiki-git'),
   };
-}
-export function digest(data: unknown) {
-  return createHash('sha256').update(JSON.stringify(data)).digest('hex');
-}
-export async function readJson<T>(file: string): Promise<T | undefined> {
-  try {
-    return JSON.parse(await readFile(file, 'utf8')) as T;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-}
-interface Owner {
-  once?: boolean;
-  configuring?: boolean;
-  pid: number;
-  token: string;
-  startedAt: string;
-}
-function alive(pid: number) {
-  if (!Number.isSafeInteger(pid) || pid < 1) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-export async function owner(file: string) {
-  try {
-    const value = await readJson<Owner>(file);
-    return value && alive(value.pid) ? value : undefined;
-  } catch (error) {
-    if (error instanceof SyntaxError) return;
-    throw error;
-  }
-}
-// Exclusive creation also covers simultaneous starts by CLI and Electron.
-export async function acquire(file: string, configuring = false, once = false) {
-  const token = randomUUID();
-  for (let attempt = 0; attempt < 15; attempt++) {
-    try {
-      const fh = await open(file, 'wx', 0o600);
-      try {
-        await fh.writeFile(
-          JSON.stringify({ token, configuring, once, pid: process.pid, startedAt: new Date().toISOString() }),
-        );
-      } finally {
-        await fh.close();
-      }
-      return async () => {
-        if ((await readJson<Owner>(file))?.token === token) await unlink(file);
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const current = await owner(file);
-      if (current?.configuring) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        continue;
-      }
-      if (current) return;
-      try {
-        const info = await stat(file);
-        if (Date.now() - info.mtimeMs >= 1200) await unlink(file);
-      } catch (missing) {
-        if ((missing as NodeJS.ErrnoException).code !== 'ENOENT') throw missing;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-  throw new Error('未能取得 Curator 进程锁');
 }
 export async function ensureState(repo: string, opts: Options) {
   const dir = paths(repo, opts);

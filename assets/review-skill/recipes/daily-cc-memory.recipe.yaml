@@ -12,7 +12,6 @@ policy:
   id: policy.cc-memory
   config:
     maxRounds: 3
-    analyzerConcurrency: 2
     repositoryPaths: []
     # The hub replaces these examples with today's distilled notes and actual case IDs.
     shards:

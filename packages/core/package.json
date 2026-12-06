@@ -8,11 +8,20 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "superwiki-source": "./src/index.ts",
       "import": "./dist/index.js"
     },
     "./onboarding": {
       "types": "./dist/onboarding.d.ts",
+      "superwiki-source": "./src/onboarding.ts",
+      "browser": "./dist/onboarding.js",
       "import": "./dist/onboarding.js"
+    },
+    "./wiki-links": {
+      "types": "./dist/wiki-links.d.ts",
+      "superwiki-source": "./src/wiki-links.ts",
+      "browser": "./dist/wiki-links.js",
+      "import": "./dist/wiki-links.js"
     }
   },
   "scripts": {

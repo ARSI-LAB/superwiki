@@ -1,10 +1,11 @@
 import { parseArgs } from 'node:util';
-import { runMember } from './member.js';
-import { runCurator } from './index.js';
+import { runMember } from './member-worker.js';
+import { runCurator } from './curator-worker.js';
 
 try {
   const { values } = parseArgs({
     options: {
+      'project-id': { type: 'string' },
       'member-project': { type: 'string' },
       'member-task': { type: 'string' },
       repo: { type: 'string' },
@@ -17,7 +18,7 @@ try {
   if (values['member-project']) {
     const task = values['member-task'];
     if (task !== 'review' && task !== 'scan') throw Error('缺少成员助手任务类型。');
-    await runMember(values['member-project'], task, values.once);
+    await runMember(values['member-project'], task, values.once, values['project-id']);
   } else {
     if (!values.repo) throw new Error('请用 --repo owner/name 指定团队知识库');
     if (
@@ -29,6 +30,7 @@ try {
     )
       throw Error('未知任务');
     const status = await runCurator(values.repo, {
+      projectId: values['project-id'] ?? '',
       once: values.once,
       kind: values.task,
       stateDir: values['state-dir'],

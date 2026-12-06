@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Icon } from './Icon';
+import { labels } from './model';
 import { useWorkbench } from './workbench';
 
 export function QuestionForm({
@@ -11,7 +12,7 @@ export function QuestionForm({
   onSend(question: string): void;
   pending?: boolean;
   placeholder: string;
-  suggestions?: string[];
+  suggestions?: { label: string; prompt: string; icon: string }[];
 }) {
   const [input, setInput] = useState('');
   const field = useRef<HTMLTextAreaElement>(null);
@@ -27,7 +28,7 @@ export function QuestionForm({
     <>
       <form onSubmit={submit} className="home-question-form">
         <textarea
-          aria-label="知识库问题"
+          aria-label="给 Agent 的消息"
           placeholder={placeholder}
           rows={1}
           maxLength={2000}
@@ -50,25 +51,26 @@ export function QuestionForm({
         <button
           type="submit"
           className="primary"
-          aria-label="发送问题"
-          title="发送问题"
+          aria-label="发送消息"
+          title="发送消息"
           disabled={pending || !input.trim()}
         >
           <Icon name="sendUp" />
         </button>
       </form>
       {suggestions && (
-        <div className="chat-suggestions" role="group" aria-label="示例问题">
-          {suggestions.map((question) => (
+        <div className="chat-suggestions" role="group" aria-label="常用场景">
+          {suggestions.map(({ label, prompt, icon }) => (
             <button
+              key={label}
               type="button"
-              key={question}
               onClick={() => {
-                setInput(question);
+                setInput(prompt);
                 field.current?.focus();
               }}
             >
-              {question}
+              <Icon name={icon} />
+              {label}
             </button>
           ))}
         </div>
@@ -81,7 +83,7 @@ export function HomeQuestion() {
   const { home, initialQuestion, go, busy } = useWorkbench();
   return (
     <section className="home-question" aria-labelledby="home-question-heading">
-      <h2 id="home-question-heading">知识库问答</h2>
+      <h2 id="home-question-heading">{labels.ask}</h2>
       <QuestionForm
         placeholder="例如，提交改动前需要跑哪些测试？"
         pending={busy}

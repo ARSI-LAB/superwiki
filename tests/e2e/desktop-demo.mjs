@@ -14,6 +14,7 @@ export async function exerciseDesktop(action, opts) {
     executable: opts.executable,
     env: opts.finder ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } : {},
   });
+  const projectId = opts['project-id'] ?? 'storefront';
   const shots = [];
   const output = { action };
   const button = (name) => page.getByRole('button', { name, exact: true });
@@ -32,7 +33,7 @@ export async function exerciseDesktop(action, opts) {
   const openCurator = async () => {
     await page
       .getByRole('navigation', { name: '团队知识' })
-      .getByRole('button', { name: '团队助手', exact: true })
+      .getByRole('button', { name: '团队自动化', exact: true })
       .click();
     await finish();
   };
@@ -81,11 +82,15 @@ export async function exerciseDesktop(action, opts) {
         await page.getByLabel('GitHub 账号或组织').fill(owner);
         await page.getByLabel('仓库名称').fill(name);
         assert.equal(await page.getByLabel('仓库可见性').inputValue(), 'private');
+        await page.getByLabel('项目标识').fill(projectId);
+        await page.getByLabel('项目名称').fill(opts.title ?? projectId);
         await shoot('create-review');
         await button('创建并初始化').click();
       } else {
         await button('使用已有空仓库').click();
         await page.getByLabel('团队知识库地址').fill(opts.repo);
+        await page.getByLabel('项目标识').fill(projectId);
+        await page.getByLabel('项目名称').fill(opts.title ?? projectId);
         await button('初始化仓库').click();
       }
       await waitHeading('项目设置');
@@ -94,7 +99,7 @@ export async function exerciseDesktop(action, opts) {
       assert.ok(output.prompt.includes(opts.repo));
       if (opts.start) {
         await openCurator();
-        await button('开启团队助手').click();
+        await button('开启团队自动化').click();
         await page.getByText('运行中', { exact: true }).waitFor({ timeout: 120_000 });
       }
       await shoot('admin-ready');
@@ -102,28 +107,35 @@ export async function exerciseDesktop(action, opts) {
       if (!opts.project || !opts.repo) throw Error('接入需要 --project 本地代码目录 和 --repo owner/name');
       const home = await page.evaluate(() => window.superwiki.home());
       if (!home.project) {
-        await form(home.team ? '加入本地代码项目' : '加入已有知识库');
-        const target = page.getByLabel('团队知识库地址');
-        if (home.team)
-          assert.equal((await target.inputValue()).toLowerCase(), repoSlug(opts.repo).toLowerCase());
-        else await target.fill(opts.repo);
-        await page.getByRole('textbox', { name: '本地代码项目' }).fill(opts.project);
-        await shoot('join-' + path.basename(opts.project));
-        await button('加入并同步').click();
+        if (home.team) await button('加入本地代码项目').click();
+        await button(home.team ? '更换知识库' : '选择知识库').click();
+        await page.getByLabel('GitHub 仓库地址').fill(opts.repo);
+        await button('使用此知识库').click();
+        await app.evaluate(({ dialog }, dir) => {
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+        }, opts.project);
+        await button('选择本地目录').click();
+        await finish();
+        await page.getByRole('combobox', { name: '绑定项目' }).selectOption(projectId);
+        if (await button('连接并同步').isVisible()) {
+          await shoot('join-' + path.basename(opts.project));
+          await button('连接并同步').click();
+        }
         await page.getByRole('group', { name: '当前项目' }).waitFor({ timeout: 120_000 });
         await finish();
       }
       output.project = await checkProject();
+      assert.equal(output.project.projectId, projectId);
       assert.equal(output.project.repo.toLowerCase(), repoSlug(opts.repo).toLowerCase());
       await shoot('joined-' + path.basename(opts.project));
     } else if (action === 'welcome') {
-      await waitHeading('SuperWiki');
+      await waitHeading('连接项目知识库');
       await shoot('welcome');
     } else {
       if (opts.project) await checkProject();
       if (action === 'start') {
         await openCurator();
-        if (await button('开启团队助手').isVisible()) await button('开启团队助手').click();
+        if (await button('开启团队自动化').isVisible()) await button('开启团队自动化').click();
         await page.getByText('运行中', { exact: true }).waitFor();
         await shoot('curator-running');
       } else if (action === 'edit-publish') {
@@ -224,6 +236,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       finder: { type: 'boolean' },
       data: { type: 'string' },
       repo: { type: 'string' },
+      'project-id': { type: 'string' },
+      title: { type: 'string' },
       project: { type: 'string' },
       out: { type: 'string' },
       start: { type: 'boolean' },

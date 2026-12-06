@@ -1,17 +1,15 @@
-import { commitIdentity, currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
-import { writeGitTree } from './git-tree.js';
-import { draftPath, readSelection, submissionDescription, submissionKey, type Preview } from './drafts.js';
-import { binding, local, locked, readJson, scratch, sha, writeJson } from './local.js';
+import { currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
+import { commitGitTree, writeGitTree } from './git-tree.js';
+import {
+  checkDraftIdentity,
+  draftPath,
+  readSelection,
+  submissionDescription,
+  type Preview,
+} from './drafts.js';
+import { binding, locked, readJson, scratch, sha, writeJson } from './local.js';
 
-export interface Submission {
-  repo: string;
-  id: string;
-  number: number;
-  url: string;
-  branch: string;
-  hash: string;
-  title: string;
-}
+import { submissionStateFile, type Submission } from './submission-state.js';
 
 interface Pull {
   number: number;
@@ -111,9 +109,10 @@ async function recoverOrCreate(
       progress?.('正在读取知识库');
       const base = parseDefaultHead(refs);
       await git(dir, ['fetch', '--depth=1', '--no-tags', 'origin', 'refs/heads/' + base]);
+      if (!(await git(dir, ['ls-tree', 'FETCH_HEAD', '--', v.projectId + '/PROJECT.md'])))
+        throw Error('目标项目已删除。');
       if (await git(dir, ['ls-tree', 'FETCH_HEAD', '--', path]))
         throw new Error('默认分支已使用该草稿标识。');
-      await commitIdentity(dir, login);
       const tree = await writeGitTree(
         dir,
         'FETCH_HEAD',
@@ -123,8 +122,11 @@ async function recoverOrCreate(
           oid: blob.oid,
         })),
       );
-      const commit = await git(dir, ['commit-tree', tree, '-p', 'FETCH_HEAD'], {
-        input: '提交知识草稿：' + v.title + '\n',
+      const commit = await commitGitTree(dir, {
+        tree,
+        parent: 'FETCH_HEAD',
+        title: '提交知识草稿：' + v.title,
+        login,
       });
       progress?.('正在推送草稿');
       try {
@@ -153,6 +155,8 @@ async function recoverOrCreate(
           body,
           '--label',
           'superwiki-submission',
+          '--label',
+          'project:' + v.projectId,
         ])
       ).trim();
       const number = Number(/\/pull\/(\d+)\/?$/.exec(url)?.[1]);
@@ -179,12 +183,11 @@ export async function publish(
   const selected = typeof input === 'string' ? file : input.file;
   if (!selected) throw new Error('请选择草稿文件。');
   const path = await draftPath(project, selected);
-  const key = submissionKey(path.id, path.inboxLogin);
-  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+  return locked(await submissionStateFile(project, path, 'lock'), async () => {
     const receipt = expected
       ? expected
       : await readJson<Pick<Preview, 'repo' | 'file' | 'hash' | 'pr'>>(
-          await local(project, 'state/previews', key + '.json'),
+          await submissionStateFile(project, path, 'preview'),
         );
     const selection = await readSelection(project, path.file).catch((cause) => {
       if (!receipt) throw cause;
@@ -194,6 +197,7 @@ export async function publish(
     if (
       expected &&
       (expected.repo !== v.repo ||
+        expected.projectId !== v.projectId ||
         expected.hash !== v.hash ||
         expected.id !== v.id ||
         expected.projectDir !== v.projectDir ||
@@ -201,7 +205,7 @@ export async function publish(
     ) {
       throw new Error('草稿或目标仓库已发生变化，请重新预览并确认。');
     }
-    const recordFile = await local(project, 'state/submissions', key + '.json');
+    const recordFile = await submissionStateFile(project, path, 'receipt');
     const saved = await readJson<Submission>(recordFile);
     if (saved && saved.repo === v.repo) {
       if (saved.hash !== v.hash) throw new Error('这份草稿已分享。请用新的草稿标识提交更正，并引用原分享。');
@@ -210,7 +214,7 @@ export async function publish(
     if (!receipt) throw new Error('请先运行 superwiki draft preview 预览待分享的内容，再执行 publish。');
     if (receipt.repo !== v.repo || receipt.file !== v.file || receipt.hash !== v.hash)
       throw new Error('草稿、Skill 或目标仓库已发生变化，请重新预览并确认。');
-    const intentFile = await local(project, 'state/submissions', key + '.pending');
+    const intentFile = await submissionStateFile(project, path, 'intent');
     const intent = await readJson<{ branch: string; login: string; repo: string }>(intentFile);
     progress?.('正在确认 GitHub 账号');
     const login = await currentLogin();
@@ -221,7 +225,8 @@ export async function publish(
       throw new Error('请使用此个人目录对应的 GitHub 账号分享。');
     if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase()))
       throw new Error('请使用最初发布草稿的 GitHub 账号续办。');
-    const branch = intent?.branch ?? 'submissions/' + login + '/' + v.id;
+    await checkDraftIdentity(project, v, login);
+    const branch = intent?.branch ?? 'submissions/' + login + '/' + v.projectId + '/' + v.id;
     await writeJson(intentFile, { repo: project.repo, login, branch });
     const pr = await recoverOrCreate(selection, branch, login, progress);
     const result = {

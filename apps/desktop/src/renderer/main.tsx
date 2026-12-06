@@ -6,7 +6,9 @@ import { api, errorText } from './model';
 import { KnowledgeChat } from './KnowledgeChat';
 import { ProjectHome } from './ProjectHome';
 import { Shell } from './Shell';
-import { Curator, Onboarding, Projects, Settings, Welcome } from './Project';
+import { Curator } from './Curator';
+import { Onboarding, Welcome } from './Onboarding';
+import { Settings } from './ProjectSettings';
 import { WikiEditor, editorLoader } from './WikiEditor';
 import { Knowledge } from './Knowledge';
 import { ActivityList } from './Activity';
@@ -31,8 +33,11 @@ function LoadError() {
           <button className="primary" onClick={() => void navigate('/')}>
             重新加载
           </button>
-          <button className="secondary" onClick={() => void navigate('/projects')}>
-            切换项目
+          <button
+            className="secondary"
+            onClick={() => void navigate('/welcome', { state: { recover: true } })}
+          >
+            选择其他项目
           </button>
         </div>
       </div>
@@ -58,9 +63,7 @@ const router = createMemoryRouter([
         Component: () => null,
         loader: async () => {
           const home = await api.home();
-          return redirect(
-            home.project ? '/home' : home.team ? '/settings' : home.teams.length ? '/projects' : '/welcome',
-          );
+          return redirect(home.project ? '/home' : home.team ? '/settings' : '/welcome');
         },
       },
       {
@@ -71,9 +74,8 @@ const router = createMemoryRouter([
       },
       { path: 'ask', Component: KnowledgeChat },
       { path: 'home', Component: ProjectHome },
-      { path: 'projects', Component: Projects },
       { path: 'welcome', Component: Welcome },
-      ...['create', 'init', 'join'].map((path) => ({ path, Component: Onboarding })),
+      ...['create', 'init'].map((path) => ({ path, Component: Onboarding })),
       { path: 'editor', Component: WikiEditor, loader: editorLoader },
       { path: 'knowledge', Component: Knowledge, loader: () => api.knowledge() },
       { path: 'settings', Component: Settings, loader: settingsLoader },

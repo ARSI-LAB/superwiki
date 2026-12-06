@@ -1,12 +1,3 @@
-export function advancesWatermark(publish, output) {
-  return publish === true && (output.accepted === true || output.organizerStatus === 'no-change');
-}
-
-export function latestCutoff(previous, current) {
-  if (!previous) return current ?? null;
-  return current && Date.parse(current) > Date.parse(previous) ? current : previous;
-}
-
 export async function organizerStatus(record, facts) {
   if (record.output.organizerStatus) return record.output.organizerStatus;
   // Previously saved policies did not expose the final organizer result.

@@ -115,17 +115,12 @@ function ActivityDetail({
             </div>
           )}
           <Button action={close}>关闭详情</Button>
-          <External url={item.url} kind={item.entryUrl || review ? 'secondary' : 'primary'}>
-            {review ? '打开 PR 讨论' : submission ? '打开分享 PR' : '在 GitHub 中查看 Issue'}
+          <External url={item.url} kind={item.entryUrl && !review ? 'secondary' : 'primary'}>
+            {review ? '在 GitHub 中审阅' : submission ? '打开分享 PR' : '在 GitHub 中查看 Issue'}
           </External>
           {item.entryUrl && (
             <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
               {item.state === 'archived' ? '打开归档材料' : '打开正式条目'}
-            </External>
-          )}
-          {submission && review && (
-            <External kind="primary" url={item.url + '/files'}>
-              在 GitHub 查看改动
             </External>
           )}
         </>

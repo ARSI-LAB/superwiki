@@ -1,0 +1,172 @@
+.access-page {
+  width: min(920px, calc(100% - 48px));
+  margin: 32px auto 48px;
+}
+.access-page > .link {
+  padding-left: 0;
+  margin-bottom: 10px;
+}
+.access-page > .project-switch {
+  width: fit-content;
+  margin: 0 0 10px;
+  border: 0;
+  padding: 0;
+}
+.access-page .project-popup {
+  top: calc(anchor(bottom) + 5px);
+  bottom: auto;
+}
+.access-page h1 {
+  margin: 0;
+  font-size: 32px;
+}
+.access-page > p,
+.access-card p,
+.access-status p {
+  color: var(--muted);
+}
+.access-board {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  overflow: hidden;
+}
+.access-pair {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 42px;
+  padding: 24px;
+}
+.access-link {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.access-card header > svg {
+  box-sizing: content-box;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--active);
+}
+.access-card {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px;
+  background: var(--canvas);
+}
+.access-card[data-selected='true'] {
+  border-color: var(--primary);
+}
+.access-card header,
+.access-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.access-card header {
+  width: 100%;
+  color: var(--primary);
+}
+.access-card h2 {
+  font-size: 19px;
+  margin: 16px 0 4px;
+}
+.access-card p {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.access-card > button,
+.access-card > .actions {
+  margin-top: auto;
+}
+.access-status {
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+}
+.access-status button {
+  flex: none;
+}
+.access-status p {
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+@media (max-width: 640px) {
+  .access-pair {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 14px;
+  }
+  .access-link {
+    display: none;
+  }
+  .access-status {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .access-page {
+    width: calc(100% - 24px);
+  }
+}
+dialog:has(#wiki-address) {
+  width: min(510px, calc(100vw - 48px));
+}
+.modal #wiki-address {
+  gap: 6px;
+}
+.wiki-address-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.wiki-address-row input {
+  min-width: 0;
+  flex: 1;
+}
+.wiki-address-row button {
+  flex: none;
+}
+.wiki-history {
+  margin-top: 20px;
+}
+.wiki-history h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+.wiki-history-list {
+  max-height: 26vh;
+  overflow: auto;
+}
+.wiki-history-list button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 6px;
+}
+.wiki-history-list button:hover,
+.wiki-history-list button[aria-current='true'] {
+  background: var(--active);
+}
+.wiki-history-list button span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.wiki-history-list svg {
+  color: var(--primary);
+  flex: none;
+}
+dialog:has(#wiki-address) .modal-footer .actions {
+  justify-content: space-between;
+}

@@ -24,7 +24,9 @@ export class DraftShares {
 
   list() {
     const active = this.selection();
-    return [...this.jobs.values()].filter((job) => job.dir === active?.dir && job.repo === active?.repo);
+    return [...this.jobs.values()].filter(
+      (job) => job.dir === active?.dir && job.repo === active?.repo && job.projectId === active?.projectId,
+    );
   }
 
   dismiss(token: string) {
@@ -37,7 +39,12 @@ export class DraftShares {
 
   start(token: string) {
     const preview = this.preview;
-    if (!preview || preview.token !== token || preview.projectDir !== this.selection()?.dir)
+    if (
+      !preview ||
+      preview.token !== token ||
+      preview.projectDir !== this.selection()?.dir ||
+      preview.projectId !== this.selection()?.projectId
+    )
       throw Error('预览已过期，请重新预览草稿。');
     const previous = this.list().find((job) => job.file === preview.file);
     if (previous && !previous.error && !previous.result) throw Error('这篇草稿正在分享。');
@@ -48,6 +55,7 @@ export class DraftShares {
       title: preview.title,
       dir: preview.projectDir,
       repo: preview.repo,
+      projectId: preview.projectId,
       progress: '正在核对草稿',
     };
     this.jobs.set(token, job);

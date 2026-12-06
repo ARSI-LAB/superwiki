@@ -14,6 +14,9 @@ const paths: Record<string, string[]> = {
   alert: ['M12 5v9m0 4v1'],
   panel: ['M3 4h18v16H3zM9 4v16'],
   brand: ['M3 5.5 7 7l4 8 2-5 3 2 5-8M3 11.5l5.5 9 2.5-5m2-5 3.5 7 4.5-8'],
+  connection: [
+    'm10 14 4-4m-5 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m0 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1',
+  ],
   folder: ['M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   file: ['M6 3h8l4 4v14H6z', 'M14 3v5h4M9 12h6m-6 3h5'],
   plus: ['M12 5v14M5 12h14'],

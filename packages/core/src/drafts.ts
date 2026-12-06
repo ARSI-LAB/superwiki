@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   atomicWrite,
@@ -12,7 +12,7 @@ import {
   writeNewFile,
   type Project,
 } from './local.js';
-import type { Submission } from './submissions.js';
+import { submissionStateFile, type Submission } from './submission-state.js';
 import { currentLogin, gitBytes } from './adapters.js';
 import { markdownTitle, memberInbox, validWikiSegment } from './wiki-format.js';
 
@@ -28,6 +28,7 @@ interface SkillFile {
   bytes: Buffer;
 }
 export interface Preview extends Draft {
+  projectId: string;
   projectDir: string;
   repo: string;
   hash: string;
@@ -60,7 +61,7 @@ export async function draftPath(p: Project, input: string) {
   const name = basename(target);
   const id = name.replace(/\.md$/i, '');
   if ((dir !== drafts && dir !== inbox) || !idPattern.test(id))
-    throw new Error('请选择 .superwiki/drafts/ 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
+    throw new Error('请选择 当前项目草稿目录 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
   const file = await checked(dir, name);
   if (id === name && (await existingStat(file))?.isDirectory()) {
     return { id, inboxLogin, file, entry: await checked(dir, name, 'SKILL.md'), skill: true };
@@ -82,8 +83,7 @@ export async function saveDraft(projectDir: string, file: string, body: string, 
   if (typeof body !== 'string') throw new Error('草稿正文必须是文本。');
   const project = await binding(projectDir);
   const target = await draftPath(project, file || randomUUID());
-  const key = submissionKey(target.id, target.inboxLogin);
-  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+  return locked(await submissionStateFile(project, target, 'lock'), async () => {
     if (previous !== undefined) {
       const current = decode(await readFile(target.entry));
       if (current !== previous && current !== body)
@@ -93,33 +93,57 @@ export async function saveDraft(projectDir: string, file: string, body: string, 
     return describe(target.id, target.file, body);
   });
 }
+export async function trashDraft(
+  projectDir: string,
+  file: string,
+  previous: string,
+  trash: (path: string) => Promise<void>,
+) {
+  const project = await binding(projectDir);
+  const target = await draftPath(project, file);
+  await locked(await submissionStateFile(project, target, 'lock'), async () => {
+    const current = await draftPath(project, file);
+    if (current.file !== file) throw Error('草稿路径已变化，请刷新待分享列表。');
+    const record = await readJson<Submission>(await submissionStateFile(project, current, 'receipt'));
+    if (record?.repo === project.repo && record.number > 0) throw Error('这份草稿已分享，请刷新待分享列表。');
+    if (decode(await readFile(current.entry)) !== previous) throw Error('草稿内容已变化，请刷新后再删除。');
+    await trash(current.file);
+  });
+}
+
 /** Install a complete new draft atomically without replacing the member's edits. */
 export async function createAssistantDraft(projectDir: string, id: string, body: string) {
   const project = await binding(projectDir);
   const target = await draftPath(project, id);
   return writeNewFile(target.entry, body);
 }
-export function submissionKey(id: string, inboxLogin?: string) {
-  return inboxLogin ? 'inbox.' + inboxLogin + '.' + id : id;
-}
-export async function listDrafts(projectDir: string) {
-  const p = await binding(projectDir);
-  const drafts: Draft[] = [];
+async function* draftSources(p: Project, onlyId?: string) {
   const directories = [await local(p, 'drafts')];
   if (p.memberLogin) directories.push(await local(p, 'members', p.memberLogin, 'inbox'));
   for (const dir of directories) {
-    for (const f of await readdir(dir, { withFileTypes: true })) {
+    const files = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const f of files) {
       const id = f.name.replace(/\.md$/i, '');
-      if (!idPattern.test(id)) continue;
+      if (!idPattern.test(id) || (onlyId !== undefined && id !== onlyId)) continue;
       if (f.isDirectory() && id === f.name) {
         const entry = await checked(dir, id, 'SKILL.md');
         if (!(await existingStat(entry))?.isFile()) continue;
       } else if (!f.isFile() || id === f.name) continue;
-      const key = submissionKey(id, dir === directories[1] ? p.memberLogin : undefined);
-      const record = await readJson<Submission>(await local(p, 'state/submissions', key + '.json'));
-      if (record?.repo === p.repo && record.number > 0) continue;
-      drafts.push(await boundDraft(p, join(dir, f.name)));
+      yield { id, inboxLogin: dir === directories[1] ? p.memberLogin : undefined, file: join(dir, f.name) };
     }
+  }
+}
+
+export async function listDrafts(projectDir: string) {
+  const p = await binding(projectDir);
+  const drafts: Draft[] = [];
+  for await (const draft of draftSources(p)) {
+    const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
+    if (record?.repo === p.repo && record.number > 0) continue;
+    drafts.push(await boundDraft(p, draft.file));
   }
   return drafts.sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -181,6 +205,7 @@ export async function readSelection(p: Project, input: string) {
   const preview: Preview = {
     ...describe(target.id, target.file, body),
     projectDir: p.projectDir,
+    projectId: p.projectId,
     repo: p.repo,
     hash: target.skill
       ? digest(JSON.stringify(manifest.map((f) => [f.path, f.mode, f.hash])))
@@ -190,8 +215,33 @@ export async function readSelection(p: Project, input: string) {
 
   return { preview, files };
 }
+// Both local source directories publish into the same per-account branch namespace.
+export async function checkDraftIdentity(p: Project, draft: Preview, login: string) {
+  const account = login.toLowerCase();
+  for await (const other of draftSources(p, draft.id)) {
+    if (other.file !== draft.file && (!other.inboxLogin || other.inboxLogin === account)) {
+      if ((await realpath(other.file)) === (await realpath(draft.file))) continue;
+      throw Error('两份草稿使用同一投稿标识，请先为其中一份改名：' + draft.file + '、' + other.file);
+    }
+  }
+  // The other source may already have been removed after a successful or interrupted publish.
+  if (account === p.memberLogin) {
+    const drafts = await local(p, 'drafts');
+    const other = { id: draft.id, inboxLogin: dirname(draft.file) === drafts ? account : undefined };
+    const intent = await readJson<{ repo: string; login: string }>(
+      await submissionStateFile(p, other, 'intent'),
+    );
+    const record = await readJson<Submission>(await submissionStateFile(p, other, 'receipt'));
+    if (
+      (intent?.repo === p.repo && intent.login.toLowerCase() === account) ||
+      (record?.repo === p.repo && record.branch.split('/')[1]?.toLowerCase() === account)
+    )
+      throw Error('另一来源的草稿已使用投稿标识 ' + draft.id + '，请先为当前草稿改名。');
+  }
+}
+
 export function submissionDescription(draft: Preview, login: string) {
-  const path = memberInbox(login) + '/' + draft.id + (draft.files ? '' : '.md');
+  const path = memberInbox(draft.projectId, login) + '/' + draft.id + (draft.files ? '' : '.md');
   return {
     login,
     title: draft.title.slice(0, 240),
@@ -208,7 +258,10 @@ export async function preview(projectDir: string, file: string) {
 async function boundPreview(project: Project, file: string) {
   const { preview } = await readSelection(project, file);
   const login = await currentLogin().catch(() => project.memberLogin);
-  if (login) preview.pr = submissionDescription(preview, login);
+  if (login) {
+    await checkDraftIdentity(project, preview, login);
+    preview.pr = submissionDescription(preview, login);
+  }
   return preview;
 }
 
@@ -216,11 +269,10 @@ async function boundPreview(project: Project, file: string) {
 export async function previewForPublish(projectDir: string, file: string) {
   const project = await binding(projectDir);
   const path = await draftPath(project, file);
-  const key = submissionKey(path.id, path.inboxLogin);
-  return locked(await local(project, 'state/submissions', key + '.lock'), async () => {
+  return locked(await submissionStateFile(project, path, 'lock'), async () => {
     const preview = await boundPreview(project, file);
     const { repo, file: selected, hash } = preview;
-    await writeJson(await local(project, 'state/previews', key + '.json'), {
+    await writeJson(await submissionStateFile(project, path, 'preview'), {
       repo,
       file: selected,
       hash,

@@ -5,7 +5,9 @@ import type {
   ReviewSkillStatus,
   curatorStatus,
   MemberOptions,
+  KnowledgeAnswer,
   memberStatus,
+  requestMemberTask,
 } from '@superwiki/curator';
 
 export type PublishedPreview = Awaited<ReturnType<typeof core.preview>>;
@@ -23,24 +25,15 @@ export type ActivitySource = 'personal' | 'bounties' | 'reviews';
 export type ActivitySnapshot = core.Activity & { limited?: boolean };
 export const activityRefreshMs = 60_000;
 export interface ProjectSelection {
+  projectId: string;
   repo: string;
   dir: string | null;
 }
 export interface Workspace {
   parentLabels: Record<string, string>;
-  teams: { repo: string; dirs: string[] }[];
-  project: { dir: string; repo: string; personal?: boolean } | null;
-  team: { repo: string; prompt?: string } | null;
-}
-interface KnowledgeSource {
-  title: string;
-  path: string;
-  url: string;
-}
-export interface KnowledgeAnswer {
-  answer: string;
-  sources: KnowledgeSource[];
-  checked: KnowledgeSource[];
+  teams: { repo: string; projectId: string; dirs: string[] }[];
+  project: { dir: string; repo: string; projectId: string; personal?: boolean } | null;
+  team: { repo: string; projectId: string; prompt?: string } | null;
 }
 export interface ToolDiagnostic {
   tool: 'git' | 'gh' | 'codex';
@@ -68,6 +61,20 @@ export interface DesktopUpdate {
 export type DesktopUpdateStatus =
   DesktopUpdate | { version: string; phase: 'unavailable'; reason: string; releasesUrl: string };
 
+export type AgentEditAction = 'share' | 'format' | 'question';
+export interface AgentEditProposal {
+  action: AgentEditAction;
+  token: string;
+  repo: string;
+  projectId: string;
+  content: string;
+  path?: string;
+}
+export type ChatResult = KnowledgeAnswer & {
+  proposals: AgentEditProposal[];
+  operations: { title: string; url?: string; file?: string }[];
+};
+
 export interface DesktopApi {
   desktopUpdate(): Promise<DesktopUpdateStatus>;
   checkDesktopUpdate(): Promise<DesktopUpdate>;
@@ -75,25 +82,43 @@ export interface DesktopApi {
   revealDesktopUpdate(): Promise<void>;
   installDesktopUpdate(): Promise<void>;
   diagnostics(): Promise<ToolDiagnostic[]>;
-  askKnowledge(question: string, context?: { question: string; answer: string }[]): Promise<KnowledgeAnswer>;
+  agentTurn(
+    turnId: string,
+    question: string,
+    context: { question: string; answer: string }[],
+  ): Promise<ChatResult>;
   home(): Promise<Workspace>;
   login(): Promise<string>;
-  chooseDirectory(): Promise<string | null>;
+  chooseDirectory(kind?: 'wiki'): Promise<string | null>;
   create(
     owner: string,
     name: string,
     visibility: 'private' | 'public',
+    projectId: string,
+    title: string,
+    keepSelection?: boolean,
   ): Promise<{ repo: string; prompt: string; url: string }>;
-  initialize(repo: string): Promise<{ repo: string; prompt: string; url: string }>;
-  join(projectDir: string, repo: string, readOnly?: boolean): ReturnType<typeof core.join>;
-  openDirectory(dir: string): Promise<boolean>;
+  initialize(
+    repo: string,
+    projectId: string,
+    title: string,
+    keepSelection?: boolean,
+  ): Promise<{ repo: string; prompt: string; url: string }>;
+  listWikiProjects(repo: string): ReturnType<typeof core.listWikiProjects>;
+  addWikiProject(repo: string, id: string, title: string): ReturnType<typeof core.addWikiProject>;
+  join(projectDir: string, repo: string, projectId: string): ReturnType<typeof core.join>;
+  wikiFromCheckout(dir: string): Promise<string>;
+  inspectDirectory(dir: string): ReturnType<typeof core.inspectDirectory>;
+  openDirectory(dir: string, repo: string): Promise<void>;
   switchProject(selection: ProjectSelection): Promise<void>;
   removeProject(selection?: ProjectSelection): Promise<void>;
   project(): Promise<ProjectInfo>;
   drafts(): ReturnType<typeof core.listDrafts>;
   createExampleDraft(): Promise<string>;
+  publishAgentEdit(token: string): Promise<{ url: string }>;
   draft(file: string): ReturnType<typeof core.readDraft>;
   save(file: string, body: string, previous: string): Promise<void>;
+  trashDraft(file: string, previous: string): Promise<void>;
   preview(file: string): Promise<PublishedPreview & { token: string }>;
   startShare(token: string): Promise<void>;
   onShares(listener: (shares: ShareStatus[]) => void): () => void;
@@ -125,13 +150,12 @@ export interface DesktopApi {
   ): Promise<void>;
   status(repo: string): ReturnType<typeof curatorStatus>;
   reviewSkillStatus(): Promise<ReviewSkillStatus>;
-  publishReviewSkill(id: string): Promise<ReviewSkillStatus>;
   assistant(): ReturnType<typeof memberStatus>;
   configureAssistant(
     control: Parameters<typeof configureMember>[1],
     options: Partial<MemberOptions>,
   ): ReturnType<typeof memberStatus>;
-  requestAssistant(task: 'review' | 'scan'): Promise<void>;
+  requestAssistant(task: Parameters<typeof requestMemberTask>[1]): Promise<void>;
   assistantReply(
     number: number,
     version: string,

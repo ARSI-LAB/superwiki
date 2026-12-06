@@ -1,9 +1,16 @@
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { checkBountyDecision, discussion } from './bounty.js';
-import { readMemory } from './memory.js';
-import { git, repoSlug, parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from '@superwiki/core';
-import { codexAgent, validateBounty, type Agent, type BountyDecision } from './agent.js';
+import { runTeamAgent, withTeamCheckout, type TeamAgent } from './team-agent.js';
+import {
+  git,
+  repositoryFileUrl,
+  hasLabel,
+  submissionBranch,
+  repoSlug,
+  parseCuratorReceipt,
+  withCuratorReceipt,
+  type CuratorReceipt,
+} from '@superwiki/core';
 import {
   isBounty,
   isSubmission,
@@ -14,18 +21,17 @@ import {
   type Pull,
   type Meta,
 } from './github.js';
-import { checkout, checkSha, fetchSubmission, archivePath, wikiAt } from './repository.js';
+import { checkout, checkSha, fetchSubmission, archivePath } from './repository.js';
 import { ensureState, readJson, storeJson, digest, type Kind, type Options, type Result } from './state.js';
 
 export interface ProcessOptions extends Options {
   host?: Host;
-  agent?: Agent;
+  agent?: { bounty: TeamAgent };
 }
 interface Journal {
-  prepared?: { source: string; path: string; curated: string }; // Legacy curated PR.
   autoReview?: boolean;
   archive?: { head: string; path: string; source: string };
-  bounty?: { input: string; decision: BountyDecision };
+  bounty?: { completedInput: string; summary: string; owners: string[] };
   result?: Result;
   receiptIds?: number[];
 }
@@ -48,14 +54,7 @@ function stamp(
   };
 }
 function entryLink(repo: string, sha: string, path: string) {
-  return (
-    'https://github.com/' +
-    repo +
-    '/blob/' +
-    checkSha(sha) +
-    '/' +
-    path.split('/').map(encodeURIComponent).join('/')
-  );
+  return repositoryFileUrl(repo, checkSha(sha), path);
 }
 const queues = new Map<string, Promise<unknown>>();
 // Poll, Webhook and public programmatic calls share one serialized repository checkout.
@@ -63,12 +62,17 @@ export function processItem(
   repoInput: string,
   kind: Kind,
   number: number,
-  options: ProcessOptions = {},
+  options: ProcessOptions,
 ): Promise<Result> {
   const repo = repoSlug(repoInput);
   if (!Number.isSafeInteger(number) || number < 1 || !['submission', 'bounty'].includes(kind))
     throw new Error('Curator 对象类型或编号无效');
-  const key = (options.stateDir ?? process.env.SUPERWIKI_CURATOR_HOME ?? '') + '/' + repo.toLowerCase();
+  const key =
+    (options.stateDir ?? process.env.SUPERWIKI_CURATOR_HOME ?? '') +
+    '/' +
+    repo.toLowerCase() +
+    '/' +
+    options.projectId;
   const task = (queues.get(key) ?? Promise.resolve())
     .catch(() => {})
     .then(() => perform(repo, kind, number, options));
@@ -81,8 +85,7 @@ export function processItem(
   return task;
 }
 async function perform(repo: string, kind: Kind, number: number, options: ProcessOptions) {
-  const host = options.host ?? makeHost(repo),
-    agent = options.agent ?? codexAgent;
+  const host = options.host ?? makeHost(repo, options.projectId);
   const dirs = await ensureState(repo, options);
   const file = join(dirs.items, kind + '-' + number + '.json');
   const journal = (await readJson<Journal>(file)) ?? {};
@@ -100,7 +103,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
   ) {
     const existing = comments.find((c) => {
       const r = receipt(c);
-      return r?.kind === kind && (kind === 'bounty' || r.status === status) && r.input === input;
+      return r?.kind === kind && r.status === status && r.input === input;
     });
     const marker: CuratorReceipt = {
       v: 1,
@@ -111,14 +114,11 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       ...(entryUrl ? { entryUrl } : {}),
     };
     const item = existing ?? (await host.comment(number, withCuratorReceipt(summary, marker)));
-    // Manual assignments can change even when the same Curator reply is still current.
-    const assignments = kind === 'bounty' ? await host.assignmentEvents(number) : undefined;
     if (
       existing &&
       journal.receiptIds?.includes(item.id) &&
       journal.result?.status === status &&
-      journal.result.at === item.updated_at &&
-      isDeepStrictEqual(journal.result.assignments, assignments)
+      journal.result.at === item.updated_at
     )
       return journal.result;
     journal.receiptIds = [...new Set([...(journal.receiptIds ?? []), item.id])];
@@ -126,7 +126,6 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     journal.result = {
       ...stamp(kind, number, status, actualSummary, url, entryUrl),
       at: item.updated_at,
-      assignments,
     };
     await save();
     return journal.result;
@@ -137,93 +136,77 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
   return submission(await host.pull(number));
 
   async function bounty(issue: Issue) {
-    if (!isBounty(issue)) return stamp(kind, number, 'skipped', '当前 Issue 不是团队提问', issue.html_url);
+    if (!isBounty(issue, options.projectId))
+      return stamp(kind, number, 'skipped', '当前 Issue 不是团队提问', issue.html_url);
     async function closed(closedIssue: Issue) {
       if (journal.result?.status === 'closed') return journal.result;
       const result = stamp(kind, number, 'closed', '团队问题已关闭。', issue.html_url);
       result.at = closedIssue.updated_at ?? result.at;
       result.assignments = await host.assignmentEvents(number);
+      delete journal.bounty;
       journal.result = result;
       await save();
       return result;
     }
     if (issue.state === 'closed') return closed(issue);
-    const members = comments.filter(
-      (c) => !journal.receiptIds?.includes(c.id) && receipt(c)?.kind !== 'bounty',
-    );
-    const input = digest([
-      issue.title,
-      issue.body,
-      members.map((c) => [c.id, c.body, c.user.login, c.updated_at]),
-    ]);
-    const existing = comments.find((c) => {
-      const r = receipt(c);
-      return r?.kind === 'bounty' && r.input === input;
-    });
-    if (existing)
-      return report(issue.assignees.length ? 'assigned' : 'unassigned', existing.body, issue.html_url, input);
-    let decision = journal.bounty?.input === input ? journal.bounty.decision : undefined;
-    const allowed = await host.assignable();
-    if (!decision) {
-      const base = await checkout(dirs.checkout, meta),
-        wiki = await wikiAt(dirs.checkout, base, issue.title + ' ' + issue.body);
-      const related = (await host.otherBounties(issue.title))
-        .filter((i) => i.number !== number)
-        .map((i) => ({ number: i.number, title: i.title, url: i.html_url, state: i.state }));
-      decision = validateBounty(
-        await agent.bounty({
-          repo,
-          issue: { title: issue.title, body: issue.body, url: issue.html_url, assignees: issue.assignees },
-          ...discussion(comments, (c) => receipt(c)?.kind === 'bounty'),
-          related,
-          wikiCommit: base,
-          wikiURL: 'https://github.com/' + repo + '/blob/' + base + '/',
-          wiki: wiki.pages,
-          curatorMemory: (await readMemory(dirs.checkout, base)).body,
-          omittedWikiPages: wiki.omitted,
-          assignable: allowed,
-        }),
-      );
-      decision = checkBountyDecision(
-        decision,
-        allowed,
-        wiki.pages,
-        'https://github.com/' + repo + '/blob/' + base + '/',
-        related,
-      );
-      journal.bounty = { input, decision };
-      await save();
+    function discussionVersion(current: Issue, rows: Comment[]) {
+      return digest([
+        current.title,
+        current.body,
+        rows
+          .filter((c) => !journal.receiptIds?.includes(c.id) && receipt(c)?.kind !== 'bounty')
+          .map((c) => [c.id, c.body, c.user.login, c.updated_at]),
+      ]);
     }
-    const [latest, newComments] = await Promise.all([host.issue(number), host.comments(number)]);
-    const version = digest([
-      latest.title,
-      latest.body,
-      newComments
-        .filter((c) => !journal.receiptIds?.includes(c.id) && receipt(c)?.kind !== 'bounty')
-        .map((c) => [c.id, c.body, c.user.login, c.updated_at]),
+    const base = await checkout(dirs.checkout, meta, options.projectId);
+    const version = discussionVersion(issue, comments);
+    const knowledge = await git(dirs.checkout, [
+      'rev-parse',
+      base + ':' + options.projectId,
+      base + ':format.md',
     ]);
-    if (!isBounty(latest) || latest.state !== 'open' || input !== version)
-      return stamp(kind, number, 'changed', '团队提问已更新，等待下一轮', issue.html_url);
-    const owners = latest.assignees.map((person) => person.login);
-    if (!owners.length && decision.action === 'assigned') {
-      const match = allowed.find((login) => login.toLowerCase() === decision.assignee.toLowerCase());
-      if (match) {
-        await host.assign(number, match);
-        owners.push(match);
-      }
-    }
-    const summary = owners.length ? '负责人：' + owners.map((login) => '@' + login).join('、') : '未分派。';
-    return report(
-      owners.length ? 'assigned' : 'unassigned',
-      decision.reply + '\n\n' + summary,
-      issue.html_url,
-      input,
+    const input = digest([version, knowledge]);
+    const ownersOf = (i: Issue) => i.assignees.map((a) => a.login.toLowerCase()).sort();
+    const prior = journal.bounty;
+    if (
+      prior?.completedInput === input &&
+      journal.result &&
+      journal.result.status !== 'closed' &&
+      isDeepStrictEqual(prior.owners, ownersOf(issue))
+    )
+      return journal.result;
+    const act = options.agent?.bounty ?? ((dir, task) => runTeamAgent('fc-superwiki-issue', dir, task));
+    const summary = await withTeamCheckout(dirs.checkout, base, options.projectId, (dir) =>
+      act(dir, {
+        repo,
+        projectId: options.projectId,
+        base,
+        number,
+        receipt: withCuratorReceipt('', { v: 1, kind: 'bounty', input, status: 'reviewed' }).trim(),
+      }),
     );
+    const [current, rows] = await Promise.all([host.issue(number), host.comments(number)]);
+    if (current.state === 'closed') return closed(current);
+    if (!isBounty(current, options.projectId) || discussionVersion(current, rows) !== version)
+      return stamp(kind, number, 'changed', '讨论已有新进展，将从新版本继续检查。', issue.html_url);
+    const owners = ownersOf(current);
+    journal.bounty = { completedInput: input, summary, owners };
+    journal.result = {
+      ...stamp(
+        kind,
+        number,
+        owners.length ? 'assigned' : 'unassigned',
+        summary + '\n\n' + (owners.length ? '负责人：' + owners.map((o) => '@' + o).join('、') : '未分派。'),
+        issue.html_url,
+      ),
+      assignments: await host.assignmentEvents(number),
+    };
+    await save();
+    return journal.result;
   }
   async function submission(pr: Pull) {
-    if (!isSubmission(pr, repo) || pr.base.ref !== meta.default_branch)
+    if (!isSubmission(pr, repo, options.projectId) || pr.base.ref !== meta.default_branch)
       return stamp(kind, number, 'skipped', '此 PR 不属于当前默认分支的同仓分享', pr.html_url);
-    const existing = journal.prepared;
     const archive = journal.archive;
     async function recordTerminal(status: 'merged' | 'closed', summary: string) {
       if (journal.result?.status === status) return journal.result;
@@ -237,31 +220,12 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         const url = entryLink(repo, sha, archive.path);
         return report('merged', '材料已归档。' + url, pr.html_url, archive.source, archive.path, url);
       }
-      if (!existing || !pr.merge_commit_sha) return recordTerminal('merged', '分享已合并');
-      const base = await checkout(dirs.checkout, meta);
-      const sha = checkSha(pr.merge_commit_sha);
-      let url: string | undefined;
-      try {
-        await git(dirs.checkout, ['merge-base', '--is-ancestor', sha, base]);
-        await git(dirs.checkout, ['merge-base', '--is-ancestor', existing.curated, checkSha(pr.head.sha)]);
-        await git(dirs.checkout, ['cat-file', '-e', sha + ':' + existing.path]);
-        url = entryLink(repo, sha, existing.path);
-      } catch {
-        /* A maintainer can change the reviewed entry path before merging. */
-      }
-      return report(
-        'merged',
-        url ? '已合并。正式条目：' + url : '分享已合并，请从该提交核对最终收录的条目。',
-        pr.html_url,
-        existing.source,
-        url ? existing.path : undefined,
-        url,
-      );
+      return recordTerminal('merged', '分享已合并');
     }
     if (pr.state !== 'open') return recordTerminal('closed', '分享已关闭');
     const source = digest([repo.toLowerCase(), number, pr.head.sha]);
     const manual = async (reason: string) => {
-      if (!pr.labels.some((x) => x.name === 'superwiki-review')) {
+      if (!hasLabel(pr, 'superwiki-review')) {
         await host.label(number, 'superwiki-review');
         journal.autoReview = true;
         await save();
@@ -269,29 +233,28 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return report('review', '等待审阅。' + reason, pr.html_url, digest([source, reason]));
     };
     if (
-      pr.user?.login?.toLowerCase() !== pr.head.ref.split('/')[1].toLowerCase() ||
+      pr.user?.login?.toLowerCase() !== submissionBranch(pr.head.ref)?.login.toLowerCase() ||
       !['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.author_association)
     ) {
       return manual('分享分支与作者身份或仓库成员资格无法对应，请核对分享来源。');
     }
     if (pr.draft) return stamp(kind, number, 'draft', '等待作者完成草稿 PR', pr.html_url);
-    if (existing) return manual('旧版已在这个 PR 整理过正文，请维护者核对最终差异后合并。');
-    const base = await checkout(dirs.checkout, meta);
+    const base = await checkout(dirs.checkout, meta, options.projectId);
     await fetchSubmission(dirs.checkout, meta, pr);
     const path = await archivePath(dirs.checkout, pr, base);
-    if (!path) return manual('请只向自己的 inbox 新增一份材料。请核对额外路径、已占用的标识或不支持的文件。');
+    if (!path) return manual('请核对本人 inbox 的分享路径、文件类型和变更范围。');
     const latest = await host.pull(number);
     if (
       latest.head.sha !== pr.head.sha ||
       latest.state !== 'open' ||
       latest.draft ||
       latest.base.ref !== meta.default_branch ||
-      !isSubmission(latest, repo)
+      !isSubmission(latest, repo, options.projectId)
     )
       return stamp(kind, number, 'changed', '投稿已更新，等待重新检查。', pr.html_url);
     if (['dirty', 'blocked', 'unstable', 'behind'].includes(latest.mergeable_state ?? ''))
       return manual('GitHub 合并状态为 ' + latest.mergeable_state + '，请检查冲突、审批和分支保护。');
-    if (latest.labels.some((x) => x.name === 'superwiki-review') && !journal.autoReview)
+    if (hasLabel(latest, 'superwiki-review') && !journal.autoReview)
       return manual('此投稿已被标记为人工审阅，请维护者确认。');
     journal.archive = { head: pr.head.sha, path, source };
     await save();

@@ -160,7 +160,6 @@ export function benchmark(config, ask = codexJson) {
                   findings,
                 }),
               schema,
-              allowReadOnlyTools: false,
               signal,
             })
           ).decisions

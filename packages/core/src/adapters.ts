@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { officialInstallGuide } from './onboarding.js';
+import { officialInstallGuide, parseWikiAddress } from './onboarding.js';
+import { SuperWikiError } from './errors.js';
 
 export interface CommandOptions {
   cwd?: string;
@@ -28,12 +29,23 @@ export function command(file: string, args: string[], opts: CommandOptions = {})
       (error, stdout, stderr) => {
         if (error) {
           const reason = stderr.toString().trim() || error.message;
+          if (file === 'git' && error.code === 'ENOENT') {
+            fail(
+              new SuperWikiError(
+                'DEPENDENCY_MISSING',
+                '无法启动 Git。请安装 Git 或将 git 加入 PATH，确认 git --version 能正常运行后再试。',
+                { cause: error },
+              ),
+            );
+            return;
+          }
           if (
             (file === 'gh' && error.code === 'ENOENT') ||
             (file === 'git' && /gh auth git-credential[^\n]*\bgh: (?:command )?not found\b/i.test(reason))
           ) {
             fail(
-              new Error(
+              new SuperWikiError(
+                'DEPENDENCY_MISSING',
                 '无法启动 GitHub CLI（gh）。请安装 GitHub CLI 或将 gh 加入 PATH，确认 gh --version 能正常运行后再试。',
                 { cause: error },
               ),
@@ -52,18 +64,9 @@ export function command(file: string, args: string[], opts: CommandOptions = {})
 }
 
 export function repoSlug(input: string): string {
-  if (typeof input !== 'string') throw new Error('请提供 GitHub 知识库地址。');
-  const githubPrefix =
-    /^(?:https:\/\/github\.com(?::443)?\/|git@github\.com:|ssh:\/\/git@(?:github\.com(?::22)?|ssh\.github\.com:443)\/)/i;
-  const value = input
-    .trim()
-    .replace(githubPrefix, '')
-    .replace(/\/$/, '')
-    .replace(/\.git$/i, '');
-  if (!/^[a-z\d][a-z\d-]*\/[a-z\d_.-]+$/i.test(value) || /\/\.{1,2}$/.test(value)) {
-    throw new Error('请输入 GitHub 仓库完整地址或 owner/repo。');
-  }
-  return value;
+  const repo = parseWikiAddress(input);
+  if (!repo) throw new SuperWikiError('INVALID_ARGUMENT', '请输入 GitHub 仓库完整地址或 owner/repo。');
+  return repo;
 }
 
 export function repoURL(repo: string) {
@@ -117,7 +120,9 @@ export function assetsRoot() {
 export function memberPrompt(repo: string, guide = officialInstallGuide) {
   if (!/^https:\/\/[^\s]+$/.test(guide)) throw new Error('安装指南需要有效的 HTTPS 地址。');
   return `请在当前代码项目中运行以下命令，接入团队 Wiki：
-superwiki project join ${repoURL(repo)} --json
+superwiki wiki projects ${repoURL(repo)} --json
+请成员从列表选择项目，用所选标识替换 PROJECT_ID 后运行：
+superwiki project join ${repoURL(repo)} --project-id PROJECT_ID --json
 若本机缺少支持 project join 的 CLI，请先按此指南安装：${guide}
 完成后，用成员 Skill 打开团队知识首页，把本地索引路径发给我。`;
 }

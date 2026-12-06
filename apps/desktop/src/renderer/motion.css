@@ -81,9 +81,8 @@
   .ide-review-body,
   .ide-preview,
   .form-page,
-  .welcome-inner,
+  .access-page,
   .environment-diagnostics dl,
-  .curator-diagnostics[open] dl,
   .assistant-reply,
   #notice:not([hidden]) {
     animation: content-arrive 150ms var(--motion-ease);

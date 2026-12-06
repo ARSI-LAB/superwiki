@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["completed", "tool_error"],
+      "description": "completed 表示本轮可执行的步骤已完成，包括已发起求证、等待人工回复、没有新材料或缺少可选的 <projectId>/curator/memory.md。tool_error 仅用于必要的工具或服务发生技术故障，例如 GitHub 返回 503，恢复后需要用相同输入重试。"
+    },
+    "summary": {
+      "type": "string",
+      "description": "简要说明实际完成的操作、结论或阻塞原因。"
+    }
+  }
+}

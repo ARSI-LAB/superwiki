@@ -1,5 +1,4 @@
 import { installGh } from '../integration/fixtures/install-gh.mjs';
-import { launchDesktop } from './launch-desktop.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +32,7 @@ export async function desktopFixture(t) {
   const data = path.join(temp, 'profile');
   const env = {
     ...process.env,
+    CODEX_HOME: path.join(temp, 'codex-home'),
     SUPERWIKI_TEST_BACKGROUND: process.env.SUPERWIKI_TEST_BACKGROUND ?? '1',
     PATH: bin + path.delimiter + process.env.PATH,
     SUPERWIKI_MEMBER_HOME: path.join(temp, 'assistants'),
@@ -58,6 +58,7 @@ export async function desktopFixture(t) {
     'https://github.com/' + repo + '.git',
   );
   async function openProfile(profile) {
+    const { launchDesktop } = await import('./launch-desktop.mjs');
     const session = await launchDesktop({
       env,
       data: profile,
@@ -80,18 +81,28 @@ export async function desktopFixture(t) {
 
 export async function prepareWorkspace(fixture, { join = true, notified = [] } = {}) {
   const { env, repo, project, data } = fixture;
-  const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
+  const executable = process.env.SUPERWIKI_TEST_DESKTOP_EXECUTABLE;
+  const cli = executable
+    ? path.resolve(
+        path.dirname(executable),
+        process.platform === 'darwin' ? '../Resources' : 'resources',
+        'cli/dist/cli.js',
+      )
+    : fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
   const call = (...args) => run(process.execPath, [cli, ...args, '--json'], { cwd: project, env });
-  const { stdout } = await call('wiki', 'init', repo);
+  const { stdout } = await call('wiki', 'init', repo, '--project-id', 'storefront');
   const team = JSON.parse(stdout);
-  if (join) await call('project', 'join', repo);
+  if (executable) {
+    await fixture.git('--git-dir', fixture.gitdir, 'cat-file', '-e', 'HEAD:templates/member/inbox/.gitkeep');
+  }
+  if (join) await call('project', 'join', repo, '--project-id', 'storefront');
   await mkdir(data, { recursive: true });
   await writeFile(
-    path.join(data, 'workspaces.json'),
+    path.join(data, 'project-workspaces.json'),
     JSON.stringify({
-      version: 2,
-      active: { repo, dir: join ? project : null },
-      teams: [{ repo, prompt: team.prompt, dirs: join ? [project] : [], notified }],
+      version: 3,
+      active: { repo, projectId: 'storefront', dir: join ? project : null },
+      teams: [{ repo, projectId: 'storefront', prompt: team.prompt, dirs: join ? [project] : [], notified }],
     }),
   );
   return team;

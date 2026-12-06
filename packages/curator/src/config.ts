@@ -1,4 +1,5 @@
-import { readJson, storeJson, type Task } from './state.js';
+import { join } from 'node:path';
+import { readJson, storeJson } from './runtime-files.js';
 
 export type Mode = 'poll' | 'webhook';
 export interface Schedule {
@@ -7,6 +8,7 @@ export interface Schedule {
   intervalMinutes?: number;
 }
 export const kinds = ['submission', 'bounty', 'reviewSkill', 'dreaming'] as const;
+export type Task = (typeof kinds)[number];
 export interface Config {
   reviewSkillViaFork?: boolean;
   schedules?: Partial<Record<Task, Schedule>>;
@@ -33,7 +35,10 @@ export async function readConfig(file: string): Promise<Config> {
   };
 }
 
-export function scheduleFor(config: Config, kind: Task): Schedule {
+export function scheduleFor(
+  config: Pick<Config, 'schedules' | 'mode' | 'intervalMinutes'>,
+  kind: Task,
+): Schedule {
   return (
     config.schedules?.[kind] ??
     (kind === 'reviewSkill' || kind === 'dreaming'
@@ -131,4 +136,28 @@ export async function saveConfig(file: string, input: Config) {
         };
   if (config.mode === 'webhook') validateWebhook(config);
   await storeJson(file, config);
+}
+
+export function dailySlot(time: string, now: Date, next = false) {
+  const slot = new Date(now);
+  const [h, m] = time.split(':').map(Number);
+  slot.setHours(h, m, 0, 0);
+  if (next ? slot <= now : slot > now) slot.setDate(slot.getDate() + (next ? 1 : -1));
+  return slot.toISOString();
+}
+
+function taskFlag(root: string, task: Task) {
+  return join(root, task + '-enabled.json');
+}
+export function storeTaskSelection(root: string, task: Task, enabled: boolean) {
+  return storeJson(taskFlag(root, task), enabled);
+}
+export async function taskSelection(root: string): Promise<Record<Task, boolean>> {
+  const selected = { submission: true, bounty: true, reviewSkill: false, dreaming: false };
+  await Promise.all(
+    kinds.map(async (task) => {
+      selected[task] = (await readJson<boolean>(taskFlag(root, task))) ?? selected[task];
+    }),
+  );
+  return selected;
 }

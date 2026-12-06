@@ -1,6 +1,7 @@
+import { withProjectSelection } from '@superwiki/core';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { ensureToolPath } from './environment.js';
-import type { DesktopHandlers, DesktopRequests } from '../shared.js';
+import type { DesktopHandlers, DesktopRequests, ProjectSelection } from '../shared.js';
 
 type Channel = keyof DesktopRequests;
 const workspaceChanges = new Set<Channel>([
@@ -16,6 +17,7 @@ interface ProjectSession {
   window(): BrowserWindow | null;
   pageUrl: string;
   session(): string;
+  selection(): ProjectSelection | null;
   checkSession(expected: unknown): void;
   withSettings<T>(action: () => T | Promise<T>): Promise<T>;
 }
@@ -49,7 +51,9 @@ export function registerDesktopRequests(project: ProjectSession, handlers: Deskt
           await ensureToolPath();
         const invoke = () => {
           project.checkSession(expected);
-          return handlers[channel](...args);
+          const bound = project.selection();
+          const call = () => handlers[channel](...args);
+          return bound && !workspaceChanges.has(channel) ? withProjectSelection(bound, call) : call();
         };
         return workspaceChanges.has(channel) ? project.withSettings<unknown>(invoke) : invoke();
       },

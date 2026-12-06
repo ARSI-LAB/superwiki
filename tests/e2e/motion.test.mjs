@@ -13,7 +13,7 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
   const tabs = page.getByRole('tablist', { name: '快速开始' });
   const indicatorDuration = () => tabs.evaluate((el) => getComputedStyle(el, '::after').transitionDuration);
   assert.notEqual(await indicatorDuration(), '0s');
-  const send = await page.getByRole('button', { name: '发送问题' }).boundingBox();
+  const send = await page.getByRole('button', { name: '发送消息' }).boundingBox();
   assert.ok(send && send.y + send.height <= 700);
 
   await tabs.getByRole('tab').first().focus();
