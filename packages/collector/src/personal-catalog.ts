@@ -12,7 +12,6 @@ import {
 } from '@superwiki/core';
 import type { Group, Ledger, Page, View } from './personal-types.js';
 
-export const pageId = (name: string) => 'doc-' + experienceDigest(name).slice(0, 16);
 export function ledgerPath(p: Project) {
   return local(
     p,
@@ -22,7 +21,7 @@ export function ledgerPath(p: Project) {
     'ledger.json',
   );
 }
-export const active = (g: Group) => !g.obsolete && !g.published;
+export const active = (g: Group) => !g.obsolete && !g.closed && !g.published;
 export async function readLedger(path: string): Promise<Ledger> {
   return (await readJson<Ledger>(path)) ?? { runs: {}, groups: {} };
 }
@@ -54,7 +53,7 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
         await local(p, 'cache', snap.commit, personalPage(p.projectId, login, name)),
         'utf8',
       );
-      pages.set(name, { name, id: pageId(name), body, remote: body });
+      pages.set(name, { name, body, remote: body });
       baseline.set('archive/' + name, experienceDigest(body));
     }
   }
@@ -90,19 +89,18 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
       const remote = pages.get(name)?.remote ?? null;
       if (receipt?.repo === p.repo && remote !== null && !managed) continue;
       if (remote === body) continue;
-      pages.set(name, { id: pageId(name), name, body, remote, localFile: file });
+      pages.set(name, { name, body, remote, localFile: file });
       baseline.set('local/' + file, experienceDigest(body));
     }
   }
   // Include edits made in the single-file staging area as material for a new decision.
-  for (const group of groups.filter((g) => !g.published && g.selected)) {
+  for (const group of groups.filter((g) => !g.obsolete && !g.closed && !g.published && g.selected)) {
     const c = group.changes[0],
       file = group.selected!.file;
     const body = (await maybeRead(file))?.toString('utf8');
     if (body !== undefined && body !== c.after) {
       baseline.set('edited/' + file, experienceDigest(body));
       pages.set(c.name, {
-        id: pageId(c.name),
         name: c.name,
         body,
         remote: pages.get(c.name)?.remote ?? null,
@@ -131,7 +129,6 @@ export function overlay(base: View, groups: Group[]): Map<string, Page> {
       else
         pages.set(c.name, {
           name: c.name,
-          id: pageId(c.name),
           body: c.after,
           remote: old?.remote ?? null,
           group: group.id,

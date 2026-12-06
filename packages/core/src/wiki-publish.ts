@@ -20,6 +20,7 @@ export async function publishWikiRevision(
     description: string;
     login?: string;
     submission?: boolean;
+    inbox?: { previousHead?: string; branch?: string };
   },
 ) {
   const target = repoSlug(options.target);
@@ -28,7 +29,14 @@ export async function publishWikiRevision(
   await readWikiTree(dir, revision.tree, revision.projectId);
   const login = options.login ?? (await currentLogin());
   const prefix = options.submission ? 'submissions/' + login + '/' : 'wiki-edit/';
-  const branch = prefix + revision.projectId + '/' + revision.id + '-' + revision.tree.slice(0, 12);
+  const expectedPrefix = prefix + revision.projectId + '/' + revision.id + '-';
+  const branch =
+    options.inbox?.branch ?? expectedPrefix + (options.inbox ? 'inbox' : revision.tree.slice(0, 12));
+  if (
+    !branch.startsWith(expectedPrefix) ||
+    !/^(?:inbox|[a-f0-9]{12})$/.test(branch.slice(expectedPrefix.length))
+  )
+    throw Error('投稿分支与变更组不匹配。');
   const ref = 'refs/heads/' + branch;
   const pushUrl = repoURL(target) + '.git';
   const base = await defaultHead(dir);
@@ -73,11 +81,41 @@ export async function publishWikiRevision(
     )?.url;
   };
   let url = await lookup();
+  let expectedHead: string | undefined;
+  if (url && options.inbox) {
+    const pr = JSON.parse(
+      await github(revision.repo, ['pr', 'view', url, '--json', 'state,headRefOid,headRefName']),
+    );
+    if (!['OPEN', 'MERGED'].includes(pr.state) || pr.headRefName !== branch || !sha(pr.headRefOid))
+      throw Error('投稿已关闭或合并，请重新同步。');
+    expectedHead = pr.headRefOid;
+    if (pr.state === 'OPEN') await git(dir, ['fetch', '--no-tags', pushUrl, ref]);
+    const headTree = await git(dir, ['rev-parse', pr.headRefOid + '^{tree}']);
+    if (headTree !== revision.tree) {
+      if (pr.state !== 'OPEN' || pr.headRefOid !== options.inbox.previousHead)
+        throw Error('投稿分支已被修改，请重新预览。');
+      const commit = await commitGitTree(dir, {
+        tree: revision.tree,
+        parent: revision.base,
+        previous: pr.headRefOid,
+        title: subject,
+        login,
+      });
+      expectedHead = commit;
+      await git(dir, [
+        'push',
+        '--force-with-lease=' + ref + ':' + pr.headRefOid,
+        pushUrl,
+        commit + ':' + ref,
+      ]);
+    }
+  }
   if (!url) {
     const remote = await git(dir, ['ls-remote', '--refs', pushUrl, ref]);
     if (remote) {
       const oid = remote.split('\t')[0];
       if (!sha(oid)) throw Error('无法校验已有远端分支。');
+      expectedHead = oid;
       await git(dir, ['fetch', '--no-write-fetch-head', '--no-tags', pushUrl, ref]);
       if (
         (await git(dir, ['rev-parse', oid + '^{tree}'])) !== revision.tree ||
@@ -91,6 +129,7 @@ export async function publishWikiRevision(
         title: subject,
         login,
       });
+      expectedHead = commit;
       await git(dir, ['push', '--force-with-lease=' + ref + ':', pushUrl, commit + ':' + ref]);
     }
     try {
@@ -117,5 +156,18 @@ export async function publishWikiRevision(
   const prNumber = /\/pull\/(\d+)$/.exec(url)?.[1];
   if (!prNumber || url.toLowerCase() !== (repoURL(revision.repo) + '/pull/' + prNumber).toLowerCase())
     throw Error('未能确认 PR 地址，请重试。');
-  return { url, branch, base: revision.base, tree: revision.tree };
+  const headOid = options.inbox ? expectedHead : undefined;
+  if (options.inbox) {
+    const receipt = JSON.parse(
+      await github(revision.repo, ['pr', 'view', prNumber, '--json', 'state,headRefOid,headRefName']),
+    );
+    if (
+      !headOid ||
+      receipt.headRefName !== branch ||
+      receipt.headRefOid !== headOid ||
+      !['OPEN', 'MERGED'].includes(receipt.state)
+    )
+      throw Error('投稿回执与确认的文件差异不一致，请重新预览。');
+  }
+  return { url, branch, base: revision.base, tree: revision.tree, headOid };
 }

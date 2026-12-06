@@ -1,3 +1,4 @@
+import { postWebhook } from './fixtures/webhook-client.mjs';
 import { installGh } from './fixtures/install-gh.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -175,20 +176,20 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   await writeFile(phase, 'closed');
   async function send(event, key, slug) {
     const body = JSON.stringify({ repository: { full_name: slug }, pull_request: { number: 51 } });
-    return fetch('http://127.0.0.1:' + port + '/github', {
-      method: 'POST',
-      body,
-      headers: {
+    return postWebhook(
+      port,
+      {
         'x-github-event': event,
         'x-github-delivery': 'delivery-1',
         'x-hub-signature-256': 'sha256=' + createHmac('sha256', key).update(body).digest('hex'),
       },
-    });
+      body,
+    );
   }
-  assert.equal((await send('ping', 'wrong', repo)).status, 401);
-  assert.equal((await send('ping', secret, 'other/wiki')).status, 404);
+  assert.equal(await send('ping', 'wrong', repo), 401);
+  assert.equal(await send('ping', secret, 'other/wiki'), 404);
   assert.equal((await curatorStatus(repo, opts)).delivery, undefined);
-  assert.equal((await send('ping', secret, repo)).status, 202);
+  assert.equal(await send('ping', secret, repo), 202);
   const ping = await curatorStatus(repo, opts);
   assert.equal(ping.delivery.event, 'ping');
   assert.equal(ping.delivery.id, 'delivery-1');
@@ -211,13 +212,13 @@ test('Webhook 常驻进程只做启动和手动扫描，记录本次运行的签
   const scanned = await waitStatus((s) => s.recent[0]?.status === 'closed');
   assert.ok(scanned.lastPollAt > startup.lastPollAt);
   await writeFile(phase, 'open');
-  assert.equal((await send('pull_request', secret, repo)).status, 202);
+  assert.equal(await send('pull_request', secret, repo), 202);
   const reopened = await waitStatus((s) => s.recent[0]?.status === 'review');
   assert.equal(reopened.lastPollAt, scanned.lastPollAt);
   await setCuratorTask(repo, 'submission', false, opts);
 
   await writeFile(phase, 'closed');
-  assert.equal((await send('pull_request', secret, repo)).status, 202);
+  assert.equal(await send('pull_request', secret, repo), 202);
   await delay(420);
   assert.equal((await curatorStatus(repo, opts)).recent[0].status, 'review');
   await setCuratorTask(repo, 'submission', true, opts);

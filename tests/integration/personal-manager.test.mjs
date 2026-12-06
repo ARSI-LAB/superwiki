@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -10,6 +10,8 @@ import {
   listDrafts,
   readDraft,
   trashDraft,
+  consolidateProject,
+  collectRecentSessions,
   previewForPublish,
   publish,
 } from '../../packages/collector/dist/index.js';
@@ -17,25 +19,9 @@ import { sync, git } from '../../packages/core/dist/index.js';
 import { collectorService, rollout, message } from './fixtures/collector-service.mjs';
 
 const exec = promisify(execFile);
-const finish = (edits = [], conflicts = [], reason = '核对材料后给出具体改动') => ({
-  phase: 'finish',
-  reason,
-  queries: [],
-  edits,
-  conflicts,
-});
-const proof = (ref, quote) => ({ ref, quote });
-const op = (action, target, title, markdown, evidence) => ({
-  action,
-  target,
-  title,
-  markdown,
-  evidence,
-  reason: '依据材料在相应的使用条件下修改',
-});
-test('Manager 在本人目录内调查、合并和拆分，多文改动与待决问题可独立分享', async (t) => {
+test('工作区按来源增量整理、分批分享，撤回时保留另一个来源', async (t) => {
   const project = await mkdtemp(path.join(tmpdir(), 'personal-manager-'));
-  t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => rm(project, { recursive: true, force: true }));
   await exec('git', ['init', '-q'], { cwd: project });
   const state = path.join(project, '.superwiki'),
     inbox = path.join(state, 'projects/example/wiki/storefront/members', 'anna', 'inbox'),
@@ -46,133 +32,160 @@ test('Manager 在本人目录内调查、合并和拆分，多文改动与待决
     path.join(state, 'config.json'),
     JSON.stringify({ projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' }),
   );
-  await writeFile(path.join(other, 'private.md'), 'other-member-private');
-  const setup = '# 安装前检查\n环境 A 的 UID 实测为 1001。';
-  const diagnose = '# 权限排障\n首次报错 Permission denied。';
-  await writeFile(path.join(inbox, 'setup.md'), setup);
-  await writeFile(path.join(inbox, 'diagnose.md'), diagnose);
-  const model = await collectorService(t);
-  Object.assign(process.env, model.env);
-  const summary =
-    '# 挂载配置\n环境 B 的 UID 为 2002。只读挂载与调整文件属主都是有效的备选。此次临时要求打印调试信息。';
-  model.responses.push({ rollout_summary: summary, rollout_slug: 'mount-check' });
-  const file = await rollout(path.join(project, 'one.jsonl'), project, 'mount-one', [
-    message('user', '本次输出调试信息'),
-    message('assistant', '环境 B 的 UID 为 2002。'),
-  ]);
-  model.managerResponses.push(503);
-  await assert.rejects(collectSession(file), /503/);
-  const seen = model.requests.length;
-  model.managerResponses.push(
-    () => ({
-      phase: 'inspect',
-      reason: '',
-      queries: [{ kind: 'session', ref: 'mount-one', query: '2002', offset: 0 }],
-      edits: [],
-      conflicts: [],
-    }),
-    (i) => {
-      assert.ok(i.investigation[0].result.text.includes('2002'));
-      return finish([], [], '');
+  await writeFile(path.join(other, 'hidden.md'), 'other-member-private');
+  const m = await collectorService(t);
+  Object.assign(process.env, m.env);
+  const a = await rollout(path.join(project, 'a.jsonl'), project, 'a'),
+    b = await rollout(path.join(project, 'b.jsonl'), project, 'b');
+  const first = await collectSession(a),
+    second = await collectSession(b);
+  assert.notEqual(first.changeSets[0].id, second.changeSets[0].id);
+  assert.equal((await listDrafts(project)).length, 2);
+  assert.ok(!JSON.stringify(m.managerRequests).includes('other-member-private'));
+  await appendFile(b, JSON.stringify(message('user', '继续验证')) + '\n');
+  const before = m.managerRequests.length;
+  await collectSession(b);
+  assert.equal(m.managerRequests.length, before);
+  await appendFile(b, JSON.stringify(message('user', '追加独立条件')) + '\n');
+  m.responses.push({ rollout_slug: 'second', rollout_summary: '# 两个环境\nB 在项目环境验证成功。' });
+  m.managerResponses.push((input) => ({
+    files: {
+      [input.documents.find((d) => d.name.includes('-a.')).name]: '# 两个来源\nA 观察和 B 独立观察。',
     },
-    (i) => {
-      assert.match(i.correction, /合入或跳过的理由/);
-      return finish([op('create', 'new-1', '核实 UID', summary, [proof('candidate', '原文里没有这个引文')])]);
-    },
-    (i) => {
-      assert.match(i.correction, /candidate.*原文里没有这个引文/);
-      assert.ok(i.remainingRequests < 10);
-      assert.ok(!JSON.stringify(i).includes('other-member-private'));
-      const docs = i.documents,
-        old = docs.find((d) => d.text === setup),
-        problem = docs.find((d) => d.text === diagnose),
-        source = i.investigation[0].result;
-      assert.match(source.text, /2002/);
-      const evidence = [proof(source.ref, '2002'), proof('candidate', '环境 B 的 UID 为 2002。')];
-      return finish(
-        [
-          op('update', old.ref, '挂载前检查', setup + '\n环境 B 的 UID 为 2002。', evidence),
-          op(
-            'update',
-            problem.ref,
-            '诊断步骤',
-            diagnose + '\n检查宿主机文件属主，再核对容器 UID。',
-            evidence,
-          ),
-        ],
-        [
-          {
-            scope: 'team',
-            question: '项目使用只读挂载还是调整属主？',
-            observations: ['只读挂载', '调整文件属主'],
-            options: ['只读挂载', '更改属主'],
-            targets: [old.ref],
-            evidence: [proof('candidate', '只读挂载'), proof('candidate', '调整文件属主')],
-          },
-        ],
-      );
-    },
+    reason: '合入已有主题',
+  }));
+  const touch = await collectSession(b);
+  assert.equal(touch.changeSets[0].id, first.changeSets[0].id);
+  m.managerResponses.push((input) => {
+    assert.match(input.diff, /撤回 a/);
+    assert.deepEqual(
+      input.sources.map((s) => s.name),
+      ['b.md'],
+    );
+    return { files: { 'experience-a.md': '# 仍有依据\nB 独立观察。' } };
+  });
+  await consolidateProject(project, 'a', true);
+  assert.equal((await listDrafts(project)).length, 2);
+  const n = m.requests.length;
+  await consolidateProject(project, 'a', false);
+  assert.equal(m.requests.length, n);
+  const oldTrace = process.env.SUPERWIKI_CODEX_TRACE_HOME;
+  process.env.SUPERWIKI_CODEX_TRACE_HOME = path.join(project, 'trace');
+  t.after(() => {
+    if (oldTrace) process.env.SUPERWIKI_CODEX_TRACE_HOME = oldTrace;
+    else delete process.env.SUPERWIKI_CODEX_TRACE_HOME;
+  });
+  const dir = path.join(process.env.SUPERWIKI_CODEX_TRACE_HOME, 'sessions');
+  for (const id of ['batch1', 'batch2'])
+    await rollout(path.join(dir, 'rollout-' + id + '.jsonl'), project, id);
+  const beforeBatch = m.managerRequests.length;
+  const batch = await collectRecentSessions(project, '1970-01-01');
+  assert.equal(batch.length, 2);
+  assert.equal(m.managerRequests.length, beforeBatch + 1);
+  assert.equal(batch[0].changeSets[0].id, batch[1].changeSets[0].id);
+  assert.equal(batch[0].changeSets[0].files.length, 2);
+});
+
+test('同一 Wiki 切换项目时隔离同一会话的材料和改稿，放弃组合改稿保留成员原件', async (t) => {
+  const project = await mkdtemp(path.join(tmpdir(), 'personal-project-scope-'));
+  t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
+  await exec('git', ['init', '-q'], { cwd: project });
+  const state = path.join(project, '.superwiki');
+  await mkdir(state);
+  const bind = (projectId) =>
+    writeFile(
+      path.join(state, 'config.json'),
+      JSON.stringify({ projectId, repo: 'example/wiki', memberLogin: 'anna' }),
+    );
+  const inbox = path.join(state, 'projects/example/wiki/storefront/members/anna/inbox');
+  await mkdir(inbox, { recursive: true });
+  const originals = { 'install.md': '# 安装\n启动前检查目录。', 'fault.md': '# 排障\n先查权限。' };
+  for (const [name, body] of Object.entries(originals)) await writeFile(path.join(inbox, name), body);
+  const service = await collectorService(t);
+  Object.assign(process.env, service.env);
+  const file = await rollout(path.join(project, 'same.jsonl'), project, 'same-thread');
+  await bind('storefront');
+  service.managerResponses.push((input) => ({
+    files: Object.fromEntries(input.documents.map((d) => [d.name, d.text + '\n检查执行用户。'])),
+  }));
+  const first = (await collectSession(file)).changeSets[0];
+  assert.equal(first.files.length, 2);
+  const previous = await readDraft(project, first.id);
+  assert.match(previous.body, /执行用户/);
+  assert.match(previous.body, /storefront\/members\/inbox\/anna/);
+  await bind('backoffice');
+  assert.deepEqual(await listDrafts(project), []);
+  const second = await collectSession(file);
+  assert.equal(service.requests.length, 2);
+  assert.deepEqual(service.managerRequests.at(-1).body.documents, []);
+  assert.match(second.draftPath, /backoffice[\\/]members[\\/]anna[\\/]inbox/);
+  assert.notEqual(second.changeSets[0].id, first.id);
+  await bind('storefront');
+  assert.deepEqual(
+    (await listDrafts(project)).map((d) => d.id),
+    [first.id],
   );
-  const result = await collectSession(file);
-  assert.equal(model.requests.length, seen);
-  assert.equal(result.draftPath, null);
-  assert.equal(result.conflicts.length, 1);
-  const [group] = result.changeSets;
-  assert.deepEqual(group.files.sort(), ['diagnose.md', 'setup.md']);
-  const local = await readDraft(project, group.id);
-  assert.match(local.body, /1001/);
-  assert.match(local.body, /2002/);
-  assert.match(local.body, /Permission denied/);
-  assert.doesNotMatch(local.body, /长期|始终打印/);
-  assert.equal((await listDrafts(project)).length, 2);
-  assert.equal(await readFile(path.join(inbox, 'setup.md'), 'utf8'), setup);
-  assert.equal((await collectSession(file)).status, 'unchanged');
-  const second = await rollout(path.join(project, 'two.jsonl'), project, 'mount-two');
-  model.responses.push({ rollout_summary: summary, rollout_slug: 'mount-check' });
-  model.managerResponses.push((i) => finish([], [], '同一次测试的转述，已保留在 ' + i.documents[0].ref));
-  const duplicate = await collectSession(second);
-  assert.equal(duplicate.status, 'skipped');
-  assert.match(duplicate.reason, /doc-/);
-  assert.equal((await listDrafts(project)).length, 2);
-  const third = await rollout(path.join(project, 'three.jsonl'), project, 'mount-three');
-  model.responses.push({
-    rollout_summary: '# 复查\n旧命令仅适用于版本 A，版本 B 的步骤可独立复用。',
-    rollout_slug: 'mount-check',
+  const keepOriginals = () => assert.fail('放弃组合改稿应当保留原件');
+  await assert.rejects(trashDraft(project, first.id, '过期正文', keepOriginals), /已变化/);
+  await trashDraft(project, first.id, previous.body, keepOriginals);
+  assert.ok(!(await listDrafts(project)).some((d) => d.id === first.id));
+  for (const [name, body] of Object.entries(originals))
+    assert.equal(await readFile(path.join(inbox, name), 'utf8'), body);
+  await bind('backoffice');
+  assert.deepEqual(
+    (await listDrafts(project)).map((d) => d.id),
+    [second.changeSets[0].id],
+  );
+});
+
+test('手动采集与后台共享一次提取，空提取保留旧来源，无差异和无效引用可分别恢复', async (t) => {
+  const project = await mkdtemp(path.join(tmpdir(), 'personal-retry-'));
+  t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
+  await exec('git', ['init', '-q'], { cwd: project });
+  const state = path.join(project, '.superwiki');
+  await mkdir(state);
+  await writeFile(
+    path.join(state, 'config.json'),
+    JSON.stringify({ projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' }),
+  );
+  const service = await collectorService(t);
+  const env = { ...service.env, SUPERWIKI_CODEX_TRACE_HOME: path.join(project, 'trace') };
+  const original = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [k, v] of Object.entries(original))
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
   });
-  model.managerResponses.push((i) => {
-    const old = i.documents.find((d) => d.text.includes('1001')),
-      bad = i.documents.find((d) => d.text.includes('Permission denied'));
-    const e = [
-      proof('candidate', '版本 B 的步骤可独立复用。'),
-      proof(old.ref, '1001'),
-      proof(bad.ref, 'Permission denied'),
-    ];
-    return finish([
-      op('update', old.ref, '版本 A', old.text + '\n适用版本 A；版本 B 见 [新版](experience:new-1)。', e),
-      op(
-        'create',
-        'new-1',
-        '版本 B',
-        '# 版本 B\n新步骤。原有排障曾出现 Permission denied，环境 A 曾观察到 UID 1001。',
-        e,
-      ),
-      op('retract', bad.ref, '旧命令已撤回', '', e),
-    ]);
+  const file = await rollout(
+    path.join(env.SUPERWIKI_CODEX_TRACE_HOME, 'sessions', 'rollout-check.jsonl'),
+    project,
+    'retry-thread',
+  );
+  await Promise.all([collectSession(file), collectRecentSessions(project, '1970-01-01')]);
+  assert.equal(service.requests.length, 1);
+  assert.equal(service.managerRequests.length, 1);
+  assert.equal((await listDrafts(project)).length, 1);
+  const add = (note) => appendFile(file, JSON.stringify(message('user', note)) + '\n');
+  await add('这次没有新结论');
+  service.responses.push({ rollout_summary: '', rollout_slug: '' });
+  assert.equal((await collectSession(file)).status, 'empty');
+  assert.equal(service.managerRequests.length, 1);
+  await add('新证据表明此处只覆盖了环境 A');
+  service.responses.push({ rollout_summary: '# 验证边界\n本次只覆盖 A。', rollout_slug: 'scope-a' });
+  service.managerResponses.push({ files: { 'invalid.md': '# 错误来源\nCodex 会话 `another-thread`。' } });
+  await assert.rejects(collectSession(file), /不存在的会话/);
+  const attempts = service.requests.length;
+  service.managerResponses.push((input) => {
+    assert.match(input.diff, /恢复前先核对检查点/);
+    assert.match(input.diff, /本次只覆盖 A/);
+    return { files: {}, reason: '既有文档的使用条件已覆盖这条观察。' };
   });
-  const revised = await collectSession(third);
-  assert.equal(revised.changeSets[0].files.length, 3);
-  const combined = await readDraft(project, revised.changeSets[0].id);
-  assert.match(combined.body, /已撤回/);
-  assert.match(combined.body, /Permission denied/);
-  assert.match(combined.body, /1001/);
-  assert.doesNotMatch(combined.body, /\(experience:/);
-  assert.equal((await readdir(other)).length, 1);
-  const neverTrash = () => assert.fail('组合改稿应保留原始文件');
-  await assert.rejects(trashDraft(project, combined.file, '过期的正文', neverTrash), /已变化/);
-  await trashDraft(project, combined.file, combined.body, neverTrash);
-  assert.ok(!(await listDrafts(project)).some((d) => d.id === combined.id));
-  assert.equal(await readFile(path.join(inbox, 'setup.md'), 'utf8'), setup);
-  assert.equal(await readFile(path.join(inbox, 'diagnose.md'), 'utf8'), diagnose);
+  assert.equal((await collectSession(file)).status, 'skipped');
+  const reviews = service.managerRequests.length;
+  await collectSession(file);
+  assert.equal(service.requests.length, attempts);
+  assert.equal(service.managerRequests.length, reviews);
 });
 
 test('另一设备新增不同文件名的同义经验后，旧预览不能投稿；本地手改进入重新调查', async (t) => {
@@ -229,10 +242,9 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   );
   await cmd(remote, 'add', '.');
   await cmd(remote, 'commit', '-qm', 'member on second device');
-  m.managerResponses.push((i) => {
-    assert.ok(i.documents.some((d) => d.text.includes('成员附注')));
-    assert.ok(i.directory.some((d) => d.name === archived));
-    return finish([], [], '同一次回放已收录在 ' + archived + '；没有第二次独立验证。');
+  m.managerResponses.push((input) => {
+    assert.ok(input.documents.some((d) => d.name === archived));
+    return { files: {}, reason: '另一设备已收录，保留成员附注。' };
   });
   await assert.rejects(publish(v), /跳过|变更/);
   assert.equal(m.requests.length, 1);
@@ -273,11 +285,27 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
   }
   const normal = await submission([edit(own + 'first.md', '# First'), edit(own + 'second.md', '# Second')]);
   assert.equal(await archivePath(dir, normal, base), own + 'first.md');
+  // A rename may sort after the removed name. The receipt must link to the surviving page.
+  const amended = async (edits, parent) => {
+    const tree = await writeGitTree(dir, parent, edits);
+    const sha = await commitGitTree(dir, { tree, parent, title: '修订个人经验', login: 'anna' });
+    return { head: { sha, ref: 'submissions/anna/storefront/' + id + '-inbox' } };
+  };
+  const rename = await amended(
+    [{ path: own + 'first.md', remove: true }, edit(own + 'z-renamed.md', '# First')],
+    normal.head.sha,
+  );
+  assert.equal(await archivePath(dir, rename, normal.head.sha), own + 'z-renamed.md');
+  const removal = await amended([{ path: own + 'z-renamed.md', remove: true }], rename.head.sha);
+  assert.equal(await archivePath(dir, removal, rename.head.sha), own + 'z-renamed.md');
+  assert.match(await git(dir, ['show', rename.head.sha + ':' + own + 'z-renamed.md']), /First/);
   const intruder = await submission([
     edit(own + 'first.md', '# First'),
     edit('storefront/members/inbox/bob/note.md', '# Other'),
   ]);
   assert.equal(await archivePath(dir, intruder, base), undefined);
+  const otherProject = await amended([edit('backoffice/members/inbox/anna/note.md', '# 另一项目')], base);
+  assert.equal(await archivePath(dir, otherProject, base), undefined);
   const other = (await submission([edit(own + 'elsewhere.md', '# First')])).head.sha;
   assert.equal(await archivePath(dir, normal, other), undefined);
   const caseId = 'pc-' + '2'.repeat(24),
@@ -301,32 +329,4 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
     ),
     undefined,
   );
-});
-
-test('完整的新候选沿用 Extractor 原文，Manager 不能用同一次观察增加长期要求', async (t) => {
-  const project = await mkdtemp(path.join(tmpdir(), 'personal-scope-'));
-  t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
-  await exec('git', ['init', '-q'], { cwd: project });
-  await mkdir(path.join(project, '.superwiki'));
-  await writeFile(
-    path.join(project, '.superwiki/config.json'),
-    JSON.stringify({ projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' }),
-  );
-  const m = await collectorService(t);
-  Object.assign(process.env, m.env);
-  const original = '# 用缺省输入核验默认行为\n\n本次补救时，主 Agent 和子 Agent 分别实测成功。';
-  m.responses.push({ rollout_summary: original, rollout_slug: 'verify-default' });
-  m.managerResponses.push(() =>
-    finish([
-      op('create', 'new-1', '验收默认行为', original + '\n以后每次必须分别测试主 Agent 和子 Agent。', [
-        proof('candidate', '分别实测成功'),
-      ]),
-    ]),
-  );
-  const file = await rollout(path.join(project, 'scope.jsonl'), project, 'actual-scope'),
-    result = await collectSession(file);
-  const text = await readFile(result.draftPath, 'utf8');
-  assert.match(text, /本次补救/);
-  assert.doesNotMatch(text, /以后每次/);
-  assert.equal(text, original + '\n\n来源：Codex 会话 `actual-scope`。\n');
 });

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
 import {
   binding,
   githubCodeName,
@@ -20,9 +19,10 @@ export {
   previewForPublish,
   publish,
 } from './personal-drafts.js';
-import { manageCandidate, outcome } from './personal-store.js';
+import { saveMaterial, consolidateScope, scopeOf, outcome } from './personal-store.js';
 import { ledgerPath, readLedger } from './personal-catalog.js';
 import { extract } from './model.js';
+export { consolidateProject } from './personal-store.js';
 import { renderSession } from './render.js';
 import { codexFiles, readSessionFile, type SessionFile } from './sessions.js';
 import { SessionProjects, type SessionProject } from './session-project.js';
@@ -31,6 +31,7 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 interface Progress {
   completed: Record<string, string | null>;
   pending?: {
+    ordinal?: number;
     version: string;
     markdown: string;
     slug: string;
@@ -53,11 +54,18 @@ export interface Collection {
   conflicts: { id: string; question: string }[];
   reason?: string;
 }
-async function collectBound(
+interface Prepared {
+  project: SessionProject['project'];
+  scope: string;
+  key?: string;
+  empty?: boolean;
+  result: Collection;
+}
+async function prepare(
   { project, remote, codeProject }: SessionProject,
   file: SessionFile,
   signal?: AbortSignal,
-): Promise<Collection> {
+): Promise<Prepared> {
   const login = project.memberLogin;
   if (!login) throw Error('当前项目为只读接入，请以成员身份加入团队 Wiki。');
   const { threadId, sessionId } = file.meta;
@@ -65,71 +73,57 @@ async function collectBound(
   const key = hash(
     JSON.stringify([project.repo.toLowerCase(), project.projectId, login.toLowerCase(), threadId]),
   );
+  const scope = scopeOf({ repo: codeRepo ?? null, codeProject });
   const state = await local(project, 'state', 'collector', key + '.json');
-  const inbox = await local(project, 'members', login, 'inbox');
-  const result = (status: Collection['status'], id: string | null): Collection => ({
-    changeSets: [],
-    conflicts: [],
-    sessionId,
-    threadId,
-    status,
-    draftPath: id ? join(inbox, id + '.md') : null,
-  });
   return locked(state + '.lock', async () => {
-    signal?.throwIfAborted();
-    const progress: Progress = (await readJson<Progress>(state)) ?? { completed: {} };
-    async function finish(): Promise<Collection> {
-      const pending = progress.pending!;
-      const { version, markdown, slug } = pending;
-      signal?.throwIfAborted();
+    const progress: Progress & { sourceKey?: string; lastVersion?: string; ordinal?: number } =
+      (await readJson(state)) ?? { completed: {} };
+    const result: Collection = {
+      sessionId,
+      threadId,
+      status: 'empty',
+      draftPath: null,
+      changeSets: [],
+      conflicts: [],
+    };
+    const ready: Prepared = { project, scope, result };
+    const finish = async () => {
+      const saved = progress.pending!;
       const now = await binding(project.projectDir);
       if (now.repo !== project.repo || now.projectId !== project.projectId || now.memberLogin !== login)
-        throw Error('采集期间项目绑定已改变，请重新执行。');
-      const managed = markdown
-        ? await manageCandidate(
-            project,
-            {
-              key: hash(JSON.stringify([key, version])),
-              session: pending.source?.session ?? sessionId,
-              thread: pending.source?.thread ?? threadId,
-              version,
-              markdown,
-              slug,
-              file: pending.source?.file ?? file.path,
-              repo: pending.source ? pending.source.repo : (codeRepo ?? null),
-              codeProject: pending.source?.codeProject ?? codeProject,
-              commit: pending.source?.commit ?? file.meta.commit,
-            },
-            signal,
-          )
-        : undefined;
-      progress.completed[version] = null;
+        throw Error('采集期间项目绑定已改变。');
+      if (saved.markdown)
+        progress.sourceKey = await saveMaterial(project, {
+          key,
+          session: saved.source?.session ?? sessionId,
+          thread: saved.source?.thread ?? threadId,
+          version: saved.version,
+          slug: saved.slug,
+          markdown: saved.markdown,
+          file: saved.source?.file ?? file.path,
+          repo: saved.source?.repo ?? codeRepo ?? null,
+          codeProject: saved.source?.codeProject ?? codeProject,
+          commit: saved.source?.commit ?? file.meta.commit,
+        });
+      progress.completed[saved.version] = null;
+      progress.lastVersion = saved.version;
+      if (saved.ordinal !== undefined) progress.ordinal = Math.max(progress.ordinal ?? 0, saved.ordinal);
       delete progress.pending;
       await writeJson(state, progress);
-      return managed ? { threadId, sessionId, ...managed } : result('empty', null);
-    }
-    const resumed = progress.pending?.version;
-    const recovered = progress.pending ? await finish() : undefined;
+    };
+    if (progress.pending) await finish();
     const rendered = await renderSession(file, signal);
-    const version = hash(
-      JSON.stringify([
-        threadId,
-        sessionId,
-        codeRepo,
-        basename(file.meta.cwd.replaceAll('\\', '/')),
-        file.meta.branch,
-        rendered,
-      ]),
-    );
-    if (resumed === version && recovered) return recovered;
-    if (Object.hasOwn(progress.completed, version)) {
-      const ledger = await readLedger(await ledgerPath(project)),
-        prior = ledger.runs[hash(JSON.stringify([key, version]))];
-      return prior
-        ? { threadId, sessionId, ...outcome(ledger, prior), status: 'unchanged' }
-        : result('unchanged', progress.completed[version]);
+    const version = hash(JSON.stringify([scope, threadId, codeRepo, file.meta.branch, rendered.version]));
+    if (
+      progress.lastVersion === version ||
+      Object.hasOwn(progress.completed, version) ||
+      (progress.ordinal ?? 0) > file.meta.ordinal
+    ) {
+      ready.key = progress.sourceKey;
+      result.status = 'unchanged';
+      return ready;
     }
-    const experience = await extract(file, rendered, signal);
+    const experience = await extract(file, rendered.text, signal);
     const source =
       '来源：Codex 会话 `' +
       sessionId +
@@ -164,6 +158,7 @@ async function collectBound(
       ? experience.summary.trimEnd() + '\n\n' + source + repository + '\n'
       : '';
     progress.pending = {
+      ordinal: file.meta.ordinal,
       version,
       markdown,
       slug: experience.slug,
@@ -177,13 +172,37 @@ async function collectBound(
       },
     };
     await writeJson(state, progress);
-    return finish();
+
+    await finish();
+    ready.empty = !experience.summary;
+    ready.key = progress.sourceKey;
+    return ready;
   });
 }
-
+async function complete(batch: Prepared[], signal?: AbortSignal) {
+  if (!batch.length) return [];
+  const { project, scope } = batch[0];
+  const processed = await consolidateScope(
+    project,
+    scope,
+    new Set(batch.flatMap((item) => (item.key ? [item.key] : []))),
+    signal,
+  );
+  const ledger = await readLedger(await ledgerPath(project));
+  return batch.map((item) => {
+    const r = item.key && ledger.runs[item.key];
+    if (!r || item.empty) return item.result;
+    return {
+      ...item.result,
+      ...outcome(ledger, r),
+      ...(!processed.has(r.candidate.key) ? { status: 'unchanged' as const } : {}),
+    };
+  });
+}
 export async function collectSession(path: string, signal?: AbortSignal) {
   const file = await readSessionFile(path, signal);
-  return collectBound(await new SessionProjects(signal).get(file.meta), file, signal);
+  const ready = await prepare(await new SessionProjects(signal).get(file.meta), file, signal);
+  return (await complete([ready], signal))[0];
 }
 
 async function discoverSessions(projectDir: string, threshold: number, signal?: AbortSignal) {
@@ -242,16 +261,30 @@ export async function collectRecentSessions(projectDir: string, since: string, s
 }
 
 async function collectFiles(projects: SessionProjects, files: Iterable<SessionFile>, signal?: AbortSignal) {
-  const results: Collection[] = [],
-    failures: string[] = [];
+  const batches = new Map<string, Prepared[]>(),
+    failures: string[] = [],
+    results = new Map<string, Collection>();
   for (const file of files) {
     try {
-      results.push(await collectBound(await projects.get(file.meta), file, signal));
+      const ready = await prepare(await projects.get(file.meta), file, signal);
+      // Keep selection order even when several code projects are consolidated in separate batches.
+      results.set(ready.result.threadId, ready.result);
+      const batch = batches.get(ready.scope) ?? [];
+      batch.push(ready);
+      batches.set(ready.scope, batch);
     } catch (error) {
       signal?.throwIfAborted();
       failures.push(file.meta.threadId + '：' + (error as Error).message);
     }
   }
+  for (const batch of batches.values()) {
+    try {
+      for (const result of await complete(batch, signal)) results.set(result.threadId, result);
+    } catch (error) {
+      signal?.throwIfAborted();
+      failures.push((error as Error).message);
+    }
+  }
   if (failures.length) throw Error(failures.join('\n'));
-  return results;
+  return [...results.values()];
 }

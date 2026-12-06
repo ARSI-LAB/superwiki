@@ -168,8 +168,10 @@ export async function publish(
   const synced = await core.sync(dir);
   if (synced.stale) throw Error('分享需要读取 Wiki 最新版本，请恢复连接并重试。');
   return withLedger(p, async (l, path) => {
-    const found = selectGroup(l, selected, p.projectDir);
-    if (!found) throw Error('变更已重新分组，请重新预览。');
+    const selectedGroup = selectGroup(l, selected, p.projectDir);
+    if (!selectedGroup) throw Error('变更已重新分组，请重新预览。');
+    const found = selectedGroup.published ? await refreshGroup(p, l, path, selectedGroup) : selectedGroup;
+    if (found.closed && !found.published) throw Error('此前投稿已结束，请重新整合并预览当前差异。');
     if (found.published) {
       await core.writeJson(
         await core.local(p, 'state', 'submissions', 'inbox.' + p.memberLogin + '.' + found.id + '.json'),
@@ -182,14 +184,15 @@ export async function publish(
     const mirror = await core.mirror(p);
     if (found.intent && found.intent.base !== snapshot.commit) {
       const branch =
+        found.previousSubmission?.branch ??
         'submissions/' +
-        p.memberLogin +
-        '/' +
-        p.projectId +
-        '/' +
-        found.id +
-        '-' +
-        found.intent.tree.slice(0, 12);
+          p.memberLogin +
+          '/' +
+          p.projectId +
+          '/' +
+          found.id +
+          '-' +
+          (found.scope ? 'inbox' : found.intent.tree.slice(0, 12));
       const remote = await core.git(mirror, ['ls-remote', '--refs', 'origin', 'refs/heads/' + branch]);
       const previous = JSON.parse(
         await core.github(p.repo, [
@@ -258,7 +261,14 @@ export async function publish(
     const pr = await core.publishWikiRevision(
       mirror,
       { repo: p.repo, projectId: p.projectId, id: g.id, base: intent.base, tree: intent.tree },
-      { title: v.pr.title, target: p.repo, description: v.pr.body, login, submission: true },
+      {
+        title: v.pr.title,
+        target: p.repo,
+        description: v.pr.body,
+        login,
+        submission: true,
+        inbox: g.scope ? { previousHead: g.previousHead, branch: g.previousSubmission?.branch } : undefined,
+      },
     );
     const result = {
       repo: p.repo,
@@ -270,6 +280,7 @@ export async function publish(
       title: v.title,
     };
     g.published = result;
+    g.previousHead = pr.headOid;
     await core.writeJson(path, l);
     await core.writeJson(
       await core.local(p, 'state', 'submissions', 'inbox.' + login + '.' + g.id + '.json'),

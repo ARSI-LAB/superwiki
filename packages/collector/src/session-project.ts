@@ -105,7 +105,7 @@ export class SessionProjects {
       const identity = await codeIdentity(dir).catch(() => null);
       if (!identity || (common && common !== identity.common)) continue;
       const project = await findBinding(dir);
-      if (!project || relative(project.projectDir, await realpath(dir)) !== '') continue;
+      if (!project?.memberLogin || relative(project.projectDir, await realpath(dir)) !== '') continue;
       const route = await this.match(project, identity.remote, remote, false);
       if (route) {
         const actual = await this.repos.lookup(remote);

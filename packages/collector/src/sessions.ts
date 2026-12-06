@@ -11,7 +11,6 @@ export function record(value: unknown): RecordValue {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as RecordValue) : {};
 }
 
-const maxLine = 1024 * 1024;
 async function* lines(path: string, signal?: AbortSignal, limit?: number, prefix?: Hash) {
   const size = (await stat(path)).size;
   if (!size) return;
@@ -31,8 +30,7 @@ async function* lines(path: string, signal?: AbortSignal, limit?: number, prefix
         end += part.length;
         if (limit !== undefined && end > limit) throw Error('Codex 历史边界不在完整记录结尾。');
         prefix?.update(part);
-        if (length <= maxLine) chunks.push(part);
-        else chunks = [];
+        chunks.push(part);
         if (newline < 0) break;
         yield { data: chunks.length ? Buffer.concat(chunks) : null, end, complete: true };
         if (end === limit) return;

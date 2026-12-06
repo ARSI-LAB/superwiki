@@ -4,7 +4,7 @@ import { memberInbox, projectId, validWikiSegment } from './wiki-format.js';
 
 export const experienceDigest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const experienceBranch = /^(pe-[0-9a-f]{24}|pc-[0-9a-f]{24})-[0-9a-f]{12}$/;
+export const experienceBranch = /^(pe-[0-9a-f]{24}|pc-[0-9a-f]{24})(?:-([0-9a-f]{12})|-inbox)$/;
 export function personalPage(project: string, login: string, name: string) {
   if (
     !/^[a-z\d][a-z\d-]*$/i.test(login) ||

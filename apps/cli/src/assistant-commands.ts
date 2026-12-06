@@ -1,3 +1,4 @@
+import { consolidateProject } from '@superwiki/collector';
 import { readFile } from 'node:fs/promises';
 import * as core from '@superwiki/core';
 import * as workers from '@superwiki/curator';
@@ -47,6 +48,21 @@ function configure({ project, values }: Context, enabled?: boolean) {
   });
 }
 export const assistantCommands = [
+  defineCommand({
+    name: 'assistant consolidate',
+    description: '按当前来源重新整理本人的项目经验',
+    run: ({ project }) => consolidateProject(project),
+  }),
+  defineCommand({
+    name: 'assistant source',
+    argument: '<线程ID>',
+    flags: ['withdraw', 'restore'],
+    description: '撤回或恢复会话经验来源',
+    run: ({ project, argument, values }) => {
+      if (!!values.withdraw === !!values.restore) throw Error('请选择 --withdraw 或 --restore。');
+      return consolidateProject(project, argument, !!values.withdraw);
+    },
+  }),
   defineCommand({
     name: 'assistant status',
     description: '查看个人自动化状态和待确认回复',

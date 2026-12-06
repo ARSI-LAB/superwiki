@@ -164,7 +164,9 @@ export class CodeRepositories {
 export function experienceOrigins(body: string) {
   const origins: { remote: string; line: string }[] = [];
   for (const line of proseLines(body)) {
-    const match = /^代码仓库：\[[^\]\n]+\]\(https:\/\/github\.com\/([^/)\s]+\/[^/)\s]+)\)/.exec(line);
+    const match = /^(?:[-*+]\s+)?代码仓库：\[[^\]\n]+\]\(https:\/\/github\.com\/([^/)\s]+\/[^/)\s]+)\)/.exec(
+      line,
+    );
     if (match && slug.test(match[1]!))
       origins.push({ remote: 'github.com/' + match[1]!.toLowerCase(), line });
   }
