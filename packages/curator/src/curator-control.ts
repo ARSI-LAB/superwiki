@@ -3,9 +3,9 @@ import { requestCommand } from './curator-mailbox.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import { binding, repoSlug } from '@superwiki/core';
 import { kinds, storeTaskSelection, saveConfig, type Config } from './config.js';
-import { ensureState, paths, readJson, type Task, type Status, type Options } from './state.js';
+import { ensureState, paths, readJson, storeJson, type Task, type Status, type Options } from './state.js';
 import { rememberReviewProject, reviewSkillStatus } from './review-skill.js';
-import { acquire, owner, spawnWorker } from './worker-process.js';
+import { acquire, owner, readOwner, spawnWorker } from './worker-process.js';
 import { curatorStatus } from './curator-status.js';
 
 export async function setCuratorTask(
@@ -53,16 +53,41 @@ export async function controlCurator(repoInput: string, command: 'scan' | 'stop'
   if (opts.kind !== undefined && !kinds.includes(opts.kind)) throw Error('未知任务');
   const dir = paths(repoSlug(repoInput), opts);
   const lock = await owner(dir.lock);
-  if (!lock) throw Error('本机尚未启动自动处理');
+  if (!lock) {
+    if (command === 'stop' && (await residentSince(dir))) {
+      await storeJson(dir.resident, false);
+      return;
+    }
+    throw Error('本机尚未启动自动处理');
+  }
   if (lock.once || lock.configuring) throw Error('当前无法操作团队自动化，请稍后重试');
   // Commands are scoped to this worker so a delayed request cannot affect its successor.
   try {
+    if (command === 'stop') await storeJson(dir.resident, false);
     await requestCommand(dir.root, lock.token, command === 'scan' && opts.kind ? opts.kind : command);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
       throw Error('当前进程的控制目录不可用，请检查进程状态');
     throw error;
   }
+}
+
+// A resident lease left by an older version is evidence that the worker was interrupted.
+export async function residentSince(dir: ReturnType<typeof paths>) {
+  const saved = await readJson<string | false>(dir.resident);
+  if (saved !== undefined) return saved;
+  const old = await readOwner(dir.lock);
+  return old && !old.once && !old.configuring && old.startedAt;
+}
+
+export async function resumeCurator(repo: string, opts: Options, prepare?: () => void | Promise<unknown>) {
+  const dir = paths(repoSlug(repo), opts);
+  if (!(await residentSince(dir))) return;
+  const state = await curatorStatus(repo, opts);
+  if (state.running || state.scanningOnce || !Object.values(state.tasks).some(Boolean)) return;
+  await prepare?.();
+  if (!(await residentSince(dir))) return;
+  return startCurator(repo, opts);
 }
 
 export async function startCurator(repoInput: string, opts: Options): Promise<Status> {

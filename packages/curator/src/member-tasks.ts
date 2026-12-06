@@ -20,7 +20,7 @@ import {
 } from '@superwiki/core';
 import { draftTools, projectIssueTools } from './project-tools.js';
 import { openAgentTools, tool, type AgentTools } from './agent-tools.js';
-import { codexCommand } from './agent.js';
+import { agentFailure, codexCommand } from './agent.js';
 import { digest } from './runtime-files.js';
 import { configAt, changeReplies, repliesAt, type MemberPaths } from './member-state.js';
 
@@ -119,15 +119,7 @@ async function runAgent(
           maxBuffer: 8 * 1024 * 1024,
         },
         (error, _stdout, stderr) => {
-          if (error)
-            reject(
-              Error(
-                'Agent 执行失败：' +
-                  (error.code ?? error.message) +
-                  ' ' +
-                  stderr.trim().split('\n').at(-1)?.slice(0, 300),
-              ),
-            );
+          if (error) reject(Error('Agent 执行失败：' + agentFailure(error, stderr)));
           else resolve();
         },
       );

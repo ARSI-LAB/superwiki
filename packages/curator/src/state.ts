@@ -40,7 +40,10 @@ export interface Status {
   schedules: Record<Task, Schedule>;
   activeMode?: Mode | 'daily' | 'mixed';
   history?: Partial<
-    Record<Task, { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string }>
+    Record<
+      Task,
+      { lastRun?: string; lastScan?: string; lastManual?: string; nextScan?: string; dailyTime?: string }
+    >
   >;
   /** Effective worker interval, or the interval a new polling worker would use. */
   pollIntervalMs?: number;
@@ -77,6 +80,7 @@ export function paths(repo: string, opts: Options) {
     log: join(root, 'curator.log'),
     status: join(root, 'status.json'),
     lock: join(root, 'process.lock'),
+    resident: join(root, 'resident.json'),
     items: join(root, 'items'),
     checkout: join(root, 'wiki-git'),
   };

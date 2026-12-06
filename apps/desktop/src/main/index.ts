@@ -1,8 +1,8 @@
-import { app, clipboard, dialog, Menu, shell } from 'electron';
+import { app, clipboard, dialog, Menu, powerMonitor, shell } from 'electron';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as core from '@superwiki/core';
-import { memberStatus, resumeMember } from '@superwiki/curator';
+import { memberStatus, resumeCurator, resumeMember } from '@superwiki/curator';
 import { activityRefreshMs } from '../shared.js';
 import { createActivityFeed } from './activity-feed.js';
 import { agentEdits } from './agent-edits.js';
@@ -167,17 +167,25 @@ else {
           return;
         }
       }
-      for (const team of session.settings.teams)
-        for (const dir of team.dirs)
-          void verifySelection({ repo: team.repo, projectId: team.projectId, dir })
-            .then(async () => {
-              if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
-                await ensureToolPath();
-                await resumeMember(dir);
-                await refreshTray();
-              }
-            })
-            .catch((error) => console.warn('助手未恢复', String(error)));
+      function restoreAutomation() {
+        for (const team of session.settings.teams) {
+          void resumeCurator(team.repo, team, ensureToolPath).catch((error) =>
+            console.warn('团队自动化未恢复', String(error)),
+          );
+          for (const dir of team.dirs)
+            void verifySelection({ repo: team.repo, projectId: team.projectId, dir })
+              .then(async () => {
+                if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
+                  await ensureToolPath();
+                  await resumeMember(dir);
+                  await refreshTray();
+                }
+              })
+              .catch((error) => console.warn('个人自动化未恢复', String(error)));
+        }
+      }
+      restoreAutomation();
+      powerMonitor.on('resume', restoreAutomation);
       await refreshTray();
       setInterval(refreshTray, 15000).unref();
       register();

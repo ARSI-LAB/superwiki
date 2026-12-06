@@ -1,10 +1,10 @@
 import { listenForCommands } from './curator-mailbox.js';
 import { repoSlug } from '@superwiki/core';
 import { dailySlot, kinds, taskSelection, readConfig, scheduleFor, validateWebhook } from './config.js';
-import { controlCurator } from './curator-control.js';
+import { controlCurator, residentSince } from './curator-control.js';
 import { curatorStatus, pollInterval, scheduleStatus } from './curator-status.js';
 import { acquire } from './worker-process.js';
-import { ensureState, storeJson, type Options, type Status, type Task } from './state.js';
+import { ensureState, readJson, storeJson, type Options, type Status, type Task } from './state.js';
 import { makeHost } from './github.js';
 import { generateReviewSkill, knownReviewTarget, reviewSkillStatus } from './review-skill.js';
 import { dream } from './dreaming.js';
@@ -14,6 +14,7 @@ import { createItemQueue } from './item-queue.js';
 export async function runCurator(repoInput: string, opts: Options): Promise<Status> {
   const repo = repoSlug(repoInput);
   const dir = await ensureState(repo, opts);
+  const enabledSince = !opts.once && (await residentSince(dir));
   const lease = await acquire(dir.lock, opts.once ? 'once' : 'resident');
   if (!lease) {
     if (opts.once) await controlCurator(repo, 'scan', opts);
@@ -55,13 +56,14 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
     const status = await curatorStatus(repo, opts);
     let previous = { submission: false, bounty: false, reviewSkill: false, dreaming: false };
     const history = (status.history ??= {});
+    const prior = enabledSince ? await readJson<Status>(dir.status) : undefined;
     if (opts.once) {
       status.lastManualAt = new Date().toISOString();
       for (const kind of kinds) if (opts.kind ? opts.kind === kind : status.tasks[kind]) manual.add(kind);
     }
     if (!opts.once) {
       if (!Object.values(status.tasks).some(Boolean)) throw Error('请先选择至少一项团队任务');
-      status.lastEnabledAt = lease.startedAt;
+      status.lastEnabledAt = enabledSince || lease.startedAt;
       closeMailbox = await listenForCommands(
         dir.root,
         lease.token,
@@ -114,9 +116,11 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         status.listenPort = config.port;
       }
       Object.assign(status, scheduleStatus(status.tasks, config, status.intervals, true));
+      await storeJson(dir.resident, status.lastEnabledAt);
       delete status.lastError;
       await storeJson(dir.status, status);
     }
+    let firstPass = true;
     do {
       const errors: string[] = [];
       scanRequested = false;
@@ -127,7 +131,28 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       manual.clear();
       const now = Date.now();
       const starting = (kind: Task) => enabled[kind] && !previous[kind];
-      for (const kind of kinds) if (starting(kind)) next[kind] = nextAt(kind);
+      if (!opts.once) {
+        for (const kind of kinds) {
+          const row = (history[kind] ??= {});
+          if (!enabled[kind]) {
+            delete row.nextScan;
+            delete row.dailyTime;
+          } else if (starting(kind)) {
+            const schedule = scheduleFor(config, kind);
+            const oldTime =
+              row.dailyTime ?? (prior?.schedules?.[kind]?.mode === 'daily' && prior.schedules[kind].time);
+            const saved = firstPass && enabledSince && oldTime === schedule.time && row.nextScan;
+            next[kind] =
+              schedule.mode === 'daily' && saved && Number.isFinite(Date.parse(saved))
+                ? Date.parse(saved)
+                : nextAt(kind);
+            row.dailyTime = schedule.mode === 'daily' ? schedule.time : undefined;
+            row.nextScan = Number.isFinite(next[kind]) ? new Date(next[kind]).toISOString() : undefined;
+          }
+        }
+        if (firstPass || kinds.some(starting)) await storeJson(dir.status, status);
+      }
+      firstPass = false;
       const tasks = kinds.filter(
         (kind) =>
           requested.has(kind) ||
@@ -140,7 +165,15 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
               now >= next[kind])),
       );
       reviewEvent = false;
-      if (!Object.values(enabled).some(Boolean) && !requested.size) break;
+      if (!Object.values(enabled).some(Boolean) && !requested.size) {
+        if (!opts.once) {
+          await storeJson(dir.resident, false);
+          await storeJson(dir.status, status);
+        }
+        break;
+      }
+      const failed = new Set<Task>();
+      let reviewDeferred = false;
       for (const kind of tasks) {
         const row = (history[kind] ??= {});
         row.lastRun = new Date().toISOString();
@@ -152,6 +185,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
             const review = await reviewSkillStatus({ repo, projectId: opts.projectId });
             if (review.job?.phase === 'running' || review.job?.phase === 'publishing') {
               if (scheduleFor(config, kind).mode === 'webhook') {
+                reviewDeferred = true;
                 next[kind] = Date.now() + 60000;
                 continue;
               }
@@ -161,25 +195,38 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
           } else {
             await items.scan(kind, requested.has(kind), starting(kind));
           }
-          row.lastScan = status.lastPollAt = new Date().toISOString();
         } catch (error) {
+          failed.add(kind);
           errors.push((error as Error).message);
         }
-        if (!requested.has(kind) || next[kind] <= now) next[kind] = nextAt(kind);
       }
-      for (const kind of kinds) {
-        const row = (history[kind] ??= {});
-        row.nextScan =
-          enabled[kind] && Number.isFinite(next[kind]) && !opts.once
-            ? new Date(next[kind]).toISOString()
-            : undefined;
+      const itemErrors = await items.drain(status, () => stopped);
+      for (const error of itemErrors) {
+        failed.add(error.kind);
+        errors.push(error.message);
       }
+      for (const kind of tasks) {
+        if ((stopped && items.pending) || (kind === 'reviewSkill' && reviewDeferred)) continue;
+        if (!failed.has(kind)) history[kind]!.lastScan = status.lastPollAt = new Date().toISOString();
+        if (!requested.has(kind) || next[kind] <= now) {
+          next[kind] =
+            failed.has(kind) && scheduleFor(config, kind).mode === 'daily'
+              ? Date.now() + 60_000
+              : nextAt(kind);
+        }
+      }
+      if (!opts.once)
+        for (const kind of kinds) {
+          const row = (history[kind] ??= {});
+          row.nextScan =
+            enabled[kind] && Number.isFinite(next[kind]) ? new Date(next[kind]).toISOString() : undefined;
+        }
       previous = enabled;
-      errors.push(...(await items.drain(status, () => stopped)));
+
       if (errors.length) {
         status.lastError = [...new Set(errors)].join('\n').slice(0, 4000);
         if (!opts.once) console.error(new Date().toISOString(), status.lastError);
-      } else delete status.lastError;
+      } else if (tasks.length) delete status.lastError;
       await storeJson(dir.status, status);
       if (opts.once || stopped) break;
       // A webhook can arrive during the status write or while this process is idle.
@@ -187,7 +234,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         await new Promise<void>((resolve) => {
           const deadline = Math.min(...kinds.filter((kind) => enabled[kind]).map((kind) => next[kind]));
           const timer = Number.isFinite(deadline)
-            ? setTimeout(resolve, Math.max(5, deadline - Date.now()))
+            ? setTimeout(resolve, Math.min(60_000, Math.max(5, deadline - Date.now())))
             : undefined;
           wake = () => {
             clearTimeout(timer);

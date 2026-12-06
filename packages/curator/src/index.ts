@@ -8,6 +8,7 @@ export {
   configureReviewSkill,
   controlCurator,
   setCuratorTask,
+  resumeCurator,
   startCurator,
 } from './curator-control.js';
 export { curatorStatus } from './curator-status.js';

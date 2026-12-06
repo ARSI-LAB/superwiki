@@ -189,7 +189,7 @@ superwiki curator status --repo owner/team-wiki --project-id storefront --json
 
 常驻期间，运行 `superwiki curator scan --repo owner/team-wiki --project-id storefront` 请求立即补扫，运行 `superwiki curator stop --repo owner/team-wiki --project-id storefront` 请求停止。两条命令返回后可用 `superwiki curator status --repo owner/team-wiki --project-id storefront --json` 查看最近扫描时间和运行状态。
 
-每天触发的任务等到下一次设定时间执行；定时任务和 Webhook 在启动时先扫描一次。定时任务默认每 3 分钟扫描一次，可在停止后将任务间隔设为 1 至 10080 个整分钟，关闭桌面窗口后仍会运行。空扫描只查询 GitHub 和本地记录；遇到需要判断的分享或提问时才会启动 Agent。可在「团队知识 → 团队自动化」切换为 GitHub Webhook。该模式仅在启动或手动执行时扫描仓库，平时由签名事件触发处理。「归档投稿」和「跟进团队提问」卡片分别显示本机对应任务的上次运行时间。更改运行中的配置前，先点击「关闭团队自动化」。归档检查最终差异，接受成员在当前项目本人 inbox 中新增的一份 Markdown 或一个完整 Skill。
+首次开启每日任务时，从下一个设定时间开始执行。工作台会在重新打开或系统唤醒时恢复已开启的团队自动化。工作器错过每日时间后会补查一次，扫描失败会在一分钟后重试。显式关闭后需手动开启。定时任务和 Webhook 在启动时先扫描一次。定时任务默认每 3 分钟扫描一次，可在停止后将任务间隔设为 1 至 10080 个整分钟，关闭桌面窗口后仍会运行。空扫描只查询 GitHub 和本地记录；遇到需要判断的分享或提问时才会启动 Agent。可在「团队知识 → 团队自动化」切换为 GitHub Webhook。该模式仅在启动或手动执行时扫描仓库，平时由签名事件触发处理。「归档投稿」和「跟进团队提问」卡片分别显示本机对应任务的上次运行时间。更改运行中的配置前，先点击「关闭团队自动化」。归档检查最终差异，接受成员在当前项目本人 inbox 中新增的一份 Markdown 或一个完整 Skill。
 
 Dreaming 默认关闭，可在「团队自动化」页面点「立即整理」或运行 `superwiki curator dream --repo owner/team-wiki --project-id storefront`。Agent 依据 `superwiki-dreaming` 在默认分支的独立检出中读取格式规范，用 Git 和文件工具整理页面，自行用 `gh` 查看、发起或跟进求证。工作器校验后将正文与索引一起提交。普通团队提问及回复也能触发整理。手动执行即使没有新投稿也会重新检查。遇到需要补充的证据时可以发起求证。任务卡显示本轮整理结果。默认分支并发更新或推送受阻时记录运行错误，后续运行基于最新版本重新检查。
 

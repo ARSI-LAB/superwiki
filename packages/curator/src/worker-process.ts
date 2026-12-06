@@ -57,14 +57,18 @@ function alive(pid: number) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
-export async function owner(file: string) {
+export async function readOwner(file: string) {
   try {
-    const value = await readJson<Owner>(file);
-    return value && alive(value.pid) ? value : undefined;
+    return await readJson<Owner>(file);
   } catch (error) {
+    // Another process may have created the lease but not yet written its contents.
     if (error instanceof SyntaxError) return;
     throw error;
   }
+}
+export async function owner(file: string) {
+  const value = await readOwner(file);
+  return value && alive(value.pid) ? value : undefined;
 }
 // Exclusive creation also covers simultaneous starts by CLI and Electron.
 export interface WorkerLease {

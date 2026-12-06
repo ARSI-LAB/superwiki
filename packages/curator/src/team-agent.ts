@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assetsRoot, command, git } from '@superwiki/core';
-import { codexCommand } from './agent.js';
+import { agentFailure, codexCommand } from './agent.js';
 
 export interface TeamTask {
   projectId: string;
@@ -101,14 +101,7 @@ export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
     },
   ).catch((error: Error) => {
     const cause = error.cause as ExecFileException | undefined;
-    if (cause?.code === 'ENOENT') throw Error('找不到 Codex CLI，请确认已安装并加入 PATH。');
-    // The CLI writes the full prompt and tool transcript to stderr.
-    const reason = /quota exceeded|rate limit exceeded|usage limit reached/i.test(error.message)
-      ? '模型用量受限'
-      : /unauthorized|authentication failed|not logged in/i.test(error.message)
-        ? '请检查 Codex 登录状态'
-        : '退出状态 ' + (cause?.code ?? cause?.signal ?? '未知');
-    throw Error('团队 Agent 执行失败，' + reason + '。');
+    throw Error('团队 Agent 执行失败，' + agentFailure(cause ?? error, error.message));
   });
   const result = JSON.parse(await readFile(output, 'utf8'));
   const summary = typeof result?.summary === 'string' ? result.summary.trim() : '';

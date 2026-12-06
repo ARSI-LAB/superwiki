@@ -342,3 +342,59 @@ test('并发启动接管旧进程锁时只产生一个有效持有者', async (t
   await next.release();
   assert.equal(await owner(file), undefined);
 });
+
+test('工作台恢复漏过的每日任务，保留其他任务的截止时间，并尊重显式停止', async (t) => {
+  const { configureCurator, controlCurator, curatorStatus, resumeCurator, runCurator, setCuratorTask } =
+    await import('../../packages/curator/dist/index.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'superwiki-recover-'));
+  const opts = { stateDir: root, projectId: 'storefront' };
+  const repo = 'demo/wiki';
+  const folder = path.join(root, 'demo/wiki/storefront');
+  const schedule = { mode: 'daily', time: '12:15' };
+  await configureCurator(repo, { mode: 'poll', schedules: { submission: schedule, bounty: schedule } }, opts);
+  const expired = new Date(Date.now() - 86_400_000).toISOString();
+  const later = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+  await writeFile(path.join(folder, 'resident.json'), JSON.stringify(expired));
+  await writeFile(
+    path.join(folder, 'status.json'),
+    JSON.stringify({
+      history: {
+        submission: { dailyTime: schedule.time, nextScan: expired },
+        bounty: { dailyTime: schedule.time, nextScan: later },
+      },
+    }),
+  );
+  await installGh(root, "console.log('[[]]')");
+  const oldPath = process.env.PATH;
+  process.env.PATH = root + path.delimiter + oldPath;
+  async function until(predicate) {
+    for (let i = 0; i < 150; i++) {
+      const state = await curatorStatus(repo, opts);
+      if (predicate(state)) return state;
+      await delay(50);
+    }
+    assert.fail('工作器未达到期望状态');
+  }
+  t.after(async () => {
+    process.env.PATH = oldPath;
+    if ((await curatorStatus(repo, opts)).running) {
+      await controlCurator(repo, 'stop', opts);
+      await until((s) => !s.running);
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await runCurator(repo, { ...opts, kind: 'bounty', once: true });
+  assert.equal((await curatorStatus(repo, opts)).history.submission.nextScan, expired);
+  await resumeCurator(repo, opts);
+  const state = await until(
+    (s) => s.history?.submission?.lastScan && s.history.submission.nextScan > expired,
+  );
+  assert.equal(state.lastError, undefined);
+  assert.equal(state.history.bounty.nextScan, later);
+  assert.ok(Date.parse(state.history.submission.nextScan) > Date.now());
+  await controlCurator(repo, 'stop', opts);
+  await until((s) => !s.running);
+  await setCuratorTask(repo, 'bounty', false, opts);
+  await resumeCurator(repo, opts);
+  assert.equal((await curatorStatus(repo, opts)).running, false);
+});
