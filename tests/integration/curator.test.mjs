@@ -793,11 +793,11 @@ test(
         join(work, source),
         '# 演练记录\n' +
           '原始采样计数日志。\n'.repeat(1600) +
-          '\n经两次演练确认，payments v2 超时须使用 retry-once，重试一次后转人工。\n',
+          '\n经两次退款恢复演练确认，payments v2 退款恢复超时须使用 retry-once，重试一次后转人工。\n',
       );
       await writeFile(
         join(work, 'format.md'),
-        '本库 payments 值班手册统一归 repos/payments/runbooks/。退款恢复操作使用 retry.md，注明适用版本、参数和固定版本来源。',
+        '本库按项目归档值班手册。storefront 项目的 payments 退款恢复手册使用 storefront/repos/payments/runbooks/retry.md，注明适用版本、参数和固定版本来源。',
       );
     });
     const { host } = await isolatedGh(t, f);
