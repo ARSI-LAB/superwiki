@@ -47,6 +47,9 @@ jobs:
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
+      - name: 验证发版时对 master CI 的判定
+        if: runner.os == 'Linux'
+        run: bash tests/release-master-ci.sh
       - uses: ./.github/actions/setup-workspace
       - run: pnpm run ${{ matrix.script }}
       # 版本标签由发布工作流的 desktop 作业构建、安装并验收同一份 .deb。

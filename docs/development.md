@@ -47,7 +47,9 @@ SUPERWIKI_TEST_REAL_DREAMING=1 node --test --test-name-pattern='真实 Codex' te
 
 在一次性的 Ubuntu 24.04 amd64 环境中，安装工作区依赖后可运行 `bash scripts/verify-linux-deb.sh` 复现 Linux 打包验收。脚本用 `sudo apt-get` 安装 `binutils`、`xz-utils` 和虚拟显示工具，构建并安装当前源码的 DEB，然后以当前普通用户打开工作台。
 
-发布流程复用 CI，在临时目录安装 CLI 压缩包，通过本地 Git 仓库和 GitHub 测试替身实际运行初始化和接入。桌面打包矩阵分别解压 Mac ZIP、安装 Windows NSIS 和 Ubuntu amd64 DEB，再从安装目录启动 Electron 验证 IPC。标签运行时，Linux 安装验收由打包作业执行一次，验收通过的同一份文件进入 Release。发布作业收到所有产物后核对附件、Windows 更新清单、安装器长度与摘要，再上传到 GitHub Release 草稿。远端附件摘要全部匹配后才公开发行版。上传中断后可重跑失败作业，继续处理同一标签的草稿。已经公开的版本使用新版本号发布修正。
+发布时先核对标签提交属于远端 `master` 历史，再查同仓库、`master`、相同完整提交 SHA 最近一次由推送或手动触发的 `ci.yml`。成功就复用，运行中则等待，失败或取消会阻止公开。缺少记录时，发布工作流在固定的标签提交上补跑 CI。
+
+安装包作业与上述检查并行。CLI 压缩包在空目录安装，以本地 Git 仓库和 GitHub 测试替身验证初始化和接入。桌面端分别解压 Mac ZIP、安装 Windows NSIS 和 Ubuntu amd64 DEB，从安装目录启动 Electron 验证 IPC。发布作业等 CI 和安装验收全部通过，再核对附件、Windows 更新清单、安装器长度与摘要。上传到 GitHub Release 草稿后，逐件比对 GitHub 的附件摘要，通过后公开。上传中断可重跑失败作业，已公开版本的修正使用新版本号。
 
 ## Windows 安装与升级验收
 

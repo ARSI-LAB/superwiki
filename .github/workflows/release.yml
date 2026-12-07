@@ -12,7 +12,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
+  master-ci:
+    name: 核对标签提交的 master CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ci: ${{ steps.check.outputs.ci }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-master-ci.sh
+
+  fallback-ci:
+    needs: master-ci
+    if: needs.master-ci.outputs.ci == 'fallback'
     uses: ./.github/workflows/ci.yml
 
   cli:
@@ -100,7 +120,12 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [verify, cli, desktop]
+    needs: [master-ci, fallback-ci, cli, desktop]
+    if: >-
+      !cancelled() && needs.master-ci.result == 'success' &&
+      needs.cli.result == 'success' && needs.desktop.result == 'success' &&
+      ((needs.master-ci.outputs.ci == 'verified' && needs.fallback-ci.result == 'skipped') ||
+       (needs.master-ci.outputs.ci == 'fallback' && needs.fallback-ci.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
