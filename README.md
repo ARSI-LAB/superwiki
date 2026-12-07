@@ -17,7 +17,15 @@ pnpm package:cli
 
 用 `npm install --global <打包输出的 .tgz 路径>` 安装，然后在成员自己的代码项目中运行接入命令。需要登录 GitHub 时可运行 `gh auth login`。
 
-**安装桌面客户端**。从同一正式版下载适合本机的 Windows x64 安装程序或 Apple Silicon Mac ZIP。Windows 运行安装程序，Mac 解压后将 SuperWiki.app 拖入「应用程序」。安装后可在欢迎页或「项目设置」检查更新。Windows 支持安装并重启，Mac 下载并校验 ZIP 后手动替换。如果尚无适配的正式版，可以先通过 CLI 接入，或在源码目录运行 `pnpm dev` 打开工作台。打包步骤见[开发与验证](docs/development.md)。
+**安装桌面客户端**。在同一正式版的附件中按系统选择：
+
+| 系统 | 安装与升级 |
+| --- | --- |
+| Windows x64 | 运行 `.exe` 安装程序。后续可在应用内检查更新、安装并重启。 |
+| Apple Silicon Mac | 解压 `arm64-mac.zip`，将 SuperWiki.app 拖入「应用程序」。后续可在应用内下载并校验 ZIP，再手动替换。 |
+| Ubuntu x86-64（含 WSL 2 + WSLg） | 下载 `SuperWiki-<版本>-amd64.deb`，在下载目录运行 `sudo apt install ./SuperWiki-<版本>-amd64.deb`，将 `<版本>` 换成实际版本号。运行 `superwiki-desktop` 打开工作台。升级时对新版文件执行同一安装命令。 |
+
+旧版 Release 可能没有 Linux 附件。也可以安装独立 CLI，或从源码运行 `pnpm dev`。打包步骤见[开发与验证](docs/development.md)。
 
 在 Windows 和 macOS 上，点窗口关闭按钮会收起工作台。单击 Windows 右下角的 SuperWiki 托盘图标（可能在隐藏图标中），或单击 Mac 屏幕顶部的 SuperWiki 菜单栏图标，即可回到原窗口。右键点图标可选择「退出」。工作台收起后仍会检查当前项目的待办。
 

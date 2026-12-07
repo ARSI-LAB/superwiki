@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Linux CLI
+          - name: Linux 桌面安装包与 CLI
             os: ubuntu-24.04
             script: test
           - name: macOS 桌面端与 CLI
@@ -49,3 +49,7 @@ jobs:
           "$RUNNER_TEMP/actionlint"
       - uses: ./.github/actions/setup-workspace
       - run: pnpm run ${{ matrix.script }}
+      # 版本标签由发布工作流的 desktop 作业构建、安装并验收同一份 .deb。
+      - name: 构建并验收 Ubuntu amd64 安装包
+        if: runner.os == 'Linux' && github.ref_type != 'tag'
+        run: bash scripts/verify-linux-deb.sh

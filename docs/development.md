@@ -21,7 +21,7 @@ pnpm dev
 | `pnpm test:dev` | 在临时源码副本中触发两次主进程热重启，每次检查真实窗口的首页和 IPC。 |
 | `pnpm test:desktop` | 在图形会话中后台启动 Electron，隐藏窗口并运行全部桌面交互回归。调试时可设置 `SUPERWIKI_TEST_BACKGROUND=0` 显示窗口。 |
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
-| `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。electron-builder 在 Windows 生成当前用户的 NSIS 安装程序，在 macOS 生成包含 SuperWiki.app 的 zip。 |
+| `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。Windows 生成 NSIS 安装程序，macOS 生成包含 SuperWiki.app 的 ZIP，Linux 生成 Debian 包。 |
 
 CLI 和 Electron 构建通过两个共享包的 `exports` 和 `superwiki-source` 条件直接消费源码。新增共享入口时在所属包声明导出；允许渲染进程调用的纯模块同时声明 `browser`。普通 Node 消费者使用 `dist` 导出。桌面与独立 CLI 复用同一构建脚本分发后台工作器和资源。各层职责见[仓库开发约定](../AGENTS.md)。
 
@@ -41,11 +41,13 @@ SUPERWIKI_TEST_REAL_DREAMING=1 node --test --test-name-pattern='真实 Codex' te
 
 ## 持续集成与发布
 
-[CI 工作流](../.github/workflows/ci.yml) 在 PR 以及 `main`、`master` 的推送上运行。macOS 和 Windows 执行 `pnpm verify`，Linux 执行 `pnpm test` 验证 CLI 和共享包。各平台使用相同的[工作区安装步骤](../.github/actions/setup-workspace/action.yml)，从根目录的 `packageManager` 和锁文件确定 pnpm 与依赖版本。
+[CI 工作流](../.github/workflows/ci.yml) 在 PR 以及 `main`、`master` 的推送上运行。macOS 和 Windows 执行 `pnpm verify`。Ubuntu 24.04 amd64 执行 `pnpm test`，然后构建并安装 `.deb`，在 Xvfb 图形会话中用安装后的工作台验证知识快照和 IPC。各平台使用相同的[工作区安装步骤](../.github/actions/setup-workspace/action.yml)，从根目录的 `packageManager` 和锁文件确定 pnpm 与依赖版本。
 
 [发布工作流](../.github/workflows/release.yml) 由推送版本标签触发。标签用 `v` 加版本号，例如 `v1.2.3`，须与根目录、CLI 和桌面端三个 `package.json` 的版本一致。有预发布后缀的标签生成 GitHub 预发布版。
 
-发布流程复用 CI，在临时目录安装 CLI 压缩包，通过本地 Git 仓库和 GitHub 测试替身实际运行初始化和接入。桌面端分别解压 Mac ZIP、安装 Windows NSIS 包，再从安装目录启动 Electron 验证 IPC。发布作业收到所有产物后核对附件、Windows 更新清单、安装器长度与摘要，再上传到 GitHub Release 草稿。远端附件摘要全部匹配后才公开发行版。上传中断后可重跑失败作业，继续处理同一标签的草稿。已经公开的版本使用新版本号发布修正。
+在一次性的 Ubuntu 24.04 amd64 环境中，安装工作区依赖后可运行 `bash scripts/verify-linux-deb.sh` 复现 Linux 打包验收。脚本用 `sudo apt-get` 安装 `binutils`、`xz-utils` 和虚拟显示工具，构建并安装当前源码的 DEB，然后以当前普通用户打开工作台。
+
+发布流程复用 CI，在临时目录安装 CLI 压缩包，通过本地 Git 仓库和 GitHub 测试替身实际运行初始化和接入。桌面打包矩阵分别解压 Mac ZIP、安装 Windows NSIS 和 Ubuntu amd64 DEB，再从安装目录启动 Electron 验证 IPC。标签运行时，Linux 安装验收由打包作业执行一次，验收通过的同一份文件进入 Release。发布作业收到所有产物后核对附件、Windows 更新清单、安装器长度与摘要，再上传到 GitHub Release 草稿。远端附件摘要全部匹配后才公开发行版。上传中断后可重跑失败作业，继续处理同一标签的草稿。已经公开的版本使用新版本号发布修正。
 
 ## Windows 安装与升级验收
 
