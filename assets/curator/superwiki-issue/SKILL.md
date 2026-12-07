@@ -1,5 +1,5 @@
 ---
-name: fc-superwiki-issue
+name: superwiki-issue
 description: 根据团队 Wiki、成员经验和 GitHub 讨论跟进分派或待查证的团队提问。
 ---
 

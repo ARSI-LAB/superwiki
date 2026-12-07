@@ -175,7 +175,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       isDeepStrictEqual(prior.owners, ownersOf(issue))
     )
       return journal.result;
-    const act = options.agent?.bounty ?? ((dir, task) => runTeamAgent('fc-superwiki-issue', dir, task));
+    const act = options.agent?.bounty ?? ((dir, task) => runTeamAgent('superwiki-issue', dir, task));
     const summary = await withTeamCheckout(dirs.checkout, base, options.projectId, (dir) =>
       act(dir, {
         repo,

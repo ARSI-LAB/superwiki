@@ -7,3 +7,4 @@ release/
 artifacts/
 apps/cli/README.md
 .DS_Store
+/.agents/

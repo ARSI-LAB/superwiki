@@ -179,7 +179,7 @@ CLI 会记住上一次预览的文件内容和目标仓库。修改 Markdown 或
 | 想做的事 | 入口 |
 | --- | --- |
 | 修订已有页面 | 在「知识库」点「编辑此页」，到「查看改动」核对差异后创建普通 PR，由团队在 GitHub 审阅合并。 |
-| 向同事提问 | 在「团队问答」点「向团队提问」，写明问题、查过的资料和所需证据。确认后生成带 `bounty` 标签的 Issue，团队问题列表和详情可直接浏览。Agent 依据 `fc-superwiki-issue` 查阅 Wiki，自行用 `gh` 阅读讨论、答复或分派负责人，也可以结束本轮检查，无人负责时显示「未分派」，有人负责时显示「已分派」，GitHub 关闭后显示「已关闭」。团队自动化通过轮询或 Webhook 检查 Issue 时间线。提问者或维护者确认解决后关闭 Issue。 |
+| 向同事提问 | 在「团队问答」点「向团队提问」，写明问题、查过的资料和所需证据。确认后生成带 `bounty` 标签的 Issue，团队问题列表和详情可直接浏览。Agent 依据 `superwiki-issue` 查阅 Wiki，自行用 `gh` 阅读讨论、答复或分派负责人，也可以结束本轮检查，无人负责时显示「未分派」，有人负责时显示「已分派」，GitHub 关闭后显示「已关闭」。团队自动化通过轮询或 Webhook 检查 Issue 时间线。提问者或维护者确认解决后关闭 Issue。 |
 | 接收系统通知 | 桌面端运行时每分钟检查当前项目。需要你修改分享、回复问题或验证结果时会发送系统通知，点击可打开对应的 GitHub 讨论。macOS Dock 图标的红色角标显示当前待办数，清零后消失。 |
 | 处理分派给自己的事项 | 打开「我的待办」，查看需要回复、验证或修改的事项。 |
 | 分享个人职责和经验索引 | 编辑 `.superwiki/projects/<owner>/<wiki>/<projectId>/members/<login>/index.md` 后运行 `superwiki member share-profile`，通过独立 PR 分享个人首页。 |
@@ -192,7 +192,7 @@ CLI 会记住上一次预览的文件内容和目标仓库。修改 Markdown 或
 
 维护者机器需要 Node.js 24.x（24.19 或更新）、pnpm 11.22.0、Git、已登录的 GitHub CLI 和 Codex CLI。在「PR 提交方式」中，默认的「主仓分支」需要主仓推送权限。选择「我的 fork」时，任务按当前 GitHub 账号查找项目主仓的个人 fork，将更新分支推送到该 fork，并向主仓默认分支提交 PR。已改名的 fork 也能识别。首次使用前需先在 GitHub 创建个人 fork。切换提交来源后，点「立即更新」会按新来源重新评测。首次生成会安装锁定版本的 ARSI 与 Evaluator。经验提取和回放评测移植自 [ARSI-PR-Review-Inbox 的 37cd937 版本](https://github.com/ARSI-LAB/ARSI-PR-Review-Inbox/tree/37cd937fd14208172b0097fe98b0a7f4368c6461)。主仓应已包含 `.github/review/skill/SKILL.md`（原生 ARSI 检视协议）、`.github/review/context-routes.json` 和 `AGENTS.md`。关闭窗口后，已启动的任务继续在本机运行。
 
-编辑 Agent 依据 `fc-superwiki-review` 查阅训练材料，直接修改候选 Skill 文件。回放时 Agent 可以查阅候选 Skill 中的全部主题，变更路径匹配的主题会优先提供。ARSI 使用独立的三个历史 PR 回放候选和当前 Skill，要求召回不下降、噪声不增加且单个 PR 的发现数量达标。候选通过评测后，任务自动向项目主仓提交更新 PR；已有同一更新 PR 时复用它。维护者可审阅和合并更新 PR。运行详情和日志路径可通过 `superwiki review-skill status --json` 查看。
+编辑 Agent 依据 `superwiki-review` 查阅训练材料，直接修改候选 Skill 文件。回放时 Agent 可以查阅候选 Skill 中的全部主题，变更路径匹配的主题会优先提供。ARSI 使用独立的三个历史 PR 回放候选和当前 Skill，要求召回不下降、噪声不增加且单个 PR 的发现数量达标。候选通过评测后，任务自动向项目主仓提交更新 PR；已有同一更新 PR 时复用它。维护者可审阅和合并更新 PR。运行详情和日志路径可通过 `superwiki review-skill status --json` 查看。
 
 也可从已接入 Wiki 的项目目录执行：
 

@@ -1,5 +1,5 @@
 ---
-name: fc-superwiki-review
+name: superwiki-review
 description: 用团队 Wiki、历史 PR 经验和回放反馈改进项目的检视 Skill。
 ---
 

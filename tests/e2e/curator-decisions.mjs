@@ -223,7 +223,7 @@ async function run([name, kind, context, verify]) {
         );
         return { summary, edits, base };
       }
-      const summary = await runTeamAgent('fc-superwiki-issue', dir, {
+      const summary = await runTeamAgent('superwiki-issue', dir, {
         repo,
         projectId: 'storefront',
         base,

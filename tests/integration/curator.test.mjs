@@ -730,7 +730,7 @@ const task=JSON.parse(input.trim().split('\\n').at(-1));
 assert.equal(process.env.GH_REPO,task.repo);
 assert.equal(cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),task.base);
 if(task.number){
-  assert.match(input,/name: fc-superwiki-issue/);
+  assert.match(input,/name: superwiki-issue/);
   cp.execFileSync('gh',['issue','comment',String(task.number),'--body','已核实。\\n'+task.receipt]);
 }else{
   assert.match(input,/name: superwiki-dreaming/);

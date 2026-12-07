@@ -6,7 +6,7 @@ import { prepareAgentProject, proposerContract } from 'arsi';
 import { git } from '../ingest/common.mjs';
 import { validateSkill } from './application-skill/index.mjs';
 
-const skill = fileURLToPath(new URL('./fc-superwiki-review/', import.meta.url));
+const skill = fileURLToPath(new URL('./superwiki-review/', import.meta.url));
 
 export const editorDefinition = {
   id: 'proposer.team-review',
@@ -27,7 +27,7 @@ export const editorDefinition = {
         files['context.json'] = JSON.stringify(metadata);
         for (const [i, source] of learningEvidence.entries())
           files['evidence/' + (i + 1) + '.txt'] = source.id + '\n\n' + source.text;
-        const goal = 'Use $fc-superwiki-review. ' + input.goal;
+        const goal = 'Use $superwiki-review. ' + input.goal;
         const cwd = await prepareAgentProject(context, goal, files, [skill], []);
         const directory = join(cwd, 'candidate');
         if (!existsSync(join(directory, '.git'))) {
