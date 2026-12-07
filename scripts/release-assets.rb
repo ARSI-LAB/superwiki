@@ -7,6 +7,7 @@ tag, directory = ARGV
 version = tag.delete_prefix('v')
 installer = "SuperWiki-Setup-#{version}-x64.exe"
 expected = [
+  "SuperWiki-#{version}-amd64.deb",
   "SuperWiki-#{version}-arm64-mac.zip",
   installer,
   "#{installer}.blockmap",
