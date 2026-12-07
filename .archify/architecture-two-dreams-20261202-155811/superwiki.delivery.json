@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b2b68238-b321-4ec9-bc45-c56bce4e6b3c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/frank/Documents/GitHub/superwiki/.archify/architecture-two-dreams-20261202-155811/candidate.json",
+  "output": "/Users/frank/Documents/GitHub/superwiki/.archify/architecture-two-dreams-20261202-155811/superwiki.html",
+  "specification": {
+    "sha256": "f22ed3d542d7c7d1f59eac331fbedc9467333034cc5bbe5fa06b381d2660519d",
+    "bytes": 12330
+  },
+  "artifact": {
+    "sha256": "b97205663f9e1f1763d6f870cc6dae2fd25508a1f4bd0e6ef1199c87838f3f06",
+    "bytes": 960049
+  }
+}

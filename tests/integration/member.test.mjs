@@ -55,11 +55,21 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.equal(JSON.parse(err.stderr).code, 'PROJECT_NOT_JOINED');
     return true;
   });
-  const initialized = await call(a, 'wiki', 'init', repo, '--project-id', 'storefront');
+  const initialized = await call(a, 'wiki', 'init', repo);
   assert.match(initialized.prompt, /example\/team-wiki/);
   assert.equal(initialized.repo, repo);
   assert.ok(initialized.desktopPrompt.includes(env.SUPERWIKI_INSTALL_URL));
   assert.ok(!initialized.desktopPrompt.includes('https://github.com/FangchengDou/superwiki#安装'));
+  assert.deepEqual(await call(a, 'wiki', 'projects', repo), []);
+  assert.ok(!('projectId' in initialized));
+  assert.equal(await git(bare, 'ls-tree', 'HEAD', '--', '.github/ISSUE_TEMPLATE', 'storefront'), '');
+  const initHead = await git(bare, 'rev-parse', 'main');
+  await call(a, 'wiki', 'init', repo);
+  assert.equal(await git(bare, 'rev-parse', 'main'), initHead);
+  await call(a, 'wiki', 'add-project', repo, '--project-id', 'storefront');
+  const first = await git(bare, 'rev-parse', 'main');
+  assert.ok((await git(bare, 'show', first + ':README.md')).includes(initialized.desktopPrompt));
+  assert.deepEqual(await call(a, 'wiki', 'projects', repo), [{ id: 'storefront', title: 'storefront' }]);
   await t.test('采集按会话找到已接入的检出，区分工作树、同源多份绑定与过期位置', async (t) => {
     const model = await collectorService(t);
     const remote = 'https://github.com/example/collector-source.git';
@@ -124,9 +134,6 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     });
     assert.equal(model.requests.length, calls);
   });
-  const first = await git(bare, 'rev-parse', 'main');
-  assert.ok((await git(bare, 'show', first + ':README.md')).includes(initialized.desktopPrompt));
-  assert.deepEqual(await call(a, 'wiki', 'projects', repo), [{ id: 'storefront', title: 'storefront' }]);
   for (const file of [
     'format.md',
     'storefront/PROJECT.md',
@@ -245,10 +252,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   });
   await t.test('重复初始化沿用 Wiki 首页已发布的安装指南', async () => {
     delete env.SUPERWIKI_INSTALL_URL;
-    assert.equal(
-      (await call(a, 'wiki', 'init', repo, '--project-id', 'storefront')).prompt,
-      initialized.prompt,
-    );
+    assert.equal((await call(a, 'wiki', 'init', repo)).prompt, initialized.prompt);
   });
   await t.test('默认首页提供两种接入说明，重复初始化保留提交', async () => {
     const slug = 'example/installer';
@@ -262,19 +266,63 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       'url.' + remote + '.insteadOf',
       'https://github.com/' + slug + '.git',
     );
-    const created = await call(a, 'wiki', 'init', slug, '--project-id', 'storefront');
+    const created = await call(a, 'wiki', 'init', slug);
     const head = await git(remote, 'rev-parse', 'main');
     assert.equal(await git(remote, 'ls-tree', 'main', '--', 'superwiki-cli.tgz'), '');
     assert.doesNotMatch(created.prompt, /CLI 版本|Git blob|wiki sync/);
     assert.match(created.prompt, /FangchengDou\/superwiki#安装/);
     assert.match(created.prompt, /superwiki project join /);
-    assert.equal((await call(a, 'wiki', 'init', slug, '--project-id', 'storefront')).prompt, created.prompt);
+    assert.equal((await call(a, 'wiki', 'init', slug)).prompt, created.prompt);
     assert.equal(await git(remote, 'rev-parse', 'main'), head);
     const readme = await git(remote, 'show', 'main:README.md');
     assert.ok(readme.includes(created.desktopPrompt));
     assert.doesNotMatch(created.prompt, /桌面客户端/);
   });
   assert.equal(await git(bare, 'rev-parse', 'main'), first);
+  await t.test('部分初始化的仓库可补齐成员模板，沿用团队的格式与提问模板', async () => {
+    const slug = 'example/partial-wiki';
+    const remote = path.join(work, 'partial.git');
+    const checkout = path.join(work, 'partial');
+    await git(work, 'init', '-q', '--bare', '-b', 'main', remote);
+    await git(work, 'clone', '-q', remote, checkout);
+    await git(
+      work,
+      'config',
+      '--file',
+      env.GIT_CONFIG_GLOBAL,
+      'url.' + remote + '.insteadOf',
+      'https://github.com/' + slug + '.git',
+    );
+    await mkdir(path.join(checkout, 'templates'));
+    await writeFile(path.join(checkout, 'format.md'), '# 团队收录约定\n');
+    await writeFile(path.join(checkout, 'templates/bounty.yml'), 'name: 跟进 {{projectId}}\n');
+    await git(checkout, 'add', '.');
+    await git(
+      checkout,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@localhost',
+      'commit',
+      '-qm',
+      '团队约定',
+    );
+    await git(checkout, 'push', '-q', 'origin', 'HEAD');
+    await assert.rejects(call(a, 'wiki', 'projects', slug), /templates\/member\/index\.md/);
+    await assert.rejects(
+      call(a, 'wiki', 'add-project', slug, '--project-id', 'client'),
+      /templates\/member\/index\.md/,
+    );
+    await call(a, 'wiki', 'init', slug);
+    assert.equal(await git(remote, 'show', 'HEAD:format.md'), '# 团队收录约定');
+    assert.deepEqual(await call(a, 'wiki', 'projects', slug), []);
+    await call(a, 'wiki', 'add-project', slug, '--project-id', 'client');
+    assert.equal(await git(remote, 'show', 'HEAD:.github/ISSUE_TEMPLATE/client.yml'), 'name: 跟进 client');
+    await git(remote, 'cat-file', '-e', 'HEAD:templates/member/index.md');
+    const head = await git(remote, 'rev-parse', 'HEAD');
+    await call(a, 'wiki', 'init', slug);
+    assert.equal(await git(remote, 'rev-parse', 'HEAD'), head);
+  });
   await t.test('首次接入拼错仓库后可直接用正确地址重试', async () => {
     const client = path.join(work, 'retry-join');
     await git(work, 'init', '-q', client);
@@ -782,7 +830,8 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     });
     try {
       await writeFile(env.GH_STATE, JSON.stringify({ pulls: {}, labels: [] }));
-      await call(client, 'wiki', 'init', repo, '--project-id', 'storefront', '--title', '商城');
+      await call(client, 'wiki', 'init', repo);
+      await call(client, 'wiki', 'add-project', repo, '--project-id', 'storefront', '--title', '商城');
       const original = await bind('storefront');
       assert.deepEqual(
         (await call(client, 'wiki', 'search', '# 商城')).entries.map((e) => e.path),

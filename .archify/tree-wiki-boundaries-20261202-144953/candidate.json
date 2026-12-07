@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "diagram_type": "tree",
+  "meta": {
+    "title": "两个 Codex 项目怎样接入各自的 Wiki",
+    "locale": "zh-CN",
+    "output": ".archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+    "quality_profile": "showcase"
+  },
+  "layout": {
+    "direction": "right"
+  },
+  "nodes": [
+    {
+      "id": "projects",
+      "label": "你的两个 Codex 项目",
+      "sublabel": "示例采用各项目的核心仓作为接入点"
+    },
+    {
+      "id": "sw",
+      "label": "SuperWiki 项目",
+      "sublabel": "核心仓 superwiki",
+      "parent": "projects"
+    },
+    {
+      "id": "swiki",
+      "label": "SuperWiki 项目 Wiki",
+      "sublabel": "建议接入 · 助手按此库整理",
+      "parent": "sw"
+    },
+    {
+      "id": "swtopics",
+      "label": "桌面端、CLI、Curator",
+      "sublabel": "成员工作流和跨平台验收",
+      "parent": "swiki"
+    },
+    {
+      "id": "arsi",
+      "label": "ARSI 项目",
+      "sublabel": "核心仓 ember-rsi · 已接入",
+      "parent": "projects"
+    },
+    {
+      "id": "awiki",
+      "label": "ARSI-LAB/ARSI-Wiki",
+      "sublabel": "本机核心仓绑定 · 助手按此库整理",
+      "parent": "arsi"
+    },
+    {
+      "id": "scope",
+      "label": "描述与导航",
+      "sublabel": "wiki/index.md 说明范围和组织约定",
+      "parent": "awiki"
+    },
+    {
+      "id": "repos",
+      "label": "覆盖的工作",
+      "sublabel": "ARSI 框架、Evaluator、InfraAgent",
+      "parent": "awiki"
+    },
+    {
+      "id": "topics",
+      "label": "查阅经验",
+      "sublabel": "按算子、推理、组件或成员找到正文",
+      "parent": "awiki"
+    }
+  ]
+}

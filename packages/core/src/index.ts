@@ -20,10 +20,10 @@ export {
 export {
   init,
   inspectDirectory,
+  inspectWikiRepository,
   listWikiProjects,
   addWikiProject,
   createWiki,
-  wikiFromCheckout,
   join,
   projectPrompt,
   publishedPrompt,

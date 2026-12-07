@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "title": "SuperWiki · A 验证过的经验，B 的 Agent 直接用上",
+  "preset": "signal-flow",
+  "views": [
+    {
+      "id": "wiki",
+      "type": "architecture",
+      "input": "candidate.json"
+    }
+  ],
+  "steps": [
+    {
+      "view": "wiki",
+      "title": "SuperWiki · 让 B 的 Agent 用上 A 验证过的经验",
+      "body": "一个 GitHub 仓库存团队经验。接入并开启自动任务后，两位成员照常开发。",
+      "focus": [
+        "developer",
+        "repo",
+        "reader"
+      ]
+    },
+    {
+      "view": "wiki",
+      "title": "① 本地 Dreaming 把 A 的工作经验整理成草稿",
+      "body": "例如记录一次成功续跑。开启自动分享后，个人助手通过 PR 投稿。",
+      "focus": [
+        "developer",
+        "local",
+        "repo"
+      ],
+      "trace": {
+        "edges": [
+          "extract",
+          "pr"
+        ],
+        "action": "trace"
+      }
+    },
+    {
+      "view": "wiki",
+      "title": "② 团队 Dreaming 把归档材料整理进 Wiki",
+      "body": "维护者机器上的团队助手在后台更新 GitHub 仓库里的正文和索引。",
+      "focus": [
+        "repo",
+        "team"
+      ],
+      "trace": {
+        "edges": [
+          "read",
+          "write"
+        ],
+        "action": "trace"
+      }
+    },
+    {
+      "view": "wiki",
+      "title": "③ B 只说“帮我续跑实验”，Agent 主动查阅并引用",
+      "body": "团队知识在日常任务中派上用场。有新问题时，还可通过 Issue 向团队求证。",
+      "focus": [
+        "reader",
+        "reply",
+        "repo"
+      ],
+      "trace": {
+        "edges": [
+          "task",
+          "reuse"
+        ],
+        "action": "parallel"
+      }
+    }
+  ]
+}

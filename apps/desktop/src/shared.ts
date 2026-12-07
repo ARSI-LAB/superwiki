@@ -30,7 +30,8 @@ export interface ProjectSelection {
   dir: string | null;
 }
 export interface Workspace {
-  pendingSetup?: ProjectSelection;
+  pendingSetup?: { repo: string; projectId?: string; dir: string | null };
+  wikis: string[];
   unavailableProject?: { dir: string; repo: string; projectId: string; title: string };
   parentLabels: Record<string, string>;
   teams: { repo: string; projectId: string; title: string; dirs: string[] }[];
@@ -92,29 +93,23 @@ export interface DesktopApi {
   ): Promise<ChatResult>;
   home(): Promise<Workspace>;
   login(): Promise<string>;
-  chooseDirectory(kind?: 'wiki'): Promise<string | null>;
+  chooseDirectory(): Promise<string | null>;
   create(
     owner: string,
     name: string,
     visibility: 'private' | 'public',
-    title: string,
     dir?: string,
-  ): Promise<{ repo: string; projectId: string; prompt: string; url: string }>;
-  initialize(
-    repo: string,
-    title: string,
-    dir?: string,
-  ): Promise<{ repo: string; projectId: string; prompt: string; url: string }>;
-  listWikiProjects(repo: string): ReturnType<typeof core.listWikiProjects>;
+  ): Promise<{ repo: string }>;
+  initialize(repo: string, dir?: string): Promise<{ repo: string }>;
+  inspectWikiRepository(repo: string): ReturnType<typeof core.inspectWikiRepository>;
   manageWiki(repo: string, projectId: string): Promise<void>;
-  addWikiProject(repo: string, title: string): ReturnType<typeof core.addWikiProject>;
+  addWikiProject(repo: string, title: string, dir?: string): ReturnType<typeof core.addWikiProject>;
   join(
     projectDir: string,
     repo: string,
     projectId: string,
     keepLocalSkill?: boolean,
   ): ReturnType<typeof core.join>;
-  wikiFromCheckout(dir: string): Promise<string>;
   inspectDirectory(dir: string): ReturnType<typeof core.inspectDirectory>;
   openDirectory(dir: string, repo: string, projectId: string): Promise<void>;
   switchProject(selection: ProjectSelection): Promise<void>;
@@ -162,6 +157,8 @@ export interface DesktopApi {
     control: Parameters<typeof configureMember>[1],
     options: Partial<MemberOptions>,
   ): ReturnType<typeof memberStatus>;
+  listDreamSessions(): Promise<{ id: string; branch: string; updated: string }[]>;
+  dreamSessions(ids: string[]): Promise<number>;
   requestAssistant(task: Parameters<typeof requestMemberTask>[1]): Promise<void>;
   assistantReply(
     number: number,

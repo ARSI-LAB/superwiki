@@ -1,0 +1,516 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "layout": {
+    "mode": "auto"
+  },
+  "meta": {
+    "title": "SuperWiki · A 照常开发，B 的 Agent 用上团队经验",
+    "subtitle": "接入同一个团队 Wiki，并开启本地定时整理、自动分享、团队归档和定时整理后，经验可在后台流转。B 只需在原来的 Agent 对话里交代任务。",
+    "locale": "zh-CN",
+    "output": ".archify/architecture-two-dreams-20261202-155811/superwiki.html",
+    "quality_profile": "showcase",
+    "feedback_links": false,
+    "legend": {
+      "mode": "hidden"
+    },
+    "repository": {
+      "url": "https://github.com/FangchengDou/superwiki.git",
+      "revision": "f484cba0871b58b15cbec8c0f17e82eab7de3ded"
+    },
+    "views": [
+      {
+        "id": "reuse",
+        "label": "两次 Dreaming 与日常查阅",
+        "focus": [
+          "a",
+          "local",
+          "archive",
+          "team",
+          "wiki",
+          "task",
+          "adopt"
+        ]
+      },
+      {
+        "id": "verifyFlow",
+        "label": "知识不足时如何求证",
+        "focus": [
+          "ask",
+          "issue",
+          "verify",
+          "answer"
+        ]
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "a",
+      "type": "frontend",
+      "label": "成员 A · 正常开发",
+      "sublabel": "「这次从检查点恢复成功了」",
+      "pos": [
+        40,
+        65
+      ],
+      "size": [
+        176,
+        66
+      ],
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 20,
+          "end_line": 24
+        },
+        {
+          "path": "README.md",
+          "line": 90,
+          "end_line": 91
+        }
+      ],
+      "explanation": "工作过程中留下的项目记忆、代码改动和验证记录，是本地 Dreaming 提炼经验的依据。",
+      "icon": "person"
+    },
+    {
+      "id": "local",
+      "type": "backend",
+      "label": "本地自动 Dreaming",
+      "sublabel": "个人助手从记忆、代码和记录提炼草稿",
+      "pos": [
+        40,
+        207
+      ],
+      "size": [
+        176,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 88,
+          "end_line": 93
+        },
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 20,
+          "end_line": 24
+        }
+      ],
+      "explanation": "本地开启定时整理后，个人助手按计划检查资料变化，提炼可复用的做法。默认保留本地草稿；另行开启自动分享后才按设置提交 PR。",
+      "icon": "moon",
+      "emphasis": true
+    },
+    {
+      "id": "archive",
+      "type": "database",
+      "label": "成员收件箱",
+      "sublabel": "归档 PR，保留 A 的原稿",
+      "pos": [
+        318,
+        207
+      ],
+      "size": [
+        146,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 121,
+          "end_line": 125
+        },
+        {
+          "path": "docs/wiki-format.md",
+          "line": 30,
+          "end_line": 35
+        }
+      ],
+      "explanation": "个人助手可通过 PR 贡献 Markdown 或 Skill。团队助手归档投稿后，原稿保留作者和固定版本，可作为成员经验查阅。",
+      "icon": "briefcase"
+    },
+    {
+      "id": "team",
+      "type": "backend",
+      "label": "线上自动 Dreaming",
+      "sublabel": "维护者机器上的团队助手定时整理",
+      "pos": [
+        532,
+        207
+      ],
+      "size": [
+        197,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 174,
+          "end_line": 174
+        },
+        {
+          "path": "README.md",
+          "line": 187,
+          "end_line": 189
+        },
+        {
+          "path": "docs/wiki-format.md",
+          "line": 41,
+          "end_line": 45
+        }
+      ],
+      "explanation": "这里的“线上”指共享 GitHub 知识库。实际运行地点是维护者机器。开启自动整理 Wiki 后，团队助手定期综合成员原稿、现有条目和 Issue 讨论，把有依据的更新写回团队仓库。",
+      "icon": "moon",
+      "emphasis": true
+    },
+    {
+      "id": "wiki",
+      "type": "database",
+      "label": "GitHub 仓库 · 团队 Wiki",
+      "sublabel": "《实验续跑》与索引都有 Git 版本",
+      "pos": [
+        532,
+        65
+      ],
+      "size": [
+        197,
+        66
+      ],
+      "sources": [
+        {
+          "path": "docs/wiki-format.md",
+          "line": 13,
+          "end_line": 25
+        },
+        {
+          "path": "README.md",
+          "line": 189,
+          "end_line": 189
+        }
+      ],
+      "explanation": "团队在独立的 GitHub 仓库中保存 Markdown、Skill 和索引，成员在自己的本地项目中同步使用。",
+      "icon": "database",
+      "brand": "github"
+    },
+    {
+      "id": "task",
+      "type": "frontend",
+      "label": "成员 B · 正常开发",
+      "sublabel": "「帮我续跑昨晚的实验」",
+      "pos": [
+        839,
+        207
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 75,
+          "end_line": 84
+        },
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 8,
+          "end_line": 14
+        }
+      ],
+      "explanation": "B 打开自己的开发会话，只交代手头任务。接入时安装的成员 Skill 让 Agent 在相关任务中主动查阅团队知识。",
+      "icon": "person"
+    },
+    {
+      "id": "adopt",
+      "type": "frontend",
+      "label": "B 的 Agent 主动查阅",
+      "sublabel": "核对断点，引用《实验续跑》",
+      "pos": [
+        839,
+        65
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 3,
+          "end_line": 14
+        },
+        {
+          "path": "README.md",
+          "line": 67,
+          "end_line": 67
+        }
+      ],
+      "explanation": "项目 Agent 同步快照，结合当前任务核对条目的适用条件。在同一会话说明采用的做法，并附固定版本原文链接。",
+      "icon": "frontend",
+      "emphasis": true
+    },
+    {
+      "id": "ask",
+      "type": "external",
+      "label": "B 遇到新情况",
+      "sublabel": "「换台机器还能续跑吗？」",
+      "pos": [
+        839,
+        345
+      ],
+      "size": [
+        180,
+        66
+      ],
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 26,
+          "end_line": 26
+        },
+        {
+          "path": "README.md",
+          "line": 142,
+          "end_line": 142
+        }
+      ],
+      "explanation": "已有资料不足以回答时，个人 Agent 可列出已查证据。B 确认后才创建团队 Issue。",
+      "icon": "person"
+    },
+    {
+      "id": "issue",
+      "type": "messagebus",
+      "label": "团队求证 Issue",
+      "sublabel": "团队助手匹配职责，分派给 A",
+      "pos": [
+        532,
+        345
+      ],
+      "size": [
+        197,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 142,
+          "end_line": 142
+        },
+        {
+          "path": "README.md",
+          "line": 174,
+          "end_line": 174
+        }
+      ],
+      "explanation": "团队助手自动跟进分派。需要成员核实的内容留在原问题，后续也可作为团队 Dreaming 的依据。",
+      "icon": "messagebus"
+    },
+    {
+      "id": "verify",
+      "type": "external",
+      "label": "A 核实并确认",
+      "sublabel": "个人助手查证并起草答复",
+      "pos": [
+        40,
+        345
+      ],
+      "size": [
+        176,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 92,
+          "end_line": 92
+        }
+      ],
+      "explanation": "A 确认后，将答复发回 B 提问的原 Issue。",
+      "icon": "person"
+    },
+    {
+      "id": "answer",
+      "type": "messagebus",
+      "label": "回复留在原 Issue",
+      "sublabel": "B 可继续验证，团队整理时可引用",
+      "pos": [
+        318,
+        457
+      ],
+      "size": [
+        183,
+        66
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 84,
+          "end_line": 84
+        },
+        {
+          "path": "docs/wiki-format.md",
+          "line": 41,
+          "end_line": 45
+        }
+      ],
+      "explanation": "B 在原讨论收到答复，可带回自己的 Agent 验证。团队下一轮 Dreaming 可以结合已核实的讨论补充正式条目。",
+      "icon": "messagebus"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "成员 A 的本地项目",
+      "wraps": [
+        "a",
+        "local",
+        "verify"
+      ],
+      "pad": 13
+    },
+    {
+      "kind": "region",
+      "label": "团队侧 · GitHub 知识库与后台维护",
+      "wraps": [
+        "archive",
+        "team",
+        "wiki",
+        "issue",
+        "answer"
+      ],
+      "pad": 12
+    },
+    {
+      "kind": "region",
+      "label": "成员 B 的本地项目",
+      "wraps": [
+        "task",
+        "adopt",
+        "ask"
+      ],
+      "pad": 13
+    }
+  ],
+  "connections": [
+    {
+      "id": "collect",
+      "from": "a",
+      "to": "local",
+      "label": "定时检查变化",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "share",
+      "from": "local",
+      "to": "archive",
+      "label": "① 分享 PR",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "input",
+      "from": "archive",
+      "to": "team",
+      "label": "读原稿",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "update",
+      "from": "team",
+      "to": "wiki",
+      "label": "② 整理并写回",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "sync",
+      "from": "wiki",
+      "to": "adopt",
+      "label": "③ 同步并引用",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "use",
+      "from": "task",
+      "to": "adopt",
+      "label": "只说任务",
+      "variant": "default",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "askIssue",
+      "from": "ask",
+      "to": "issue",
+      "label": "① 确认提问",
+      "variant": "security",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "delegate",
+      "from": "issue",
+      "to": "verify",
+      "label": "② 按职责委派",
+      "variant": "security",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "reply",
+      "from": "verify",
+      "to": "answer",
+      "label": "③ 确认后回复",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "via": [
+        [
+          128,
+          490
+        ]
+      ]
+    },
+    {
+      "id": "discussion",
+      "from": "issue",
+      "to": "team",
+      "label": "读取讨论",
+      "variant": "default",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "本地自动整理",
+      "items": [
+        "开启本地定时整理后，个人助手根据有变化的项目记忆、代码和工作记录提炼草稿。自动分享是独立开关。"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "线上知识库自动维护",
+      "items": [
+        "团队助手运行在维护者机器上。归档任务保存投稿原稿，团队 Dreaming 综合归档、条目和讨论，把正文和索引更新到 GitHub。"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "成员如何无感使用？",
+      "items": [
+        "成员接入项目后，日常对话中的 Agent 会主动同步、查阅并引用适用条目。成员无需另外打开 Wiki 或手动运行同步命令。证据不足时才进入求证流程。"
+      ]
+    }
+  ]
+}

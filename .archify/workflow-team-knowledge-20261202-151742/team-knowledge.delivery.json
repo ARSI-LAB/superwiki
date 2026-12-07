@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "6fcd47ae-52c8-4780-b381-4366c5cf666e",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/candidate.json",
+  "output": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/team-knowledge.html",
+  "specification": {
+    "sha256": "01ee7281dc4a1ecde788532f13f6fba3f7204af1de96d049b6bdd0dbd0f71bd3",
+    "bytes": 7296
+  },
+  "artifact": {
+    "sha256": "5e1c571d4647b6d5b6b5db19748a7b93dfba64b7c20e6253dcc0f96d6f21aa24",
+    "bytes": 937332
+  }
+}

@@ -30,7 +30,8 @@ test('从已安装的 CLI 压缩包初始化并接入临时 Wiki', async (t) => 
     return result.stdout.trim();
   };
   assert.equal('v' + (await call('--version')), process.env.GITHUB_REF_NAME);
-  await call('wiki', 'init', repo, '--project-id', 'storefront', '--json');
+  await call('wiki', 'init', repo, '--json');
+  await call('wiki', 'add-project', repo, '--project-id', 'storefront', '--json');
   await call('wiki', 'add-project', repo, '--project-id', 'merchant-console', '--json');
   const projects = JSON.parse(await call('wiki', 'projects', repo, '--json'));
   assert.deepEqual(

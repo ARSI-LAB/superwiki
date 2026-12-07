@@ -43,31 +43,30 @@ test(
     try {
       await page.getByRole('switch', { name: '自动整理经验' }).click();
       await button('关闭个人自动化').waitFor({ timeout: 20000 });
-      await button('立即整理').click();
+      await page.evaluate(() => window.superwiki.requestAssistant('review'));
       const error = page
         .getByRole('region', { name: '本地 Dreaming' })
         .locator('details.assistant-task-error');
       await error.locator('summary').click({ timeout: 15000 });
       assert.match(await error.innerText(), /503/);
-      await button('立即整理').click();
+      await page.evaluate(() => window.superwiki.requestAssistant('review'));
       await page.getByText(/已准备 1 份经验草稿/).waitFor();
       assert.equal(model.requests.length, 2);
       await button('预览草稿 PR').click();
       await button('预览分享').click();
       assert.match(
-        await page.getByTestId('preview-body').innerText(),
+        await page.getByRole('article', { name: '草稿预览' }).innerText(),
         /恢复前先核对检查点[\s\S]*fixture-thread/,
       );
       await button('继续编辑').click();
       await button('个人自动化').click();
       await page.getByLabel('整理后自动分享草稿').check();
       await page.waitForFunction(async () => (await window.superwiki.assistant()).config.autoShare);
-      await button('立即整理').click();
+      await page.evaluate(() => window.superwiki.requestAssistant('review'));
       await page.getByText(/退出状态 2/).waitFor();
 
       await writeFile(state + '.hold', '');
-      await button('立即整理').click();
-      await button('整理中…').waitFor();
+      await page.evaluate(() => window.superwiki.requestAssistant('review'));
       // Wait for the native CLI itself before requesting cancellation.
       const deadline = Date.now() + 15000;
       while (!existsSync(state + '.pid')) {

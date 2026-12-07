@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "4fcaaa8f-8dad-47d0-a2a4-ff0ef20165d6",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/frank/Documents/GitHub/superwiki/.archify/architecture-homepage-20261202-161002/candidate.json",
+  "output": "/Users/frank/Documents/GitHub/superwiki/.archify/architecture-homepage-20261202-161002/homepage.html",
+  "specification": {
+    "sha256": "52ddb38e14b4039b4cd24b822b700777979231db01d1c10d4b01c652f1e12fe0",
+    "bytes": 4626
+  },
+  "artifact": {
+    "sha256": "079cfd0077f2cc8d73dd2903e33b4a2e79949dc3af79c2d2fbcd5311ba22ceb9",
+    "bytes": 942715
+  }
+}

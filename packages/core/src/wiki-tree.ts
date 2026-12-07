@@ -26,8 +26,10 @@ export function checkWikiPath(name: string, keys: Map<string, string>) {
 
 export async function wikiProjectsAt(checkout: string, commit: string) {
   const root = (await git(checkout, ['ls-tree', '-z', commit])).split('\0');
-  if (!root.some((row) => /^100(?:644|755) blob [a-f0-9]+\tformat\.md$/.test(row)))
-    throw new InvalidWikiTree('知识库缺少根目录 format.md。');
+  const format = root.find((row) => row.slice(row.indexOf('\t') + 1) === 'format.md');
+  if (!format) throw new InvalidWikiTree('知识库缺少根目录 format.md。');
+  if (!/^100(?:644|755) blob /.test(format))
+    throw new InvalidWikiTree('根目录的 format.md 必须是普通文件，请先处理这个同名路径。');
   const candidates = root
     .filter((row) => row.startsWith('040000 tree '))
     .map((row) => row.split('\t')[1]!)
@@ -36,8 +38,13 @@ export async function wikiProjectsAt(checkout: string, commit: string) {
     candidates.map(async (id) => {
       const marker = await git(checkout, ['ls-tree', commit, '--', id + '/PROJECT.md']);
       if (!/^100(?:644|755) blob /.test(marker)) return;
+      try {
+        projectId(id);
+      } catch {
+        throw new InvalidWikiTree('项目目录名称不符合标识规则，请先重命名：' + id);
+      }
       const title = markdownTitle(await git(checkout, ['show', commit + ':' + id + '/PROJECT.md']), id);
-      return { id: projectId(id), title };
+      return { id, title };
     }),
   );
   return projects.filter((p) => p !== undefined);

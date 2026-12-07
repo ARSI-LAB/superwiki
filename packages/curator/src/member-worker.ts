@@ -110,13 +110,17 @@ async function runOwnedMember(
         if (task === 'review') {
           const slot = reviewSlot(config, now);
           progress.nextRun = once ? undefined : reviewSlot(config, now, true);
-          const due = slot && slot > (progress.lastRun ?? '') && slot >= config.enabledAt;
+          const due = slot && slot > (progress.autoScanStartedAt ?? '') && slot >= config.enabledAt;
           if (manual || (due && now.getTime() >= retryAt)) {
             progress.activity = '正在整理项目经验';
             await persist();
             await rm(requestFile, { force: true });
             await verifyBinding();
-            const since = progress.lastRun ?? new Date(now.getTime() - 7 * 86400_000).toISOString();
+            const since = new Date(
+              progress.autoScanStartedAt
+                ? Date.parse(progress.autoScanStartedAt) - 60_000
+                : now.getTime() - 7 * 86400_000,
+            ).toISOString();
             const sessions = await collectRecentSessions(p.project.projectDir, since, controller.signal);
             const count = sessions.filter((s) => s.status === 'created' || s.status === 'updated').length;
             progress.result = count
@@ -127,6 +131,7 @@ async function runOwnedMember(
             const sharing = await sharePending(p, controller.signal);
             if (sharing) progress.result += ' · ' + sharing;
             progress.lastRun = now.toISOString();
+            if (!manual) progress.autoScanStartedAt = now.toISOString();
             progress.error = undefined;
           }
         } else {

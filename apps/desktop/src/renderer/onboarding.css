@@ -45,8 +45,7 @@
   align-items: center;
   column-gap: 14px;
 }
-.access-row + .access-row,
-.setup-section + .setup-section {
+.access-row + .access-row {
   border-top: 1px solid var(--line);
 }
 .setup-icon {
@@ -290,9 +289,6 @@
 .repo-fields {
   display: grid;
   gap: 14px;
-  margin: 0 14px;
-  padding: 14px 0;
-  border-top: 1px solid var(--line);
 }
 .repo-path {
   display: grid;

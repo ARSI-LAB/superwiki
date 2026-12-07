@@ -1,3 +1,4 @@
+import { listProjectSessions } from '@superwiki/collector';
 import { repoSlug } from '@superwiki/core';
 import {
   configureCurator,
@@ -8,6 +9,7 @@ import {
   memberStatus,
   rememberReviewProject,
   requestMemberTask,
+  reviewSelectedSessions,
   reviewSkillStatus,
   setCuratorTask,
   startCurator,
@@ -53,6 +55,8 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
     },
     status: (repo) => curatorStatus(allowedTeam(repo), activeTeam()),
     reviewSkillStatus: () => reviewSkillStatus(activeTeam()),
+    listDreamSessions: () => listProjectSessions(current()),
+    dreamSessions: (ids) => reviewSelectedSessions(current(), ids),
     assistant: () => memberStatus(current()),
     configureAssistant: async (enabled, options) => {
       const dir = current();

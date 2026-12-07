@@ -52,6 +52,7 @@ export interface Reply {
   login: string;
 }
 export interface MemberProgress {
+  autoScanStartedAt?: string;
   lastRun?: string;
   lastScan?: string;
   activity?: string;

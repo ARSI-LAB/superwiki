@@ -90,7 +90,8 @@ export async function prepareWorkspace(fixture, { join = true, notified = [] } =
       )
     : fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
   const call = (...args) => run(process.execPath, [cli, ...args, '--json'], { cwd: project, env });
-  const { stdout } = await call('wiki', 'init', repo, '--project-id', 'storefront');
+  const { stdout } = await call('wiki', 'init', repo);
+  await call('wiki', 'add-project', repo, '--project-id', 'storefront');
   const team = JSON.parse(stdout);
   if (executable) {
     await fixture.git('--git-dir', fixture.gitdir, 'cat-file', '-e', 'HEAD:templates/member/inbox/.gitkeep');

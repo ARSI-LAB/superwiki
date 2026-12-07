@@ -1,10 +1,6 @@
 const githubPrefix =
   /^(?:https:\/\/github\.com(?::443)?\/|git@github\.com:|ssh:\/\/git@(?:github\.com(?::22)?|ssh\.github\.com:443)\/)/i;
 
-export function wikiFromRemote(url: string) {
-  return githubPrefix.test(url) ? parseWikiAddress(url) : null;
-}
-
 export function parseWikiAddress(input: unknown): string | null {
   if (typeof input !== 'string') return null;
   const value = input

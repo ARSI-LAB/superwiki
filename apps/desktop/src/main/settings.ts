@@ -15,11 +15,12 @@ export interface Settings {
   version: 3;
   teams: TeamSettings[];
   active: ProjectSelection | null;
-  pendingSetup?: ProjectSelection;
+  pendingSetup?: Workspace['pendingSetup'];
+  wikis: string[];
 }
 
 export function emptySettings(): Settings {
-  return { version: 3, teams: [], active: null };
+  return { version: 3, teams: [], active: null, wikis: [] };
 }
 function invalid(): never {
   throw Error('工作台配置格式无效。');
@@ -112,11 +113,22 @@ export function removeProject(settings: Settings, selection = settings.active): 
     active: removingActive ? firstSelection(teams, teamToRemove.repo) : settings.active,
   };
 }
+function wikiNames(repos: string[]) {
+  return [...new Map(repos.map((repo) => [repo.toLowerCase(), repo])).values()];
+}
+export function rememberWiki(settings: Settings, repo: string, dir: string | null): Settings {
+  return {
+    ...settings,
+    wikis: wikiNames([...settings.wikis, repo]),
+    ...(!settings.active && { pendingSetup: { repo, dir } }),
+  };
+}
 export function workspace(settings: Settings): Workspace {
   const active = settings.active;
   const team = active && findTeam(settings, active.repo, active.projectId);
   return {
     ...(settings.pendingSetup ? { pendingSetup: settings.pendingSetup } : {}),
+    wikis: wikiNames([...settings.wikis, ...settings.teams.map((team) => team.repo)]),
     parentLabels: Object.fromEntries(
       settings.teams.flatMap(({ dirs }) =>
         dirs.map((dir) => {
@@ -180,13 +192,15 @@ export function readSettings(value: unknown): Settings {
       ...(typeof team.prompt === 'string' ? { prompt: team.prompt } : {}),
     };
   });
-  const result: Settings = { version: 3, teams, active: null };
+  const wikis =
+    data.wikis === undefined ? [] : Array.isArray(data.wikis) ? data.wikis.map(repoName) : invalid();
+  const result: Settings = { version: 3, teams, active: null, wikis };
   if (data.active === null) {
     if (!data.pendingSetup) return { ...result, active: firstSelection(teams) };
     const pending = object(data.pendingSetup);
     const repo = repoName(pending.repo);
-    const projectId = validateId(pending.projectId);
-    registeredTeam(result, repo, projectId, null);
+    const projectId = pending.projectId === undefined ? undefined : validateId(pending.projectId);
+    if (projectId) registeredTeam(result, repo, projectId, null);
     return {
       ...result,
       pendingSetup: { repo, projectId, dir: pending.dir === null ? null : directory(pending.dir) },

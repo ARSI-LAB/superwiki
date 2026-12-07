@@ -14,7 +14,14 @@ export {
 } from './curator-control.js';
 export { curatorStatus } from './curator-status.js';
 export { runCurator } from './curator-worker.js';
-export { configureMember, memberReply, memberStatus, requestMemberTask, resumeMember } from './member.js';
+export {
+  configureMember,
+  memberReply,
+  memberStatus,
+  reviewSelectedSessions,
+  requestMemberTask,
+  resumeMember,
+} from './member.js';
 export type { MemberOptions } from './member-state.js';
 export { askKnowledge, type KnowledgeAnswer } from './knowledge-answer.js';
 export {

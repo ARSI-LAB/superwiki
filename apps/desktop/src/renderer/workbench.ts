@@ -1,8 +1,9 @@
 import { createContext, useContext, type Context, type RefObject } from 'react';
 import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
+import type { useChatSession } from './useChatSession';
 
 export interface Workbench {
-  initialQuestion: RefObject<{ dir?: string; question: string } | null>;
+  chat: ReturnType<typeof useChatSession>;
   shares: ShareStatus[];
   desktopUpdate: DesktopUpdateStatus | null;
   home: Workspace;

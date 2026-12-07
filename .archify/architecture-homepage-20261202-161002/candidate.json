@@ -1,0 +1,242 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "layout": {
+    "mode": "auto"
+  },
+  "meta": {
+    "title": "SuperWiki · A 验证过的做法，B 的 Agent 自动查阅",
+    "subtitle": "接入项目并开启自动任务后运行",
+    "output": ".archify/architecture-homepage-20261202-161002/homepage.html",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "visual_preset": "signal-flow",
+    "legend": {
+      "mode": "hidden"
+    },
+    "repository": {
+      "url": "https://github.com/FangchengDou/superwiki.git",
+      "revision": "f484cba0871b58b15cbec8c0f17e82eab7de3ded"
+    }
+  },
+  "components": [
+    {
+      "id": "developer",
+      "type": "frontend",
+      "label": "成员 A",
+      "sublabel": "验证了实验续跑方法",
+      "icon": "person",
+      "pos": [
+        25,
+        108
+      ],
+      "size": [
+        170,
+        74
+      ],
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 20,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "type": "backend",
+      "label": "本地 Dreaming",
+      "sublabel": "从开发记录中提炼草稿",
+      "icon": "moon",
+      "pos": [
+        25,
+        260
+      ],
+      "size": [
+        170,
+        74
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 90,
+          "end_line": 93
+        }
+      ]
+    },
+    {
+      "id": "repo",
+      "type": "database",
+      "label": "GitHub 团队 Wiki",
+      "sublabel": "保留投稿原稿与正式知识",
+      "icon": "database",
+      "pos": [
+        286,
+        260
+      ],
+      "size": [
+        180,
+        74
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 121,
+          "end_line": 125
+        }
+      ],
+      "brand": "github"
+    },
+    {
+      "id": "team",
+      "type": "backend",
+      "label": "团队 Dreaming",
+      "sublabel": "整理《实验续跑》和索引",
+      "icon": "moon",
+      "pos": [
+        286,
+        108
+      ],
+      "size": [
+        180,
+        74
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 174,
+          "end_line": 174
+        },
+        {
+          "path": "README.md",
+          "line": 189,
+          "end_line": 189
+        }
+      ]
+    },
+    {
+      "id": "reader",
+      "type": "frontend",
+      "label": "成员 B",
+      "sublabel": "「帮我续跑实验」",
+      "icon": "person",
+      "pos": [
+        556,
+        260
+      ],
+      "size": [
+        170,
+        74
+      ],
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 75,
+          "end_line": 84
+        }
+      ]
+    },
+    {
+      "id": "reply",
+      "type": "frontend",
+      "label": "B 的个人 Agent",
+      "sublabel": "已引用团队的《实验续跑》",
+      "icon": "frontend",
+      "pos": [
+        556,
+        108
+      ],
+      "size": [
+        170,
+        74
+      ],
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 8,
+          "end_line": 14
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "extract",
+      "from": "developer",
+      "to": "local",
+      "label": "定时整理",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pr",
+      "from": "local",
+      "to": "repo",
+      "label": "① 分享 PR",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis"
+    },
+    {
+      "id": "read",
+      "from": "repo",
+      "to": "team",
+      "label": "归档材料",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "variant": "emphasis"
+    },
+    {
+      "id": "write",
+      "from": "team",
+      "to": "repo",
+      "label": "② 更新条目",
+      "fromSide": "left",
+      "toSide": "left",
+      "variant": "emphasis",
+      "via": [
+        [
+          258,
+          145
+        ],
+        [
+          258,
+          297
+        ]
+      ],
+      "labelAt": [
+        249,
+        202
+      ]
+    },
+    {
+      "id": "task",
+      "from": "reader",
+      "to": "reply",
+      "label": "日常对话",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "variant": "emphasis"
+    },
+    {
+      "id": "reuse",
+      "from": "repo",
+      "to": "reply",
+      "label": "③ 查阅并引用",
+      "fromSide": "right",
+      "toSide": "left",
+      "variant": "emphasis",
+      "via": [
+        [
+          500,
+          297
+        ],
+        [
+          500,
+          145
+        ]
+      ]
+    }
+  ]
+}

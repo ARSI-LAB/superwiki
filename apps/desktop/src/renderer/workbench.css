@@ -784,14 +784,14 @@ main h1[tabindex='-1']:focus-visible {
   color: var(--warn);
 }
 .settings-repository {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 16px 24px;
   border-bottom: 1px solid var(--line);
 }
 .settings-repository > svg {
-  flex: none;
   width: 22px;
   height: 22px;
   color: var(--primary);
@@ -1862,6 +1862,33 @@ dialog::backdrop {
   padding: 16px;
   border-radius: var(--control-radius);
   margin: 12px 0;
+}
+.share-destination {
+  margin: 0 0 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.share-attachments {
+  margin-top: 22px;
+  overflow-wrap: anywhere;
+}
+.share-attachments h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.share-attachments details {
+  border-top: 1px solid var(--line);
+}
+.share-attachments summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+.share-attachments small {
+  color: var(--muted);
+}
+.share-attachments pre {
+  white-space: pre-wrap;
 }
 .modal .prompt {
   max-height: 38vh;

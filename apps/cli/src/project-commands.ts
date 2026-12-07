@@ -38,7 +38,10 @@ export const projectCommands = [
     argument: '<owner/repo>',
     description: '列出 Wiki 可绑定的项目',
     run: ({ argument }) => core.listWikiProjects(argument),
-    format: (rows) => rows.map((p) => p.id + '  ' + p.title).join('\n'),
+    format: (rows) =>
+      rows.length
+        ? rows.map((p) => p.id + '  ' + p.title).join('\n')
+        : '知识库中还没有项目。维护者可以用 superwiki wiki add-project 添加项目。',
   }),
   defineCommand({
     name: 'wiki add-project',
@@ -50,12 +53,11 @@ export const projectCommands = [
   }),
   defineCommand({
     name: 'wiki init',
-    flags: ['project-id', 'title'],
     argument: '<owner/repo>',
-    description: '初始化团队 Wiki 仓库',
-    run: ({ argument, values }) => core.init(argument, core.projectId(values['project-id']), values.title),
+    description: '初始化团队 Wiki 仓库的公共文件',
+    run: ({ argument }) => core.init(argument),
     format(result) {
-      return `团队知识库已初始化 · ${result.repo} / ${result.projectId}\n\n安装桌面客户端并接入\n${result.desktopPrompt}\n\n仅使用 CLI 接入\n${result.prompt}`;
+      return `团队知识库已初始化 · ${result.repo}\n添加项目  superwiki wiki add-project ${result.repo} --project-id <项目标识>\n\n安装桌面客户端并接入\n${result.desktopPrompt}\n\n仅使用 CLI 接入\n${result.prompt}`;
     },
   }),
   defineCommand({

@@ -454,9 +454,16 @@
   flex: none;
 }
 .chat-header span {
+  margin-left: auto;
   color: var(--muted);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.chat-header .secondary {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
 }
 .chat-scroll {
   overflow: auto;

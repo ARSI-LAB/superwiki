@@ -1,4 +1,5 @@
 import { launchDesktop } from './launch-desktop.mjs';
+import { markdown } from '../../apps/desktop/src/renderer/markdown.ts';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -87,9 +88,23 @@ export async function exerciseDesktop(action, opts) {
         await shoot('create-review');
         await button('创建知识库').click();
       } else {
-        await page.getByRole('radio', { name: '使用已有空仓库' }).check();
+        await page.getByRole('radio', { name: '使用已有仓库' }).check();
         await page.getByLabel('团队知识库地址').fill(opts.repo);
         await button('初始化仓库').click();
+      }
+      await button('添加项目').waitFor();
+      const projects = await page.evaluate(
+        async (repo) => (await window.superwiki.inspectWikiRepository(repo)).projects,
+        opts.repo,
+      );
+      const title = opts.title ?? projectId ?? 'storefront';
+      const existing = projects.find((project) => project.id === projectId || project.title === title);
+      if (!existing) {
+        await button('添加项目').click();
+        await page.getByLabel('项目名称').fill(title);
+        await button('创建项目').click();
+      } else if (projects.length > 1) {
+        await page.getByRole('combobox', { name: '知识库中的项目' }).selectOption(existing.id);
       }
       await button('仅管理知识库').click();
       await waitHeading('项目设置');
@@ -121,7 +136,10 @@ export async function exerciseDesktop(action, opts) {
         const picker = page.getByRole('combobox', { name: '知识库中的项目' });
         if (await picker.count()) await picker.selectOption(projectId ?? 'storefront');
         else if (projectId) {
-          const projects = await page.evaluate((repo) => window.superwiki.listWikiProjects(repo), opts.repo);
+          const projects = await page.evaluate(
+            async (repo) => (await window.superwiki.inspectWikiRepository(repo)).projects,
+            opts.repo,
+          );
           assert.deepEqual(
             projects.map((project) => project.id),
             [projectId],
@@ -168,7 +186,13 @@ export async function exerciseDesktop(action, opts) {
         await dialog.waitFor();
         const saved = await readFile(file, 'utf8');
         assert.equal(saved.replace(/\r\n?/g, '\n'), edited);
-        assert.equal(await dialog.getByTestId('preview-body').textContent(), saved);
+        const article = dialog.getByRole('article', { name: '草稿预览' });
+        assert.ok(
+          await article.evaluate((element, html) => {
+            const document = new DOMParser().parseFromString(html, 'text/html');
+            return element.innerHTML === document.body.innerHTML;
+          }, markdown(saved)),
+        );
         if (opts.repo) assert.ok((await dialog.innerText()).includes(opts.repo));
         output.body = saved;
         await shoot('draft-preview');

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { parseWikiAddress } from '@superwiki/core/onboarding';
 import { Icon } from './Icon';
-import { api, errorText } from './model';
 import { Button, Modal } from './ui';
 import { useWorkbench } from './workbench';
 
@@ -19,7 +18,6 @@ export function WikiPicker({
   const { home, run, busy } = useWorkbench();
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState('');
-  const [cloneError, setCloneError] = useState('');
   return (
     <Modal
       title="选择团队知识库"
@@ -27,25 +25,6 @@ export function WikiPicker({
       preventCancel={busy}
       actions={
         <>
-          <Button
-            kind="link"
-            icon="folder"
-            disabled={busy}
-            action={() =>
-              run(async () => {
-                setCloneError('');
-                setAddressError('');
-                try {
-                  const dir = await api.chooseDirectory('wiki');
-                  if (dir) select(await api.wikiFromCheckout(dir));
-                } catch (cause) {
-                  setCloneError(errorText(cause));
-                }
-              })
-            }
-          >
-            从本地克隆选择
-          </Button>
           {selected && (
             <Button kind="link" icon="plus" disabled={busy} action={create}>
               创建团队知识库
@@ -80,7 +59,6 @@ export function WikiPicker({
             onChange={(event) => {
               setAddress(event.target.value);
               setAddressError('');
-              setCloneError('');
             }}
             autoComplete="off"
             spellCheck={false}
@@ -96,16 +74,11 @@ export function WikiPicker({
           </p>
         )}
       </form>
-      {cloneError && (
-        <p className="error" role="alert">
-          {cloneError}
-        </p>
-      )}
-      {home.teams.length > 0 && (
+      {home.wikis.length > 0 && (
         <section className="wiki-history" aria-label="本机已使用">
           <h3>本机已使用</h3>
           <div className="wiki-history-list">
-            {Array.from(new Set(home.teams.map((t) => t.repo))).map((repo) => {
+            {home.wikis.map((repo) => {
               const active = repo.toLowerCase() === selected.toLowerCase();
               return (
                 <button

@@ -1,6 +1,7 @@
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { locked, writeJson } from '@superwiki/core';
+import { collectSelectedSessions } from '@superwiki/collector';
 import { digest, readJson } from './runtime-files.js';
 import { owner } from './worker-process.js';
 import { launchMemberWorker, stopMemberWorker } from './member-process.js';
@@ -168,6 +169,13 @@ export async function resumeMember(project: string) {
     return true;
   });
 }
+export async function reviewSelectedSessions(project: string, ids: string[]) {
+  const paths = await memberPaths(project);
+  await writeJson(workerPaths(paths, 'review').manualAt, new Date().toISOString());
+  const results = await collectSelectedSessions(paths.project.projectDir, ids);
+  return results.filter((result) => result.status === 'created' || result.status === 'updated').length;
+}
+
 export async function requestMemberTask(project: string, task: Task) {
   if (!tasks.includes(task)) throw Error('未知助手任务。');
   const p = await memberPaths(project);

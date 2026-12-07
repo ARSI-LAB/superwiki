@@ -4,7 +4,7 @@ import * as core from '@superwiki/core';
 import { configureMember, memberStatus } from '@superwiki/curator';
 import type { DesktopHandlers, ProjectSelection } from '../shared.js';
 import { ensureGitPath } from './environment.js';
-import { findTeam, remember, removeProject, select, workspace } from './settings.js';
+import { findTeam, remember, rememberWiki, removeProject, select, workspace } from './settings.js';
 import type { WorkspaceSession } from './workspace-session.js';
 
 function absoluteDirectory(dir: unknown): string {
@@ -44,24 +44,9 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
     }
     return core.publishedPrompt(team.repo).catch(() => core.memberPromptFromCache(team.repo, team.prompt));
   }
-  async function rememberTeam(
-    result: {
-      repo: string;
-      projectId: string;
-      title: string;
-      prompt: string;
-      url: string;
-    },
-    dir: string | null,
-  ) {
-    const next = remember(session.settings, result.repo, result.projectId, null, {
-      prompt: result.prompt,
-      title: result.title,
-    });
-    next.active = session.settings.active;
-    if (!next.active) next.pendingSetup = { repo: result.repo, projectId: result.projectId, dir };
-    await persist(next);
-    return result;
+  async function preparedWiki(result: { repo: string }, dir: string | null) {
+    await persist(rememberWiki(session.settings, result.repo, dir));
+    return { repo: result.repo };
   }
 
   return {
@@ -83,37 +68,22 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       return home;
     },
     login: core.currentLogin,
-    create: async (owner, name, visibility, project, dir) => {
+    create: async (owner, name, visibility, dir) => {
       const localDir = dir === undefined ? null : absoluteDirectory(dir);
-      const { id, title } = namedProject(project);
       if (
         ![owner, name].every((v) => typeof v === 'string' && /^[a-z\d][a-z\d._-]*$/i.test(v)) ||
         !['private', 'public'].includes(visibility)
       )
         throw Error('请填写有效的 GitHub 账号或组织、仓库名及可见性。');
       const repo = core.repoSlug(owner + '/' + name);
-      if (findTeam(session.settings, repo, id)) throw Error('工作台中已有这个知识库，请从项目列表打开。');
-      return rememberTeam(await core.createWiki(repo, id, title, visibility), localDir);
+      return preparedWiki(await core.createWiki(repo, visibility), localDir);
     },
-    initialize: async (input, project, localDir) => {
+    initialize: async (input, localDir) => {
       const selectedDir = localDir === undefined ? null : absoluteDirectory(localDir);
-      const { id: projectId, title } = namedProject(project);
       const repo = core.repoSlug(input);
-      const known = findTeam(session.settings, repo, projectId);
-      if (!known) return rememberTeam(await core.init(repo, projectId, title), selectedDir);
-      const dir =
-        session.settings.active?.repo === known.repo && session.settings.active.projectId === known.projectId
-          ? session.settings.active.dir
-          : (known.dirs[0] ?? null);
-      const prompt = await teamPrompt(known, dir);
-      if (!session.settings.active && !known.dirs.length)
-        return rememberTeam(
-          { repo: known.repo, projectId, title: known.title ?? title, url: core.repoURL(repo), prompt },
-          selectedDir,
-        );
-      return { repo: known.repo, projectId, url: core.repoURL(repo), prompt };
+      return preparedWiki(await core.init(repo), selectedDir);
     },
-    listWikiProjects: core.listWikiProjects,
+    inspectWikiRepository: core.inspectWikiRepository,
     manageWiki: async (input, projectId) => {
       const repo = core.repoSlug(input);
       const known = findTeam(session.settings, repo, projectId);
@@ -124,9 +94,16 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       if (!project) throw Error('知识库中找不到此项目，请刷新项目列表。');
       await persist(remember(session.settings, repo, projectId, null, { title: project.title }));
     },
-    addWikiProject: (repo, input) => {
+    addWikiProject: async (repo, input, dir) => {
+      const localDir = dir === undefined ? null : absoluteDirectory(dir);
       const { id, title } = namedProject(input);
-      return core.addWikiProject(repo, id, title);
+      const added = await core.addWikiProject(repo, id, title);
+      const { active } = session.settings;
+      const next = remember(session.settings, added.repo, id, null, { title });
+      next.active = active;
+      if (!active) next.pendingSetup = { repo: added.repo, projectId: id, dir: localDir };
+      await persist(next);
+      return added;
     },
     join: async (dir, input, projectId, keepLocalSkill) => {
       const result = await core.join(absoluteDirectory(dir), core.repoSlug(input), projectId, keepLocalSkill);
@@ -137,7 +114,6 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       );
       return result;
     },
-    wikiFromCheckout: (dir) => core.wikiFromCheckout(absoluteDirectory(dir)),
     inspectDirectory: (dir) => core.inspectDirectory(absoluteDirectory(dir)),
     openDirectory: async (dir, repo, projectId) => {
       const p = await core.findBinding(absoluteDirectory(dir));

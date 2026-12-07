@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "workflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/candidate.json",
+    "sha256": "3b4c71d0fdc688822e6ee4217012912960dc47791610234dd093f32b7e0f2af9",
+    "bytes": 5158
+  },
+  "artifact": {
+    "path": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/superwiki.html",
+    "sha256": "6cf5225c0753f7a8c1eab9ef9713c5d863e4f30d51ee6d36a3a84c86f4c76e32",
+    "bytes": 938555
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/superwiki.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.14.0, libuv 1.51.0, darwin; pid=3882, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/superwiki.finalize.json",
+    "summaryReceipt": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/superwiki.finalize-summary.json",
+    "browserCheckReceipt": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/superwiki.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 865,
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  }
+}

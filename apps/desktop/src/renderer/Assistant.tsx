@@ -80,6 +80,8 @@ export function Assistant() {
   const [state, setState] = useState(initial);
   type Options = Parameters<typeof api.configureAssistant>[1];
   const [webhookPending, setWebhookPending] = useState(false);
+  const [sessions, setSessions] = useState<Awaited<ReturnType<typeof api.listDreamSessions>> | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [loadError, setLoadError] = useState('');
   const { home, busy, run, go, report } = useWorkbench();
   const { saveSetting, saveError, saving } = useSettingsSave();
@@ -228,10 +230,48 @@ export function Assistant() {
                 kind="secondary"
                 pending={state.taskBusy.review}
                 disabled={busy}
-                action={() => task('review')}
+                action={() =>
+                  run(async () => {
+                    setSessions(await api.listDreamSessions());
+                    setChosen([]);
+                  })
+                }
               >
-                {state.taskBusy.review ? '整理中…' : '立即整理'}
+                选择会话
               </Button>
+              {sessions && (
+                <fieldset>
+                  <legend>选择本项目的 Codex 会话</legend>
+                  {sessions.length === 0 && <p>当前项目暂无可整理的会话。</p>}
+                  {sessions.map((s) => (
+                    <label key={s.id} style={{ display: 'block' }}>
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(s.id)}
+                        onChange={(e) =>
+                          setChosen(e.target.checked ? [...chosen, s.id] : chosen.filter((id) => id !== s.id))
+                        }
+                      />{' '}
+                      {when(s.updated)} · {s.branch} · {s.id}
+                    </label>
+                  ))}
+                  <Button
+                    disabled={busy || !chosen.length}
+                    action={() =>
+                      run(async () => {
+                        const count = await api.dreamSessions(chosen);
+                        setSessions(null);
+                        report('已整理 ' + chosen.length + ' 个会话，新增或更新 ' + count + ' 份草稿');
+                      })
+                    }
+                  >
+                    整理所选会话
+                  </Button>
+                  <Button disabled={busy} action={() => setSessions(null)}>
+                    取消
+                  </Button>
+                </fieldset>
+              )}
               <Button kind="link" action={() => go('/drafts')}>
                 预览草稿 PR
               </Button>

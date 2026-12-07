@@ -5,14 +5,10 @@ import { fileURLToPath } from 'node:url';
 const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
 test('缺少 gh 时提示安装、PATH 和可直接运行的验证命令', () => {
   const emptyPath = fileURLToPath(new URL('./fixtures/', import.meta.url));
-  const result = spawnSync(
-    process.execPath,
-    [cli, 'wiki', 'init', 'example/team-wiki', '--project-id', 'storefront', '--json'],
-    {
-      encoding: 'utf8',
-      env: { ...process.env, PATH: emptyPath },
-    },
-  );
+  const result = spawnSync(process.execPath, [cli, 'wiki', 'init', 'example/team-wiki', '--json'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: emptyPath },
+  });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.equal(JSON.parse(result.stderr).code, 'DEPENDENCY_MISSING');
@@ -62,6 +58,7 @@ test('未安装全局 CLI 也可显示使用说明和稳定的 JSON 错误', () 
   assert.doesNotMatch(detail.stdout, /--read-only/);
   assert.doesNotMatch(detail.stdout, /--once/);
   for (const cmd of [
+    ['wiki', 'init', 'example/team-wiki', '--project-id', 'storefront'],
     ['wiki', 'sync', '--issue', '1'],
     ['question', 'show'],
     ['question', 'show', 'abc'],

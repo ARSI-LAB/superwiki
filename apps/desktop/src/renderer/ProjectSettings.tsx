@@ -97,6 +97,19 @@ export function Settings() {
   const team = home.team?.repo || home.project?.repo;
   const url = 'https://github.com/' + team;
   const project = home.project;
+  function configureConnection() {
+    return run(async () =>
+      navigate('/welcome', {
+        state: {
+          project,
+          repo: project?.repo,
+          projectId: project?.projectId,
+          attach: !project,
+          returnTo: '/settings',
+        },
+      }),
+    );
+  }
   return (
     <div className="project-settings">
       <Heading title="项目设置" />
@@ -104,6 +117,11 @@ export function Settings() {
         <header className="settings-repository">
           <Icon name={project ? 'folder' : 'book'} />
           <h2>{project ? base(project.dir) : home.team?.title}</h2>
+          {project && (
+            <Button icon="connection" disabled={busy} action={configureConnection}>
+              配置项目连接
+            </Button>
+          )}
         </header>
         <dl className="settings-facts">
           <div>
@@ -128,15 +146,7 @@ export function Settings() {
               ) : (
                 <>
                   <span>尚未连接。选择代码目录后，即可打开项目首页并使用个人工作区。</span>
-                  <Button
-                    kind="primary"
-                    icon="folder"
-                    action={() =>
-                      run(async () =>
-                        navigate('/welcome', { state: { attach: true, returnTo: '/settings' } }),
-                      )
-                    }
-                  >
+                  <Button kind="primary" icon="folder" action={configureConnection}>
                     加入本地代码项目
                   </Button>
                 </>
@@ -146,18 +156,7 @@ export function Settings() {
           {project && (
             <div>
               <dt>知识库中的项目</dt>
-              <dd>
-                {home.team?.title ?? project.projectId}
-                <Button
-                  action={() =>
-                    run(async () =>
-                      navigate('/welcome', { state: { project, repo: project.repo, returnTo: '/settings' } }),
-                    )
-                  }
-                >
-                  更换绑定项目
-                </Button>
-              </dd>
+              <dd>{home.team?.title ?? project.projectId}</dd>
             </div>
           )}
           {project && (
@@ -172,22 +171,7 @@ export function Settings() {
                   ) : (
                     <>
                       <span>{info.status === 'rejected' ? '无法读取' : '接入未完成'}</span>
-                      <Button
-                        action={() =>
-                          run(async () =>
-                            navigate('/welcome', {
-                              state: {
-                                project,
-                                repo: project.repo,
-                                projectId: project.projectId,
-                                returnTo: '/settings',
-                              },
-                            }),
-                          )
-                        }
-                      >
-                        完成成员接入
-                      </Button>
+                      <Button action={configureConnection}>完成成员接入</Button>
                     </>
                   )}
                 </dd>

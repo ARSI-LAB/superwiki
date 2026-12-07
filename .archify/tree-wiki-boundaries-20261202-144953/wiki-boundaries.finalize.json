@@ -1,0 +1,368 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "tree",
+  "quality": "showcase",
+  "startedAt": "2026-12-02T06:50:03.194Z",
+  "specification": {
+    "path": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/candidate.json",
+    "sha256": "0843ff1a91489cae5a58f11a5f7cf7d4587463e266450497b1bccbe7f232c8ec",
+    "bytes": 1782
+  },
+  "artifact": {
+    "path": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+    "sha256": "c5c9355429b096579c4ced9054bbb287dc11042197866fb71a425ff7f9c0be67",
+    "bytes": 942011
+  },
+  "stages": {
+    "validate": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": null,
+      "execution": "embedded-in-deliver",
+      "command": [
+        "/Users/frank/.nvm/versions/node/v24.14.0/bin/node",
+        "/Users/frank/.codex/skills/archify/bin/archify.mjs",
+        "deliver",
+        "tree",
+        "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/candidate.json",
+        "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": true,
+        "command": "validate",
+        "specification": {
+          "sha256": "0843ff1a91489cae5a58f11a5f7cf7d4587463e266450497b1bccbe7f232c8ec",
+          "bytes": 1782
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        }
+      }
+    },
+    "deliver": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 296,
+      "command": [
+        "/Users/frank/.nvm/versions/node/v24.14.0/bin/node",
+        "/Users/frank/.codex/skills/archify/bin/archify.mjs",
+        "deliver",
+        "tree",
+        "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/candidate.json",
+        "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "receiptId": "416fcc9a-50f6-4f1b-ac10-118d4162aaa2",
+        "ok": true,
+        "command": "deliver",
+        "type": "tree",
+        "input": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/candidate.json",
+        "output": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+        "specification": {
+          "sha256": "0843ff1a91489cae5a58f11a5f7cf7d4587463e266450497b1bccbe7f232c8ec",
+          "bytes": 1782
+        },
+        "artifact": {
+          "sha256": "c5c9355429b096579c4ced9054bbb287dc11042197866fb71a425ff7f9c0be67",
+          "bytes": 942011
+        },
+        "validation": {
+          "checksPassed": 9,
+          "checkCount": 9,
+          "compositionProfile": "showcase",
+          "compositionStatus": "pass",
+          "errors": 0,
+          "warnings": 0
+        },
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      }
+    },
+    "check": {
+      "status": "pass",
+      "exitCode": 0,
+      "durationMs": 130,
+      "command": [
+        "/Users/frank/.nvm/versions/node/v24.14.0/bin/node",
+        "/Users/frank/.codex/skills/archify/bin/archify.mjs",
+        "check",
+        "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+        "--require-provenance"
+      ],
+      "receipt": {
+        "ok": true,
+        "file": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+        "artifact": {
+          "sha256": "c5c9355429b096579c4ced9054bbb287dc11042197866fb71a425ff7f9c0be67",
+          "bytes": 942011
+        },
+        "checks": [
+          {
+            "name": "single_svg",
+            "ok": true,
+            "details": [
+              "found 1 <svg> block(s)"
+            ]
+          },
+          {
+            "name": "finite_svg",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "orthogonal_arrows",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "label_route_clearance",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_crossings",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "relationship_corridors",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "container_border_runs",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "route_rhythm",
+            "ok": true,
+            "details": []
+          },
+          {
+            "name": "legend_clearance",
+            "ok": true,
+            "details": [
+              "no legend marker found"
+            ]
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "profile": "showcase",
+          "status": "pass",
+          "summary": {
+            "errors": 0,
+            "warnings": 0
+          },
+          "metrics": {
+            "properCrossings": 0,
+            "resolvedCrossovers": 0,
+            "ambiguousCorridors": 0,
+            "arrowheadCollisions": 0,
+            "containerBorderRuns": 0,
+            "labelRouteClearanceIssues": 0,
+            "labelCanvasOverflowIssues": 0,
+            "minLabelRouteClearance": null,
+            "desktopReadabilityIssues": 0,
+            "viewportHeightIssues": 0,
+            "minProjectedNodeTextPx": 10.48155737704918,
+            "maxBends": 0,
+            "routesOverSuggestedBends": 0,
+            "maxStretch": null,
+            "routesOverSuggestedStretch": 0,
+            "minSegmentPx": null,
+            "minInteriorSegmentPx": null,
+            "shortSegmentCount": 0,
+            "shortEndpointSegmentCount": 0,
+            "shortInteriorSegmentCount": 0,
+            "microSegmentCount": 0
+          },
+          "suggestedLimits": {
+            "bendsPerRelationship": 2,
+            "stretch": 1.35,
+            "segmentPx": 16,
+            "microSegmentPx": 8
+          },
+          "routeReview": {
+            "crossings": [],
+            "detours": []
+          },
+          "leadingSpace": {
+            "measured": false,
+            "reviewSuggested": false
+          },
+          "desktopReadability": {
+            "budgetBasis": "recognized-declared-wide",
+            "readerContract": "declared-wide-v1",
+            "availableDiagramWidth": 930,
+            "actualBudgetPx": 930,
+            "actualReaderWidth": 960,
+            "desiredReaderWidth": 960,
+            "viewportCap": 1376,
+            "limit": "source-size",
+            "requestedTargetPx": 10,
+            "requestedTargetMet": true,
+            "hardFloorPx": 6,
+            "hardFloorMet": true,
+            "minimumOwner": {
+              "kind": "node",
+              "id": "team"
+            },
+            "minimumSourceTextPx": 11,
+            "minimumProjectedTextPx": 10.48155737704918,
+            "semanticTextCount": 20
+          },
+          "issues": []
+        },
+        "provenance": "current",
+        "deliveryReceiptId": "416fcc9a-50f6-4f1b-ac10-118d4162aaa2"
+      }
+    },
+    "browser-check": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": 4845,
+      "command": [
+        "/Users/frank/.nvm/versions/node/v24.14.0/bin/node",
+        "/Users/frank/.codex/skills/archify/bin/archify.mjs",
+        "browser-check",
+        "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+        "--json",
+        "--require-provenance"
+      ],
+      "execution": "in-process",
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "browser-check",
+        "evidenceKind": "automated-browser",
+        "status": "fail",
+        "visualReview": "not-requested",
+        "provenance": "current",
+        "deliveryReceiptId": "416fcc9a-50f6-4f1b-ac10-118d4162aaa2",
+        "artifact": {
+          "path": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html",
+          "sha256": "c5c9355429b096579c4ced9054bbb287dc11042197866fb71a425ff7f9c0be67",
+          "bytes": 942011
+        },
+        "state": {
+          "detail": "read",
+          "motion": "still"
+        },
+        "chrome": {
+          "status": "available",
+          "executable": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        },
+        "diagnostics": [
+          {
+            "code": "viewer/browser-check-runtime",
+            "severity": "error",
+            "message": "browser-check could not complete its Chrome inspection.",
+            "subject": {
+              "artifact": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html"
+            },
+            "evidence": {
+              "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.14.0, libuv 1.51.0, darwin; pid=99878, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+            },
+            "supportedFixes": [
+              "resolve the reported Chrome inspection error, then rerun browser-check"
+            ]
+          }
+        ],
+        "containment": {
+          "status": "fail",
+          "policy": "fit-or-reader-declared-readable-vertical-scroll",
+          "viewports": []
+        },
+        "themeStates": {
+          "status": "fail",
+          "viewports": []
+        },
+        "readability": {
+          "status": "fail",
+          "minimumProjectedNodeTextPx": 6,
+          "viewports": []
+        },
+        "viewerChrome": {
+          "status": "fail",
+          "viewports": []
+        },
+        "captures": {
+          "status": "not-requested",
+          "screenshots": [],
+          "contactSheet": null
+        },
+        "sidecars": {
+          "receipt": "wiki-boundaries.browser-check.json",
+          "files": []
+        },
+        "error": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.14.0, libuv 1.51.0, darwin; pid=99878, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      }
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "viewer/browser-check-runtime",
+      "severity": "error",
+      "message": "browser-check could not complete its Chrome inspection.",
+      "subject": {
+        "artifact": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.html"
+      },
+      "evidence": {
+        "reason": "Chrome DevTools read pipe failed: stream ended\nChrome process: still running.\nChrome transport: Node v24.14.0, libuv 1.51.0, darwin; pid=99878, exitCode=null, signalCode=null.\nChrome read pipe: readable=false, ended=true, destroyed=false, receivedBytes=0, messages=0, bufferedBytes=0.\nChrome write pipe: writable=true, ended=false, destroyed=false, completedWrites=1, writtenBytes=50, bufferedBytes=0."
+      },
+      "supportedFixes": [
+        "resolve the reported Chrome inspection error, then rerun browser-check"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.finalize.json",
+    "summaryReceipt": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.finalize-summary.json",
+    "browserCheckReceipt": "/Users/frank/Documents/GitHub/superwiki/.archify/tree-wiki-boundaries-20261202-144953/wiki-boundaries.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "browser-check",
+  "finishedAt": "2026-12-02T06:50:08.598Z",
+  "durationMs": 5403,
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.3",
+    "availableVersion": "3.3.3",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-01T08:29:53.917Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "workflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/candidate.json",
+    "sha256": "01ee7281dc4a1ecde788532f13f6fba3f7204af1de96d049b6bdd0dbd0f71bd3",
+    "bytes": 7296
+  },
+  "artifact": {
+    "path": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/team-knowledge.html",
+    "sha256": "5e1c571d4647b6d5b6b5db19748a7b93dfba64b7c20e6253dcc0f96d6f21aa24",
+    "bytes": 937332
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/team-knowledge.finalize.json",
+    "summaryReceipt": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/team-knowledge.finalize-summary.json",
+    "browserCheckReceipt": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-team-knowledge-20261202-151742/team-knowledge.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "913435bb9c1b9d9f6bd1215ac0f7362850c87257",
+    "count": 13
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.3",
+    "availableVersion": "3.3.3",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-01T08:29:53.917Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3792,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

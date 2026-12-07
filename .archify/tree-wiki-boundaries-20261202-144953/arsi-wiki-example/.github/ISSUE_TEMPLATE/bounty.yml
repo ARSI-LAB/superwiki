@@ -1,0 +1,25 @@
+name: 团队提问
+description: 向团队征集已查证的做法或补充证据
+title: "[团队提问] "
+labels: ["bounty"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: 需要解决的问题
+      description: 写出实际任务、现场条件和缺少的答案。
+    validations:
+      required: true
+  - type: textarea
+    id: checked
+    attributes:
+      label: 已查阅的知识
+      description: 列出 Wiki 中查过的条目和仍有疑问之处。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 需要的验证依据
+    validations:
+      required: true

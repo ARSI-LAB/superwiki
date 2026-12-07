@@ -1,0 +1,73 @@
+{
+  "version": 2,
+  "title": "一次实验续跑，怎样变成团队经验？",
+  "intro": "两位成员处理的是同一个项目，各自使用本地代码与 Agent。他们接入了同一座 GitHub 知识库。",
+  "outro": "B 在自己的环境核实后继续工作。以后团队助手整理 Wiki 时，还能把这次讨论里的证据补回条目。",
+  "scenes": [
+    {
+      "title": "让 A 做过的验证，帮到 B 的下一次任务",
+      "points": [
+        {
+          "anchor": "a",
+          "title": "成员 A 在工作中留下经验",
+          "text": "A 实测了断点续跑，个人 Agent 把适用条件和结果写成本地草稿。",
+          "caption": "故事从 A 的一次成功续跑开始。"
+        },
+        {
+          "anchor": "inbox",
+          "via": "publish",
+          "title": "① 分享",
+          "text": "A 预览后可以提交；已开启自动分享时，个人助手也可以通过 PR 贡献草稿。",
+          "caption": "分享 PR 合并，原稿进入 A 的成员收件箱。"
+        },
+        {
+          "anchor": "wiki",
+          "via": "curate",
+          "title": "② 整理",
+          "text": "团队助手可在后台运行 Dreaming，把有依据的做法收录为可检索的条目或可复用的 Skill。",
+          "caption": "原稿保留，团队 Wiki 有了续跑条目。"
+        },
+        {
+          "anchor": "b",
+          "via": "use",
+          "title": "③ 查阅",
+          "text": "B 遇到相似任务。项目中的成员 Skill 引导 Agent 主动查阅适用经验，并提供固定版本链接。",
+          "caption": "B 只对自己的 Agent 说：帮我续跑昨晚的实验。"
+        }
+      ]
+    },
+    {
+      "title": "已有条目回答不了的问题，回到有证据的人",
+      "points": [
+        {
+          "anchor": "issue",
+          "via": "ask",
+          "title": "① 提问",
+          "text": "B 想知道换一台机器是否适用。个人 Agent 说明已有资料和证据缺口，B 确认后创建 Issue。",
+          "caption": "新的条件是换机器。B 在同一个 Wiki 仓库求证。"
+        },
+        {
+          "anchor": "verify",
+          "via": "assign",
+          "title": "② 委派",
+          "text": "团队助手按成员职责匹配负责人。本例交给 A 核实。",
+          "caption": "问题带着已有上下文来到 A 的项目现场。"
+        },
+        {
+          "anchor": "answer",
+          "via": "reply",
+          "title": "③ 回复",
+          "text": "个人助手起草答复，A 核对现场证据并确认，回复留在原 Issue。",
+          "caption": "A 的答复有出处，B 能看到，团队也能回溯。"
+        },
+        {
+          "anchor": "apply",
+          "via": "resume",
+          "title": "回到原任务",
+          "text": "B 把讨论交给自己的 Agent，在本地核对适用条件。提问者或维护者确认解决后可关闭 Issue。",
+          "caption": "成员的日常任务继续，查证结果留在团队知识库。"
+        }
+      ]
+    }
+  ]
+}

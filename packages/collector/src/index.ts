@@ -186,10 +186,9 @@ export async function collectSession(path: string, signal?: AbortSignal) {
   return collectBound(await new SessionProjects(signal).get(file.meta), file, signal);
 }
 
-export async function collectRecentSessions(projectDir: string, since: string, signal?: AbortSignal) {
+async function discoverSessions(projectDir: string, threshold: number, signal?: AbortSignal) {
   const project = await binding(projectDir),
     projects = new SessionProjects(signal, project);
-  const threshold = Date.parse(since);
   if (!Number.isFinite(threshold)) throw Error('会话发现起点不是有效时间。');
   const latest = new Map<string, SessionFile>();
   for await (const path of codexFiles(signal)) {
@@ -212,9 +211,40 @@ export async function collectRecentSessions(projectDir: string, since: string, s
     )
       latest.set(file.meta.threadId, file);
   }
+  return { projects, latest };
+}
+
+export async function listProjectSessions(projectDir: string) {
+  const { latest } = await discoverSessions(projectDir, 0);
+  return [...latest.values()]
+    .sort((a, b) => b.mtime - a.mtime)
+    .map(({ meta, mtime }) => ({
+      id: meta.threadId,
+      branch: meta.branch,
+      updated: new Date(mtime).toISOString(),
+    }));
+}
+
+export async function collectSelectedSessions(projectDir: string, ids: string[]) {
+  if (!Array.isArray(ids) || !ids.length) throw Error('请选择会话。');
+  const { projects, latest } = await discoverSessions(projectDir, 0);
+  const files = [...new Set(ids)].map((id) => {
+    const file = latest.get(id);
+    if (!file) throw Error('所选会话已不属于当前项目，请刷新列表。');
+    return file;
+  });
+  return collectFiles(projects, files);
+}
+
+export async function collectRecentSessions(projectDir: string, since: string, signal?: AbortSignal) {
+  const { projects, latest } = await discoverSessions(projectDir, Date.parse(since), signal);
+  return collectFiles(projects, latest.values(), signal);
+}
+
+async function collectFiles(projects: SessionProjects, files: Iterable<SessionFile>, signal?: AbortSignal) {
   const results: Collection[] = [],
     failures: string[] = [];
-  for (const file of latest.values()) {
+  for (const file of files) {
     try {
       results.push(await collectBound(await projects.get(file.meta), file, signal));
     } catch (error) {

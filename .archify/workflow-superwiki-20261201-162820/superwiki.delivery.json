@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "23a0e515-0106-4ce4-8b24-0c774af8f92d",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/candidate.json",
+  "output": "/Users/frank/Documents/GitHub/superwiki/.archify/workflow-superwiki-20261201-162820/superwiki.html",
+  "specification": {
+    "sha256": "3b4c71d0fdc688822e6ee4217012912960dc47791610234dd093f32b7e0f2af9",
+    "bytes": 5158
+  },
+  "artifact": {
+    "sha256": "6cf5225c0753f7a8c1eab9ef9713c5d863e4f30d51ee6d36a3a84c86f4c76e32",
+    "bytes": 938555
+  }
+}

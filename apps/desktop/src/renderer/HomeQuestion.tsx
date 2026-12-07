@@ -4,17 +4,20 @@ import { labels } from './model';
 import { useWorkbench } from './workbench';
 
 export function QuestionForm({
+  input,
+  setInput,
   onSend,
   pending = false,
   placeholder,
   suggestions,
 }: {
+  input: string;
+  setInput(value: string): void;
   onSend(question: string): void;
   pending?: boolean;
   placeholder: string;
   suggestions?: { label: string; prompt: string; icon: string }[];
 }) {
-  const [input, setInput] = useState('');
   const field = useRef<HTMLTextAreaElement>(null);
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -80,15 +83,20 @@ export function QuestionForm({
 }
 
 export function HomeQuestion() {
-  const { home, initialQuestion, go, busy } = useWorkbench();
+  const { chat, go, busy } = useWorkbench();
+  const [input, setInput] = useState('');
   return (
     <section className="home-question" aria-labelledby="home-question-heading">
       <h2 id="home-question-heading">{labels.ask}</h2>
       <QuestionForm
-        placeholder="例如，提交改动前需要跑哪些测试？"
-        pending={busy}
+        input={input}
+        setInput={setInput}
+        placeholder={
+          chat.pending ? 'Agent 正在回答，可以先写下一个问题…' : '例如，提交改动前需要跑哪些测试？'
+        }
+        pending={busy || chat.pending}
         onSend={(question) => {
-          initialQuestion.current = { dir: home.project?.dir, question };
+          chat.send(question);
           go('/ask');
         }}
       />

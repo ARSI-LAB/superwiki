@@ -1,0 +1,236 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "SuperWiki · 团队知识库就是 Git 仓库",
+    "subtitle": "用 PR 分享经验，用 Issue 向同事求证，在日常 Agent 对话中用上团队知识。",
+    "output": ".archify/workflow-superwiki-20261201-162820/superwiki.html",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "visual_preset": "editorial",
+    "legend": {
+      "mode": "hidden"
+    },
+    "repository": {
+      "url": "https://github.com/FangchengDou/superwiki.git",
+      "revision": "913435bb9c1b9d9f6bd1215ac0f7362850c87257"
+    }
+  },
+  "phases": [
+    {
+      "id": "work",
+      "label": "成员的项目现场",
+      "fromCol": 0,
+      "toCol": 0
+    },
+    {
+      "id": "gitwiki",
+      "label": "团队 Wiki · Git 仓库",
+      "fromCol": 1,
+      "toCol": 2
+    },
+    {
+      "id": "next",
+      "label": "回到日常工作",
+      "fromCol": 3,
+      "toCol": 3
+    }
+  ],
+  "lanes": [
+    {
+      "id": "pr",
+      "label": "PR · 贡献经验"
+    },
+    {
+      "id": "qa",
+      "label": "Issue · 团队求证"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "draft",
+      "lane": "pr",
+      "col": 0,
+      "type": "frontend",
+      "label": "个人 Agent 整理草稿",
+      "sublabel": "记录已验证的做法",
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 20,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "archive",
+      "lane": "pr",
+      "col": 1,
+      "type": "database",
+      "label": "通过 PR 贡献知识",
+      "sublabel": "团队 Agent 将原稿归档",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 113,
+          "end_line": 115
+        },
+        {
+          "path": "README.md",
+          "line": 177,
+          "end_line": 177
+        }
+      ]
+    },
+    {
+      "id": "dream",
+      "lane": "pr",
+      "col": 2,
+      "type": "backend",
+      "label": "团队 Agent 整理 Wiki",
+      "sublabel": "Dreaming 更新正文和索引",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 179,
+          "end_line": 179
+        }
+      ]
+    },
+    {
+      "id": "reuse",
+      "lane": "pr",
+      "col": 3,
+      "type": "frontend",
+      "label": "在 Agent 对话中复用",
+      "sublabel": "同步条目，引用固定版本",
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 10,
+          "end_line": 14
+        }
+      ]
+    },
+    {
+      "id": "question",
+      "lane": "qa",
+      "col": 0,
+      "type": "frontend",
+      "label": "遇到尚未解决的问题",
+      "sublabel": "成员确认后提交 Issue",
+      "sources": [
+        {
+          "path": "assets/skills/superwiki/SKILL.md",
+          "line": 26,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "assign",
+      "lane": "qa",
+      "col": 1,
+      "type": "backend",
+      "label": "团队 Agent 跟进 Issue",
+      "sublabel": "按职责匹配负责人",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 132,
+          "end_line": 132
+        }
+      ]
+    },
+    {
+      "id": "reply",
+      "lane": "qa",
+      "col": 2,
+      "type": "frontend",
+      "label": "负责人回复原问题",
+      "sublabel": "个人 Agent 可起草答复",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 84,
+          "end_line": 84
+        }
+      ]
+    },
+    {
+      "id": "close",
+      "lane": "qa",
+      "col": 3,
+      "type": "external",
+      "label": "确认问题已解决",
+      "sublabel": "提问者或维护者关闭 Issue",
+      "sources": [
+        {
+          "path": "README.md",
+          "line": 132,
+          "end_line": 132
+        }
+      ]
+    }
+  ],
+  "mainPath": [
+    "draft",
+    "archive",
+    "dream",
+    "reuse"
+  ],
+  "edges": [
+    {
+      "id": "draft-archive",
+      "from": "draft",
+      "to": "archive",
+      "variant": "emphasis"
+    },
+    {
+      "id": "archive-dream",
+      "from": "archive",
+      "to": "dream",
+      "variant": "emphasis"
+    },
+    {
+      "id": "dream-reuse",
+      "from": "dream",
+      "to": "reuse",
+      "variant": "emphasis"
+    },
+    {
+      "id": "question-assign",
+      "from": "question",
+      "to": "assign",
+      "variant": "default"
+    },
+    {
+      "id": "assign-reply",
+      "from": "assign",
+      "to": "reply",
+      "variant": "default"
+    },
+    {
+      "id": "reply-close",
+      "from": "reply",
+      "to": "close",
+      "variant": "default"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "何时成为正式知识？",
+      "items": [
+        "分享 PR 合并后，原始材料进入成员 inbox。Dreaming 读取归档并更新有依据的正式条目，后续任务即可同步引用。"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "哪些环节可以自动处理？",
+      "items": [
+        "个人助手可定时整理经验，自动提交 PR 可单独开启。团队助手的归档、整理 Wiki 和跟进问题也可分别开启。"
+      ]
+    }
+  ]
+}

@@ -1,29 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ChatResult } from '../shared';
 import { AgentEdit } from './AgentEdit';
 import { QuestionForm } from './HomeQuestion';
 import { Icon } from './Icon';
-import { api, errorText, labels } from './model';
+import { api, labels } from './model';
 import { Button, CopyPrompt, External } from './ui';
 import { useWorkbench } from './workbench';
 
-interface Turn {
-  question: string;
-  id: string;
-  result?: ChatResult;
-  error?: string;
-}
-
-const lookupExample = { label: '查知识库', prompt: '项目有哪些开发约定？', icon: 'search' };
-const editExamples = [
+const suggestions = [
+  { label: '查知识库', prompt: '项目有哪些开发约定？', icon: 'search' },
   { label: '把经验提交到知识库', prompt: '我想分享一条项目经验，帮我整理并提交到知识库。', icon: 'addFile' },
   { label: '修改知识库格式', prompt: '帮我修改知识库格式规范。', icon: 'rename' },
   { label: '向团队提问', prompt: '我想向团队提问，帮我起草一个团队问题。', icon: 'bounty' },
 ];
-
-function chatTurn(question: string): Turn {
-  return { question, id: crypto.randomUUID() };
-}
 
 function Reply({ result, askTeam, pending }: { result: ChatResult; askTeam(): void; pending: boolean }) {
   const { run } = useWorkbench();
@@ -91,51 +80,23 @@ function Reply({ result, askTeam, pending }: { result: ChatResult; askTeam(): vo
 }
 
 export function KnowledgeChat() {
-  const { home } = useWorkbench();
-  return <Conversation key={home.project?.dir} />;
-}
-
-function Conversation() {
-  const { home, initialQuestion } = useWorkbench();
-  const [turns, setTurns] = useState<Turn[]>(() => {
-    const first = initialQuestion.current;
-    return first && first.dir === home.project?.dir ? [chatTurn(first.question)] : [];
-  });
+  const { home, busy, chat } = useWorkbench();
+  const { turns, pending, readingPosition } = chat;
+  const lastId = turns.at(-1)?.id ?? '';
+  const composer = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const messages = useRef<HTMLDivElement>(null);
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const latest = useRef<HTMLElement>(null);
-  const pendingTurn = turns.at(-1);
-  const pending = !!pendingTurn && !pendingTurn.result && !pendingTurn.error;
-
-  useEffect(() => {
-    initialQuestion.current = null;
-  }, [initialQuestion]);
-  useEffect(() => {
-    if (!pending || !pendingTurn) return;
-    let active = true;
-    const earlier = turns.slice(0, -1);
-    const request = api.agentTurn(
-      pendingTurn.id,
-      pendingTurn.question,
-      earlier.map((turn) => ({ question: turn.question, answer: agentContext(turn.result) })),
-    );
-    function finish(outcome: Partial<Turn>) {
-      if (active)
-        setTurns((previous) => [...previous.slice(0, -1), { ...previous[previous.length - 1], ...outcome }]);
-    }
-    void request.then(
-      (result) => finish({ result }),
-      (err) => finish({ error: errorText(err) || '请稍后重试。' }),
-    );
-    return () => {
-      active = false;
-    };
-  }, [turns, pendingTurn, pending]);
-
   useLayoutEffect(() => {
-    latest.current?.scrollIntoView({ block: 'start' });
-  }, [turns.length]);
+    const frame = viewport.current;
+    if (!frame) return;
+    if (readingPosition.current.turnId === lastId) frame.scrollTop = readingPosition.current.top;
+    else latest.current?.scrollIntoView({ block: 'start' });
+    return () => {
+      readingPosition.current = { turnId: lastId, top: frame.scrollTop };
+    };
+  }, [lastId, readingPosition]);
 
   useLayoutEffect(() => {
     const frame = viewport.current;
@@ -162,6 +123,16 @@ function Conversation() {
           <Icon name="git" />
           {home.project?.repo}
         </span>
+        <Button
+          icon="plus"
+          disabled={busy || pending || (!turns.length && !chat.draft)}
+          action={() => {
+            chat.startNew();
+            composer.current?.querySelector('textarea')?.focus({ preventScroll: true });
+          }}
+        >
+          新对话
+        </Button>
       </header>
       <div className="chat-body">
         <div className="chat-scroll" role="log" aria-label="当前对话" ref={viewport}>
@@ -178,7 +149,7 @@ function Conversation() {
             {turns.map((turn, index) => (
               <article
                 className="chat-turn"
-                key={index}
+                key={turn.id}
                 ref={index === turns.length - 1 ? latest : undefined}
               >
                 <h2 className="chat-question">{turn.question}</h2>
@@ -190,18 +161,13 @@ function Conversation() {
                   <Reply
                     result={turn.result}
                     pending={pending}
-                    askTeam={() =>
-                      setTurns((previous) => [...previous, chatTurn('帮我向团队提问：' + turn.question)])
-                    }
+                    askTeam={() => chat.send('帮我向团队提问：' + turn.question)}
                   />
                 ) : turn.error ? (
                   <div>
                     <p className="error">{turn.error}</p>
                     {index === turns.length - 1 && (
-                      <button
-                        className="secondary"
-                        onClick={() => setTurns([...turns.slice(0, -1), { ...turn, error: undefined }])}
-                      >
+                      <button className="secondary" onClick={chat.retry}>
                         重试
                       </button>
                     )}
@@ -227,26 +193,16 @@ function Conversation() {
           </button>
         )}
       </div>
-      <div className="chat-compose">
+      <div className="chat-compose" ref={composer}>
         <QuestionForm
-          suggestions={turns.length ? editExamples : [lookupExample, ...editExamples]}
+          input={chat.draft}
+          setInput={chat.setDraft}
+          suggestions={suggestions}
           pending={pending}
           placeholder={turns.length ? '继续对话…' : '告诉 Agent 你想做什么…'}
-          onSend={(question) => setTurns((previous) => [...previous, chatTurn(question)])}
+          onSend={chat.send}
         />
       </div>
     </section>
   );
-}
-
-function agentContext(result?: ChatResult) {
-  if (!result) return '';
-  return [
-    result.answer,
-    ...(result.sources.length ? result.sources : result.checked).map((s) => s.title + ' ' + s.url),
-    ...result.proposals.map((p) => JSON.stringify(p)),
-    ...result.operations.map((op) => JSON.stringify(op)),
-  ]
-    .filter(Boolean)
-    .join('\n');
 }

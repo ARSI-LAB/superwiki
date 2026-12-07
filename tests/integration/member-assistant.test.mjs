@@ -5,7 +5,17 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:net';
-import { appendFile, mkdtemp, mkdir, readFile, writeFile, readdir, realpath, rm } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  readdir,
+  realpath,
+  rm,
+  utimes,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -203,7 +213,8 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     state: 'OPEN',
   };
   await save({ issues: [issue], pulls: {}, labels: [] });
-  await call('wiki', 'init', repo, '--project-id', 'storefront');
+  await call('wiki', 'init', repo);
+  await call('wiki', 'add-project', repo, '--project-id', 'storefront');
   await call('project', 'join', repo, '--project-id', 'storefront');
   assert.equal((await status()).config.enabled, false);
   await assert.rejects(
@@ -380,6 +391,10 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   );
   const workerProgress = path.join(stateDir, 'worker-review', 'progress.json');
   const progress = JSON.parse(await readFile(workerProgress, 'utf8'));
+  assert.equal(progress.autoScanStartedAt, undefined);
+  const oldSession = await rollout(path.join(env.CODEX_HOME, 'sessions', 'old.jsonl'), project, 'old');
+  const eightDaysAgo = new Date(Date.now() - 8 * 86400_000);
+  await utimes(oldSession, eightDaysAgo, eightDaysAgo);
   // Only the session changes between the manual file command and the scheduled run.
   assert.equal((await call('collect', session)).status, 'unchanged');
   await appendFile(session, jsonl([output('late-test', '补测检查点成功')]));
@@ -389,6 +404,8 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   await until((s) => s.progress.lastReview > '2025-01-03');
   assert.match((await status()).progress.result, /1 份经验草稿/);
   assert.equal(model.requests.length, 2);
+  const autoProgress = JSON.parse(await readFile(workerProgress, 'utf8'));
+  assert.equal(autoProgress.autoScanStartedAt, autoProgress.lastRun);
   const collected = await call('collect', session);
   assert.equal(collected.status, 'unchanged');
   assert.equal(model.requests.length, 2);
@@ -405,6 +422,10 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   assert.equal((await call('draft', 'list')).drafts.length, 3);
   await call('assistant', 'review');
   await until((s) => !s.taskBusy.review && s.progress.result.includes('held 未通过'));
+  assert.equal(
+    JSON.parse(await readFile(workerProgress, 'utf8')).autoScanStartedAt,
+    autoProgress.autoScanStartedAt,
+  );
   assert.equal(Object.keys((await store()).pulls).length, 2);
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   await call('assistant', 'configure', '--sensitive-check', 'off');

@@ -2,6 +2,7 @@ import type { draftsLoader } from './loaders';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate } from 'react-router-dom';
 import { api, errorText } from './model';
+import { SharePreview } from './SharePreview';
 import { Button, CopyPrompt, Empty, Heading, Modal, Refresh } from './ui';
 import { useWorkbench } from './workbench';
 
@@ -187,54 +188,30 @@ function Editor({ draft }: { draft: Draft }) {
             </>
           }
         >
-          <p>
-            目标仓库　
-            <strong>
-              {preview.repo} / {preview.projectId}
-            </strong>
-          </p>
           {preview.pr && (
-            <div>
-              <p>
-                PR 标题　<strong>{preview.pr.title}</strong>
-              </p>
-              <p>PR 说明　{preview.pr.body}</p>
-              <p>
-                投稿路径　<code>{preview.pr.path}</code>
-              </p>
-            </div>
+            <p>
+              PR 标题　{preview.pr.title}
+              <br />
+              PR 说明　{preview.pr.body}
+              <br />
+              投稿路径　{preview.pr.path}
+            </p>
           )}
-          <p className="meta">
-            {preview.changes?.some((c) => c.before !== null || !!c.localBefore)
-              ? '请核对各文件的原文与修订。'
-              : preview.files
-                ? '以下文件将一起提交到 GitHub。'
-                : '以下为将提交到 GitHub 的完整 Markdown 正文。'}
-          </p>
-          <pre className="preview-body" data-testid="preview-body">
-            {preview.changes?.length &&
-            (preview.changes.length > 1 ||
-              preview.changes[0].before !== null ||
-              !!preview.changes[0].localBefore)
-              ? preview.changes
-                  .map(
-                    (c) =>
-                      c.path +
-                      '\n' +
-                      c.reason +
-                      '\n修改前\n' +
-                      (c.before ?? '（尚未归档）') +
-                      (c.localBefore ? '\n本地原稿\n' + c.localBefore : '') +
-                      '\n修改后\n' +
-                      (c.after ?? '（撤回）'),
-                  )
-                  .join('\n\n')
-              : preview.files
-                ? preview.files
-                    .map((f) => f.path + '  (' + f.size + ' B)\n' + (f.text ?? 'SHA-256  ' + f.hash))
-                    .join('\n\n')
-                : preview.body}
-          </pre>
+          <SharePreview {...preview} />
+          {preview.changes?.map((c) => (
+            <details key={c.path}>
+              <summary>
+                {c.path} · {c.reason}
+              </summary>
+              <pre>
+                修改前{'\n'}
+                {c.before ?? '（尚未归档）'}
+                {c.localBefore && '\n本地原稿\n' + c.localBefore}
+                {'\n修改后\n'}
+                {c.after ?? '（撤回）'}
+              </pre>
+            </details>
+          ))}
         </Modal>
       )}
     </section>

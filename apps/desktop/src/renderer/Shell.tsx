@@ -4,6 +4,7 @@ import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
 import { DesktopUpdater } from './DesktopUpdater';
 import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
+import { useChatSession } from './useChatSession';
 import { Icon } from './Icon';
 import { useSelectionMarker } from './useSelectionMarker';
 import { ProjectSwitcher } from './ProjectSwitcher';
@@ -68,6 +69,14 @@ function useAutomationStatus(home: Workspace) {
 
 export function Shell() {
   const home = useLoaderData() as Workspace;
+  const project = home.project;
+  return (
+    <WorkbenchShell key={JSON.stringify([project?.repo, project?.projectId, project?.dir])} home={home} />
+  );
+}
+
+function WorkbenchShell({ home }: { home: Workspace }) {
+  const chat = useChatSession();
   const automation = useAutomationStatus(home);
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -78,7 +87,6 @@ export function Shell() {
   const [working, setWorking] = useState(false);
   const [closing, setClosing] = useState(false);
   const locked = useRef(false);
-  const initialQuestion = useRef<{ dir?: string; question: string } | null>(null);
   const reader = useRef({ article: '', expanded: new Map<string, boolean>() });
   const save = useRef<(() => Promise<void>) | null>(null);
   const [error, setError] = useState('');
@@ -216,7 +224,7 @@ export function Shell() {
   return (
     <WorkbenchContext.Provider
       value={{
-        initialQuestion,
+        chat,
         home,
         shares,
         desktopUpdate,

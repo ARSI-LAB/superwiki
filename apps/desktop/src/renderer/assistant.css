@@ -54,6 +54,10 @@
   scrollbar-gutter: stable;
   overflow-wrap: anywhere;
 }
+.assistant-feedback:has(> .assistant-notice:empty) {
+  position: absolute;
+  block-size: 0;
+}
 .assistant-feedback .message {
   margin: 0;
 }

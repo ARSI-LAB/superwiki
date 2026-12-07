@@ -61,14 +61,15 @@ team-wiki/
 客户端读取默认分支，在根目录的一级目录中查找普通文件 `PROJECT.md`。目录名是稳定标识，使用 1 至 42 个小写英文字母、数字、短横线或下划线，以字母或数字开头。`templates` 和 Windows 保留设备名不能用作标识。一级标题用作显示名，改标题可以保留绑定。README.md 的导航链接方便人工阅读，选择器直接读取 Git 提交。
 
 ```shell
-superwiki wiki init acme/team-wiki --project-id storefront --title 商城
+superwiki wiki init acme/team-wiki
+superwiki wiki add-project acme/team-wiki --project-id storefront --title 商城
 superwiki wiki add-project acme/team-wiki --project-id merchant-console --title 商家后台
 superwiki wiki projects acme/team-wiki
 superwiki project join acme/team-wiki --project-id storefront
 superwiki project status --json
 ```
 
-初始化空 Wiki 时同时创建首个项目。添加项目会在默认分支创建项目骨架，并创建对应的 GitHub 提问表单和项目标签。在 GitHub 新建 Issue 时选择「团队提问 · storefront」，表单会自动带上 `bounty` 和 `project:storefront`。手工添加项目时可复制现有项目的目录结构，修改首页，创建对应的项目标签，并复制提问表单、改为该项目的名称和标签。桌面接入时选择本地目录、团队 Wiki 和项目。重复执行 join 可以切换同一 Wiki 内的项目。
+仓库为空、缺少根目录 `format.md`，或空知识库缺少成员模板时，可以在桌面连接页点「初始化知识库」，或运行 `superwiki wiki init`。初始化会在默认分支补齐全库公共文件，保留已有的 README、项目内容和提交历史。文件与目录同名等路径冲突会显示具体位置，可处理后重试。初始化完成后，知识库可以保持零个项目。准备好时，在桌面点「添加项目」或运行 `superwiki wiki add-project`。每次添加都会在默认分支创建项目骨架，并创建对应的 GitHub 提问表单和项目标签。在 GitHub 新建 Issue 时选择「团队提问 · storefront」，表单会自动带上 `bounty` 和 `project:storefront`。手工添加项目时可复制现有项目的目录结构，修改首页，创建对应的项目标签，并复制提问表单、改为该项目的名称和标签。桌面接入时选择本地目录、团队 Wiki 和项目。重复执行 join 可以切换同一 Wiki 内的项目。
 
 手工建库时，在仓库根目录放置 `format.md` 和 `templates/member/index.md`。后者是首次接入成员的个人首页模板，`{{login}}` 会替换成其 GitHub 登录名。每个项目都需要自己的 `PROJECT.md`。项目改名时修改其中的一级标题即可，目录改名会改变项目标识，原绑定需要重新选择。
 
