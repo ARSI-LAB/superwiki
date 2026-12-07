@@ -123,6 +123,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       await storeJson(dir.status, status);
     }
     let firstPass = true;
+    let nextConflictCheck = 0;
     do {
       const errors: string[] = [];
       scanRequested = false;
@@ -204,10 +205,15 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       }
       const hadItems = items.pending;
       const itemErrors = await items.drain(status, () => stopped);
+      const pendingConflicts = (
+        await readJson<{ open?: boolean }>(join(dir.root, 'experience-conflicts.json'))
+      )?.open;
       if (
-        (tasks.includes('submission') || hadItems) &&
-        (await readJson<{ open?: boolean }>(join(dir.root, 'experience-conflicts.json')))?.open
+        tasks.includes('dreaming') ||
+        (pendingConflicts &&
+          (hadItems || tasks.includes('submission') || (!opts.once && now >= nextConflictCheck)))
       ) {
+        nextConflictCheck = Date.now() + 60_000;
         try {
           await reviewExperienceConflicts(repo, opts);
         } catch (error) {
@@ -246,7 +252,10 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       // A webhook can arrive during the status write or while this process is idle.
       if (!items.pending && !manual.size && !reviewEvent && !scanRequested && !stopped)
         await new Promise<void>((resolve) => {
-          const deadline = Math.min(...kinds.filter((kind) => enabled[kind]).map((kind) => next[kind]));
+          const deadline = Math.min(
+            pendingConflicts ? nextConflictCheck : Infinity,
+            ...kinds.filter((kind) => enabled[kind]).map((kind) => next[kind]),
+          );
           const timer = Number.isFinite(deadline)
             ? setTimeout(resolve, Math.min(60_000, Math.max(5, deadline - Date.now())))
             : undefined;

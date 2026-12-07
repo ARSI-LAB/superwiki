@@ -33,6 +33,7 @@ export async function runCodex<T>(
   properties: Record<string, unknown>,
   context: unknown,
   tools?: AgentTools,
+  options?: { timeout: number },
 ): Promise<T> {
   // Each invocation gets its own tools.
   const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));
@@ -68,6 +69,9 @@ export async function runCodex<T>(
       'web_search="disabled"',
       '-c',
       'project_doc_max_bytes=0',
+      ...(options
+        ? ['--disable', 'hooks', '--disable', 'plugins', '--enable', 'skip_host_skill_discovery']
+        : []),
       ...(endpoint?.args ?? []),
       '--output-schema',
       schema,
@@ -82,7 +86,7 @@ export async function runCodex<T>(
         [...prefix, ...args],
         {
           cwd,
-          timeout: 240000,
+          timeout: options?.timeout ?? 240000,
           maxBuffer: 8 * 1024 * 1024,
           windowsHide: true,
           env: {

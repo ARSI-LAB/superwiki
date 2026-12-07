@@ -1,23 +1,48 @@
-import { rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { commitGitTree, git, locked } from '@superwiki/core';
+import { commitGitTree, git, locked, writeGitTree } from '@superwiki/core';
 import type { Host } from './github.js';
 import { checkout } from './repository.js';
 import { digest, readJson, storeJson } from './state.js';
-import { runTeamAgent, withTeamCheckout, type TeamAgent } from './team-agent.js';
+import { withTeamCheckout, type TeamAgent } from './team-agent.js';
 import { bindDreamDirectories, dreamRepositories } from './dream-repositories.js';
 import { validateDreamTree } from './dream-edits.js';
 
+import { deliverQuestions, readDreamActions, retainTeamCases, type DreamQuestion } from './dream-actions.js';
+import { dreamDiscussions, dreamingInstructions, materialDiff, strategyVersion } from './dream-material.js';
+import { checkNewEntrypoints } from './dream-navigation.js';
+import { runDreamAgent } from './dream-workspace.js';
+import { reconcileConflicts } from './experience-conflicts.js';
+
 export interface DreamReport {
+  questions?: string[];
+  conflicts?: string[];
   commit: string;
   discussionVersion: string;
   summary: string;
 }
 interface Checkpoint extends DreamReport {
   completed: true;
+  strategy?: string;
   issues: Record<number, string>;
 }
-type DreamHost = Pick<Host, 'meta' | 'login' | 'teamIssues'>;
+interface Pending {
+  base: string;
+  report: Checkpoint;
+  questions?: DreamQuestion[];
+  cases?: string[];
+}
+type DreamHost = Pick<Host, 'meta' | 'login' | 'teamIssues' | 'comments' | 'createQuestion'>;
+function publicReport(saved: DreamReport): DreamReport {
+  const { commit, discussionVersion, summary, questions, conflicts } = saved;
+  return {
+    commit,
+    discussionVersion,
+    summary,
+    ...(questions?.length ? { questions } : {}),
+    ...(conflicts?.length ? { conflicts } : {}),
+  };
+}
 
 async function includesCommit(dir: string, commit: string, base: string) {
   // A saved checkpoint may belong to history that has since been replaced.
@@ -65,11 +90,23 @@ async function stageWiki(mirror: string, dir: string, base: string, projectId: s
 export async function readDreamReport(root: string): Promise<DreamReport | undefined> {
   const saved = await readJson<DreamReport>(join(root, 'dreaming.json'));
   if (saved?.commit && typeof saved.summary === 'string') {
-    const { commit, discussionVersion, summary } = saved;
-    return { commit, discussionVersion, summary };
+    return publicReport(saved);
   }
 }
-export const askDreaming: TeamAgent = (dir, task) => runTeamAgent('superwiki-dreaming', dir, task);
+
+export const askDreaming: TeamAgent = async (dir, task) => {
+  const { materials } = await materialDiff(
+    dir,
+    task.repo,
+    task.projectId,
+    task.base,
+    task.previousCommit,
+    [],
+    [],
+    !!task.manual,
+  );
+  return runDreamAgent(dir, task, materials);
+};
 
 export function dream(
   repo: string,
@@ -77,7 +114,7 @@ export function dream(
   root: string,
   host: DreamHost,
   manual: boolean,
-  act = askDreaming,
+  act?: TeamAgent,
 ) {
   return locked(join(root, 'dreaming.lock'), async (): Promise<DreamReport> => {
     const mirror = join(root, 'dreaming-git'),
@@ -94,56 +131,123 @@ export function dream(
         meta.clone_url,
         commit + ':' + ref,
       ]);
-    const interrupted = await readJson<{ base: string; report: Checkpoint }>(pending);
+    async function finish(item: Pending, current: string) {
+      const questions = await deliverQuestions(host, projectId, item.questions ?? []);
+      if (questions.length) item.report.questions = questions;
+      if (item.cases?.length) {
+        await storeJson(join(root, 'experience-conflicts.json'), { repo, open: true });
+        const resolved = await reconcileConflicts(
+          repo,
+          projectId,
+          mirror,
+          current,
+          meta,
+          undefined,
+          new Set(item.cases),
+        );
+        item.report.conflicts = resolved.map((r) => r.url);
+      }
+      await storeJson(done, item.report);
+      await rm(pending, { force: true });
+    }
+    const interrupted = await readJson<Pending>(pending);
     if (interrupted) {
-      // Reconcile a lost push acknowledgement before processing fresh inputs.
-      if (base === interrupted.base) {
+      if (base === interrupted.base && base !== interrupted.report.commit) {
         await push(interrupted.report.commit);
         base = interrupted.report.commit;
       }
-      if (await includesCommit(mirror, interrupted.report.commit, base))
-        await storeJson(done, interrupted.report);
-      await rm(pending);
+      if (await includesCommit(mirror, interrupted.report.commit, base)) await finish(interrupted, base);
+      else await rm(pending, { force: true });
     }
     const saved = await readJson<Checkpoint>(done);
-    const previous = saved?.completed ? saved : undefined;
-    const issues = Object.fromEntries(
-      (await host.teamIssues()).map((i) => [
-        i.number,
-        digest([i.title, i.body, i.state, i.updated_at, i.comments]),
-      ]),
-    );
+    const instructions = await dreamingInstructions();
+    const strategy = await strategyVersion(mirror, base, projectId, instructions);
+    const discussions = await dreamDiscussions(host);
+    const issues = Object.fromEntries(discussions.map((d) => [d.number, digest(d)]));
     const discussionVersion = digest(issues);
-    const changed = Object.keys(issues)
-      .map(Number)
-      .filter((n) => previous?.issues?.[n] !== issues[n]);
     const prior =
-      previous?.commit &&
-      /^[a-f0-9]{40,64}$/.test(previous.commit) &&
-      (await includesCommit(mirror, previous.commit, base))
-        ? previous.commit
+      saved?.completed &&
+      saved.strategy === strategy &&
+      /^[a-f0-9]{40,64}$/.test(saved.commit) &&
+      (await includesCommit(mirror, saved.commit, base))
+        ? saved.commit
         : undefined;
-    if (!manual && prior && previous?.discussionVersion === discussionVersion) {
-      const changedPaths =
-        base !== prior &&
-        (await git(mirror, ['diff', '--name-only', '-z', prior, base, '--', projectId, 'format.md']));
-      if (!changedPaths) return { commit: base, discussionVersion, summary: previous.summary };
-    }
+    const changed = [...new Set([...Object.keys(issues), ...Object.keys(saved?.issues ?? {})])]
+      .map(Number)
+      .filter((n) => !prior || saved?.issues[n] !== issues[n]);
+    const { materials, changes } = await materialDiff(
+      mirror,
+      repo,
+      projectId,
+      base,
+      prior,
+      discussions,
+      changed,
+      manual,
+    );
+    if (!manual && prior && saved && !changes.length && !changed.length)
+      return publicReport({ ...saved, commit: base });
+    const links = new Set(discussions.flatMap((d) => [d.url, ...d.replies.map((r) => r.url)]));
+    const auditDir = join(root, 'dreaming-runs');
+    await mkdir(auditDir, { recursive: true });
+    const audit = await mkdtemp(join(auditDir, 'run-'));
+    const diff = materials.get('team_experience_diff.md')!;
+    await writeFile(join(audit, 'team_experience_diff.md'), diff);
     return withTeamCheckout(mirror, base, projectId, async (dir) => {
+      await writeFile(join(dir, 'team_experience_diff.md'), diff);
       const repositories = await dreamRepositories(mirror, base, projectId);
-      const summary = await act(dir, {
-        codeRepositories: repositories.origins,
+      const task = {
         repo,
         projectId,
         base,
         previousCommit: prior,
         issues: changed,
         manual,
-      });
-      // Stage from the working files with the publisher's own index and Git configuration.
-      const staged = await stageWiki(mirror, dir, base, projectId);
-      const tree = await bindDreamDirectories(mirror, base, staged, repo, repositories);
-      await validateDreamTree(mirror, base, tree, repo, projectId);
+        codeRepositories: repositories.origins,
+      };
+      await storeJson(join(audit, 'input.json'), task);
+      async function inspectEdits() {
+        const staged = await stageWiki(mirror, dir, base, projectId);
+        let official = await bindDreamDirectories(mirror, base, staged, repo, repositories);
+        const actions = await readDreamActions(dir, projectId, repo, base, links);
+        const held = [...new Set(actions.cases.flatMap((c) => c.targets))];
+        const restore = [];
+        for (const path of held) {
+          if (!(await git(mirror, ['diff', '--name-only', base, official, '--', path]))) continue;
+          const row = await git(mirror, ['ls-tree', base, '--', path]);
+          if (row) {
+            const [mode, , oid] = row.split('\t')[0]!.split(' ');
+            restore.push({ path, mode: mode!, oid: oid! });
+          } else restore.push({ path, remove: true as const });
+        }
+        if (restore.length) official = await writeGitTree(mirror, official, restore);
+        await validateDreamTree(
+          mirror,
+          base,
+          official,
+          repo,
+          projectId,
+          links,
+          new Set(changes.filter((c) => !c.status.startsWith('A')).flatMap((c) => c.paths)),
+        );
+        await checkNewEntrypoints(mirror, base, official, projectId);
+        return { official, actions };
+      }
+      const summary = act
+        ? await act(dir, task)
+        : await runDreamAgent(dir, task, materials, audit, async () => {
+            const { official, actions } = await inspectEdits();
+            return {
+              files: await git(mirror, ['diff', '--name-only', base, official]),
+              questions: actions.questions.map((q) => q.title),
+              conflicts: actions.cases.map((c) => c.question),
+            };
+          });
+      const latest = await checkout(mirror, meta, projectId);
+      if (latest !== base) throw Error('默认分支已更新，下轮从新提交重新整理。');
+      const { official, actions } = await inspectEdits();
+      const caseEdits = await retainTeamCases(mirror, projectId, base, official, actions.cases);
+      const tree = caseEdits.length ? await writeGitTree(mirror, official, caseEdits) : official;
       const commit =
         tree === (await git(mirror, ['rev-parse', base + '^{tree}']))
           ? base
@@ -153,17 +257,30 @@ export function dream(
               title: 'Dreaming：整理团队 Wiki',
               login: await host.login(),
             });
-      const latest = await checkout(mirror, meta, projectId);
-      if (latest !== base) throw Error('默认分支已更新，下轮从新提交重新整理。');
-      const report: Checkpoint = { commit, summary, discussionVersion, issues, completed: true };
-      if (commit !== base) {
-        await git(mirror, ['update-ref', 'refs/superwiki/dreaming-prepared', commit]);
-        await storeJson(pending, { base, report });
-        await push(commit);
-      }
-      await storeJson(done, report);
-      if (commit !== base) await rm(pending);
-      return { commit, summary, discussionVersion };
+      const report: Checkpoint = { commit, summary, discussionVersion, strategy, issues, completed: true };
+      const receipt: Pending = {
+        base,
+        report,
+        questions: actions.questions,
+        cases: actions.cases.map((c) => c.id),
+      };
+      await writeFile(
+        join(audit, 'knowledge.diff'),
+        await git(mirror, ['-c', 'core.quotePath=false', 'diff', base, official]),
+      );
+      await storeJson(join(audit, 'result.json'), {
+        base,
+        commit,
+        summary,
+        strategy,
+        questions: actions.questions,
+        cases: actions.cases,
+      });
+      if (commit !== base) await git(mirror, ['update-ref', 'refs/superwiki/dreaming-prepared', commit]);
+      await storeJson(pending, receipt);
+      if (commit !== base) await push(commit);
+      await finish(receipt, commit);
+      return publicReport(report);
     });
   });
 }
