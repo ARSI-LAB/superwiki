@@ -1,11 +1,11 @@
 // Apply before truncation so cutting a credential cannot leave a readable fragment.
-const privateText = [
+const secrets = [
   /-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi,
   /\b(?:sk-(?:proj-|admin-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
   /\b(?:bearer|basic)[ \t]+[A-Za-z0-9+/_.=-]{5,}/gi,
-  /(?:--(?:api[-_]?key|token|password|secret)(?:=|\s+))(?:["'][^"'\r\n]*["']|[^\s;&]+)/gi,
-  /(?:[\w.-]*[_-])?(?:api[_-]?key|access[_-]?key|access[_-]?token|token|password|passwd|secret|authorization|cookie)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}]+)/gi,
+];
+const privateText = [
   /(?:密码|口令|密钥)\s*(?:是|为|[：:=])\s*[^\s，。；、]+/g,
   /[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,
   /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,
@@ -14,7 +14,23 @@ const privateText = [
   /(?:file:\/\/|\b[A-Za-z]:[\\/]|\\\\[\w.?-]+\\|~[\\/]|\/(?:Users|home|root|mnt|private|tmp)\/)[^\s"'<>|\x60)\]]*/gi,
   /data:(?:image|audio|application)\/[^\s,]+,[A-Za-z0-9+/=\r\n]+/gi,
 ];
-export function redact(text: string) {
+const credentialName =
+  /(?:[\w.-]*[_-])?(?:api[_-]?key|access[_-]?key|access[_-]?token|token|password|passwd|secret|authorization|cookie)/;
+const assignment = credentialName.source + /["']?\s*[:=]\s*/.source;
+const originalAssignment = new RegExp(assignment + /(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}]+)/.source, 'gi');
+// HTTP headers can hold several credentials in a single quoted shell argument.
+const quotedHeader =
+  /(["'])((?:(?:proxy-)?authorization|(?:set-)?cookie):[ \t]*)(?:\\[^\r\n]|(?!\1)[^\r\n\\])*\1/gi;
+const shellValue = /(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|<>])+|"[^"]*$|'[^']*$/;
+const fieldValue =
+  /(?:bearer|basic)[ \t]+[^\s,;}"'&|<>]+|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\[\s\S]|[^\s,;}"'\\&|<>])+/;
+const loggedCredentials = [
+  ['--' + credentialName.source + /(?:=|[ \t]+)/.source, shellValue.source],
+  ['\\b' + credentialName.source + '=', shellValue.source],
+  [assignment, fieldValue.source],
+].map(([label, value]) => new RegExp('(' + label + ')(' + value + ')', 'gi'));
+
+export function redact(text: string, { keepCredentialNames = false } = {}) {
   let safe = text.replace(/\b(https?|ssh):\/\/[^\s"'<>|\x60)\]]+/gi, (value) => {
     const url = URL.parse(value);
     if (!url) return '[redacted]';
@@ -28,6 +44,22 @@ export function redact(text: string) {
     if (!safeAnchor) url.hash = '';
     return url.href;
   });
+  for (const pattern of secrets) safe = safe.replace(pattern, '[redacted]');
+  if (keepCredentialNames) {
+    safe = safe.replace(quotedHeader, '$1$2[redacted]$1');
+    for (const pattern of loggedCredentials)
+      safe = safe.replace(pattern, (_match, name: string, value: string) => {
+        const quote = /^["']/.test(value) && value.at(-1) === value[0] ? value[0] : '';
+        return name + quote + '[redacted]' + quote;
+      });
+  } else {
+    safe = safe
+      .replace(
+        /(?:--(?:api[-_]?key|token|password|secret)(?:=|\s+))(?:["'][^"'\r\n]*["']|[^\s;&]+)/gi,
+        '[redacted]',
+      )
+      .replace(originalAssignment, '[redacted]');
+  }
   for (const pattern of privateText) safe = safe.replace(pattern, '[redacted]');
   return safe.replace(/\0/g, '');
 }

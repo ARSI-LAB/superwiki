@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { assetsRoot } from '@superwiki/core';
 import { personalRuntime } from './personal-runtime.js';
 import { collectorProvider } from './model.js';
-import { redact } from './privacy.js';
+import { managerLog } from './personal-log.js';
 
 export async function editInbox(workspace: string, signal?: AbortSignal) {
   const runtime = await personalRuntime(workspace, signal);
   const { file, prefix } = runtime;
   const { url, model, key } = collectorProvider();
+  const log = managerLog(workspace, runtime.workspace, key);
   const prompt = await readFile(join(assetsRoot(), 'collector', 'personal-experience-manager.md'), 'utf8');
   const quote = JSON.stringify;
   const paths = [
@@ -96,15 +97,14 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
       },
       (err, out, stderr) => {
         if (err) {
-          const detail = (
+          const detail =
             out
               .split('\n')
               .filter((l) => l.includes('"error"'))
               .slice(-1)[0] ||
             stderr.trim().split('\n').at(-1) ||
-            err.message
-          ).replaceAll(key, '[redacted]');
-          reject(Error('个人经验整合未完成，材料已保留，可重试。' + redact(detail).slice(0, 600)));
+            err.message;
+          reject(Error('个人经验整合未完成，材料已保留，可重试。' + log.text(detail).slice(0, 600)));
           return;
         }
         resolve(out);
@@ -123,15 +123,12 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
     if (event.type === 'turn.completed') completed = true;
     if (event.type !== 'item.completed' || !item) continue;
     if (item.type === 'command_execution' && item.exit_code !== 0)
-      lastFailure = redact(String(item.aggregated_output ?? '').replaceAll(key, '[redacted]')).slice(-460);
-    if (item.type === 'agent_message')
-      summary = redact(String(item.text).replaceAll(key, '[redacted]')).slice(0, 4000);
+      lastFailure = log.text(String(item.aggregated_output ?? '')).slice(-460);
+    if (item.type === 'agent_message') summary = log.text(String(item.text)).slice(0, 4000);
     if (item.type === 'command_execution' && item.exit_code === 0)
-      operations.push(redact(String(item.command).replaceAll(workspace, '.')).slice(0, 1800));
+      operations.push(log.command(String(item.command)).slice(0, 1800));
     if (item.type === 'file_change' && item.status !== 'failed')
-      operations.push(
-        ...(item.changes ?? []).map((c: { path: string }) => redact(c.path.replaceAll(workspace, '.'))),
-      );
+      operations.push(...(item.changes ?? []).map(log.file));
   }
   if (!completed || !summary || !operations.length)
     throw Error('模型未完成文件工具调查，已保留会话经验，可重试。' + (lastFailure || summary).slice(0, 460));
