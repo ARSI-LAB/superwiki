@@ -17,7 +17,7 @@ export interface ShareStatus {
   title: string;
   progress: string;
   notificationExpired?: boolean;
-  result?: { url: string; number: number };
+  result?: { url: string; number: number; kind?: 'issue' };
   error?: string;
 }
 export type ProjectInfo = Awaited<ReturnType<typeof core.getProject>>;

@@ -210,7 +210,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
 
   // 分享后，新证据补回同一份已归档的成员经验。
   const commit = 'a'.repeat(40),
-    archived = 'storefront/members/inbox/member/' + path.basename(supplement.draftPath);
+    archived = 'storefront/members/member/' + path.basename(supplement.draftPath);
   const archive = path.join(state, 'cache', commit, archived);
   await mkdir(path.dirname(archive), { recursive: true });
   await writeFile(archive, generated);

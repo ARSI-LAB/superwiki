@@ -8,7 +8,8 @@ import { useWorkbench } from './workbench';
 
 function label(share: ShareStatus) {
   if (share.error) return '分享失败';
-  if (share.result) return '已提交 PR #' + share.result.number;
+  if (share.result)
+    return (share.result.kind === 'issue' ? '已提交 Issue #' : '已提交 PR #') + share.result.number;
   return share.progress + '…';
 }
 
@@ -65,8 +66,12 @@ export function ShareIndicator() {
               </p>
             )}
             <div className="actions">
-              {share.result && <External url={share.result.url}>打开分享 PR</External>}
               {share.result && (
+                <External url={share.result.url}>
+                  {share.result.kind === 'issue' ? '打开争议 Issue' : '打开分享 PR'}
+                </External>
+              )}
+              {share.result && share.result.kind !== 'issue' && (
                 <Button
                   action={() => {
                     panel.current?.hidePopover();

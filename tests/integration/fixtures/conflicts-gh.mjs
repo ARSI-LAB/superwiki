@@ -4,7 +4,10 @@ const [command, action, ...args] = process.argv.slice(2),
   file = process.env.GH_STATE,
   state = JSON.parse(readFileSync(file));
 const emit = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
-if (command === 'pr' && action === 'list') {
+if (command === 'issue' && action === 'close') {
+  state.issue.state = 'closed';
+  emit('ok');
+} else if (command === 'pr' && action === 'list') {
   if (state.pr)
     state.pr.headRefOid = execFileSync('git', ['rev-parse', 'refs/heads/' + state.pr.headRefName], {
       cwd: process.env.GH_BARE,
@@ -28,13 +31,36 @@ if (command === 'pr' && action === 'list') {
   emit('ok');
 } else if (command === 'api' && action === 'user') emit('curator-test');
 else if (command === 'api' && action === '--paginate')
-  emit([args.some((s) => s.includes('/issues/1/comments')) ? state.comments : []]);
+  emit([
+    args.some((s) => s.includes('/issues?'))
+      ? state.issue && (!args.some((s) => s.endsWith('state=open')) || state.issue.state === 'open')
+        ? [state.issue]
+        : []
+      : args.some((s) => /\/issues\/\d+\/comments/.test(s))
+        ? state.comments
+        : [],
+  ]);
 else if (command === 'api' && action.includes('/collaborators/'))
   emit({ permission: action.includes('/maintainer/') ? 'admin' : 'read' });
 else if (command === 'api' && action === '--method' && args.includes('POST')) {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
-  const { body } = JSON.parse(Buffer.concat(chunks));
+  const { body, title } = JSON.parse(Buffer.concat(chunks));
+  if (title) {
+    if (state.issue) throw Error('duplicate Issue');
+    state.issue = {
+      number: 7,
+      html_url: 'https://github.com/example/wiki/issues/7',
+      body,
+      title,
+      state: 'open',
+      labels: [{ name: 'project:storefront' }],
+      user: { login: state.author ?? 'curator-test' },
+    };
+    emit(state.issue);
+    writeFileSync(file, JSON.stringify(state));
+    process.exit(0);
+  }
   const c = {
     id: 1000 + state.comments.length,
     body,

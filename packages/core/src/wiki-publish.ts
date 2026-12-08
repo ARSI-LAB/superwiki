@@ -159,7 +159,7 @@ export async function publishWikiRevision(
   const headOid = options.inbox ? expectedHead : undefined;
   if (options.inbox) {
     const receipt = JSON.parse(
-      await github(revision.repo, ['pr', 'view', prNumber, '--json', 'state,headRefOid,headRefName']),
+      await github(revision.repo, ['pr', 'view', prNumber, '--json', 'state,headRefOid,headRefName,body']),
     );
     if (
       !headOid ||
@@ -168,6 +168,22 @@ export async function publishWikiRevision(
       !['OPEN', 'MERGED'].includes(receipt.state)
     )
       throw Error('投稿回执与确认的文件差异不一致，请重新预览。');
+    if (receipt.state === 'OPEN' && receipt.body !== options.description)
+      await github(
+        revision.repo,
+        [
+          'api',
+          '--method',
+          'PATCH',
+          'repos/' + revision.repo + '/pulls/' + prNumber,
+          '--input',
+          '-',
+          '--silent',
+        ],
+        {
+          input: Buffer.from(JSON.stringify({ body: options.description })),
+        },
+      );
   }
   return { url, branch, base: revision.base, tree: revision.tree, headOid };
 }

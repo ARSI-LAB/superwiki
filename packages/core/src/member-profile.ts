@@ -11,7 +11,7 @@ import {
   writeNewFile,
   type Project,
 } from './local.js';
-import { isMemberInbox, validWikiSegment } from './wiki-format.js';
+import { validWikiSegment } from './wiki-format.js';
 import { writeGitTree } from './git-tree.js';
 import { publishWikiRevision } from './wiki-publish.js';
 
@@ -19,8 +19,18 @@ interface MemberState {
   base: string;
   published?: { oid: string; receipt: Awaited<ReturnType<typeof publishWikiRevision>> };
 }
-function profileFolder(login: string) {
-  return login === 'inbox' ? '@inbox' : login;
+async function profileFolder(dir: string, commit: string, project: string, login: string) {
+  if (login === 'inbox') {
+    const prefix = project + '/members/';
+    if (await git(dir, ['ls-tree', commit, '--', prefix + '@inbox/index.md'])) return '@inbox';
+    const previous = await git(dir, ['ls-tree', commit, '--', prefix + 'inbox/index.md']);
+    if (
+      previous &&
+      (await git(dir, ['show', commit + ':' + prefix + 'inbox/index.md'])).startsWith('# 成员投稿')
+    )
+      return '@inbox';
+  }
+  return login;
 }
 const template = 'templates/member';
 
@@ -29,7 +39,7 @@ export async function prepareMember(p: Project, login: string, commit: string) {
   const memberDir = await local(p, 'members', login);
   const stateFile = await local(p, 'state/members', login + '.json');
   const previous = await readJson<MemberState>(stateFile);
-  const official = p.projectId + '/members/' + profileFolder(login);
+  const official = p.projectId + '/members/' + (await profileFolder(dir, commit, p.projectId, login));
   const existing = await git(dir, ['ls-tree', commit, '--', official + '/index.md']);
   let profile: Buffer | undefined;
   async function seed(path: string, bytes: Buffer, mode = 0o644) {
@@ -43,8 +53,8 @@ export async function prepareMember(p: Project, login: string, commit: string) {
     for (const entry of entries) {
       const tab = entry.indexOf('\t');
       const path = entry.slice(tab + 1);
-      if (isMemberInbox(path)) continue;
       const name = path.slice(source.length + 1);
+      if (source === official && (name.includes('/') || !name.endsWith('.md'))) continue;
       const [mode, type, oid] = entry.slice(0, tab).split(' ');
       if (
         !path.startsWith(source + '/') ||
@@ -83,7 +93,8 @@ export async function shareProfile(projectDir: string) {
     const text = await readFile(await local(p, 'members', login, 'index.md'));
     if (!text.toString('utf8').trim()) throw Error('请先填写个人首页。');
     const dir = await local(p, 'wiki-git');
-    const path = p.projectId + '/members/' + profileFolder(login);
+    const folder = await profileFolder(dir, state.base, p.projectId, login);
+    const path = p.projectId + '/members/' + folder;
     const oid = await git(dir, ['hash-object', '--stdin'], { input: text });
     if (state.published?.oid === oid) return state.published.receipt;
     let base = state.base;
@@ -108,12 +119,10 @@ export async function shareProfile(projectDir: string) {
     const index = indexItem
       ? (await gitBytes(dir, ['show', base + ':' + indexPath])).toString('utf8')
       : '# Members\n';
-    const link = profileFolder(login) + '/index.md';
+    const link = folder + '/index.md';
     const files = new Map([[path + '/index.md', text]]);
     if (!index.includes('](' + link + ')'))
       files.set(indexPath, Buffer.from(index.trimEnd() + '\n\n- [@' + login + '](' + link + ')\n'));
-    if (!(await git(dir, ['ls-tree', base, '--', p.projectId + '/members/inbox/' + login + '/.gitkeep'])))
-      files.set(p.projectId + '/members/inbox/' + login + '/.gitkeep', Buffer.alloc(0));
 
     const tree = await writeGitTree(
       dir,

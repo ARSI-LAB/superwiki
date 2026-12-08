@@ -145,7 +145,7 @@ export async function dreamTools(dir: string, task: TeamTask, materials: Map<str
       },
     ),
     write_file: tool(
-      '写入正式知识，或登记由程序在校验后创建或续办的求证 Issue、裁决 PR。',
+      '写入正式知识，或登记由程序在校验后创建或续办的求证或裁决 Issue。',
       {
         path: '正式文件完整路径，或 questions/<主题>.md、conflicts/<主题>.md。待办主题用小写字母、数字和连字符，同一问题沿用原路径。',
         body: '完整 Markdown。待办以一级标题写明问题。求证写明待补测的事实，附可核对的 Markdown 来源链接。裁决用二级标题「双方观察」「来源」「选项」「受影响页面」分别列清单。观察、不同来源链接和选项各至少两项，受影响页面每项只写项目内正式 Markdown 完整路径。',

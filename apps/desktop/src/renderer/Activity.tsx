@@ -11,11 +11,12 @@ import { Icon } from './Icon';
 import { useSelectionMarker } from './useSelectionMarker';
 
 type Activity = ActivitySnapshot['items'][number];
+const activityKinds = { submission: '分享 PR', bounty: '团队提问', conflict: '争议 Issue' };
 const filters = { all: '全部', authored: '我发起的', assigned: '分派给我' };
 const pages = {
   tasks: ['当前需要你回复、修改或验证的事项', '目前没有待办', '需要你处理的问题或分享会出现在这里。'],
   submissions: [
-    '你在当前知识库提交的 PR',
+    '你在当前项目分享的经验 PR 和争议 Issue',
     '暂无分享',
     '在「待分享」确认分享后，可以在这里查看审阅和合并进度。',
   ],
@@ -91,7 +92,7 @@ function ActivityDetail({
       close={close}
       actions={
         <>
-          {!submission && item.state !== 'closed' && (
+          {item.kind === 'bounty' && item.state !== 'closed' && (
             <div className="bounty-copy">
               <CopyPrompt
                 kind="secondary"
@@ -127,12 +128,12 @@ function ActivityDetail({
       }
     >
       <p className="meta">
-        {submission ? '分享 PR' : '团队提问'} #{item.number}
+        {activityKinds[item.kind]} #{item.number}
         {item.author && '　@' + item.author}
       </p>
       <ActivityStatus state={item.state} />
       <p>{item.next}</p>
-      {!submission && item.authoredByMe && item.state !== 'closed' && (
+      {item.kind === 'bounty' && item.authoredByMe && item.state !== 'closed' && (
         <p className="meta">点「在 GitHub 中查看 Issue」，即可补充证据或回复同事。</p>
       )}
       {!!item.assignees?.length && <p>负责人　{item.assignees.join(', ')}</p>}
@@ -212,7 +213,7 @@ function ActivityPage({
 
   const items = (activity?.items ?? []).filter((item) => {
     if (view === 'tasks') return !!item.myAction;
-    if (view === 'submissions') return item.kind === 'submission';
+    if (view === 'submissions') return item.kind === 'submission' || item.kind === 'conflict';
     if (source !== 'personal') return true;
     return (
       item.kind === 'bounty' &&
@@ -325,7 +326,7 @@ function ActivityPage({
               <span>
                 <strong>{a.title}</strong>
                 <small>
-                  {a.kind === 'submission' ? '分享 PR' : '团队提问'} #{a.number}
+                  {activityKinds[a.kind]} #{a.number}
                   {a.author && '　@' + a.author}　{a.next}
                 </small>
               </span>

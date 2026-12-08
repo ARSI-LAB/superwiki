@@ -2,7 +2,7 @@ import { startTransition, useOptimistic, useState } from 'react';
 import { api, when } from './model';
 import { TaskPanel, ScheduleFields, WebhookSettings } from './TaskPanel';
 import { ReviewSkillRepository } from './ReviewSkillRepository';
-import { Button, TriggerModes } from './ui';
+import { Button, External, TriggerModes } from './ui';
 import { useWorkbench } from './workbench';
 import type { SaveSetting } from './useSettingsSave';
 
@@ -28,7 +28,7 @@ export function TeamTaskCard({
     submission: {
       title: '归档投稿',
       task: '归档',
-      detail: '将成员的记忆、手写经验和 Skill 归档到本人 inbox。',
+      detail: '将成员的记忆、手写经验和 Skill 归档到团队 Wiki 的本人成员目录。',
       run: '立即归档',
     },
     bounty: {
@@ -182,7 +182,21 @@ export function TeamTaskCard({
           }}
         />
       )}
-      {kind === 'dreaming' && status.dreaming && <p>{status.dreaming.summary}</p>}
+      {kind === 'dreaming' && status.dreaming && (
+        <>
+          <p>{status.dreaming.summary}</p>
+          {status.dreaming.conflicts?.map((url) => (
+            <External key={url} url={url}>
+              查看裁决 {url.includes('/pull/') ? 'PR' : 'Issue'} #{url.split('/').at(-1)}
+            </External>
+          ))}
+          {status.dreaming.questions?.map((url) => (
+            <External key={url} url={url}>
+              查看求证 Issue #{url.split('/').at(-1)}
+            </External>
+          ))}
+        </>
+      )}
       {skill && (
         <ReviewSkillRepository
           repo={repo}

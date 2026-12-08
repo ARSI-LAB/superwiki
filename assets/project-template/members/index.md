@@ -1,3 +1,5 @@
-# Members
+# 项目成员
 
-Link member profiles here, with their confirmed responsibilities and areas of expertise.
+每位成员使用自己的 GitHub 登录名作为目录名。成员首页位于 `<成员登录名>/index.md`，用于说明职责和擅长的领域。
+
+已分享的个人经验直接归档到 `<成员登录名>/<经验文件名>.md`。完整 Skill 保存在 `<成员登录名>/<Skill 名称>/SKILL.md`，附件与 Skill 一起归档。

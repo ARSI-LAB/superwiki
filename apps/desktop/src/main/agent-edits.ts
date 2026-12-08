@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
+import * as personal from '@superwiki/collector';
 import * as core from '@superwiki/core';
 import {
   askKnowledge,
@@ -63,17 +64,17 @@ export function agentEdits(session: WorkspaceSession) {
         inspect_draft: tool(
           '查看待分享草稿或完整 Skill 的正文、附件与发布版本。',
           { file: '草稿文件或标识' },
-          async ({ file }) => core.preview(dir, file),
+          async ({ file }) => personal.preview(dir, file),
         ),
         publish_draft: tool(
-          '按成员要求直接提交现有草稿或完整 Skill 的 PR。',
+          '按成员要求分享已预览的经验 PR 或争议 Issue。',
           { file: '草稿文件或标识', hash: 'inspect_draft 的版本' },
           async ({ file, hash }) => {
-            const selection = await core.preview(dir, file);
+            const selection = await personal.preview(dir, file);
             if (selection.repo !== repo || selection.hash !== hash)
               throw Error('待分享内容已变化，请重新查看。');
-            const { url } = await core.publish(selection);
-            operations.push({ title: '已提交分享 PR', url });
+            const { url, kind } = await personal.publish(selection);
+            operations.push({ title: kind === 'issue' ? '已创建争议 Issue' : '已提交分享 PR', url });
             return { url };
           },
           false,

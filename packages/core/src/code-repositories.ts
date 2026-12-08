@@ -8,7 +8,7 @@ import { projectId, validWikiSegment } from './wiki-format.js';
 
 export const projectsHome = () =>
   process.env.SUPERWIKI_PROJECTS_HOME || join(homedir(), '.superwiki', 'projects');
-export const repositoryIndex = (project: string) => projectId(project) + '/repos/index.md';
+export const repositoryIndex = (project: string) => projectId(project) + '/PROJECT.md';
 export interface CodeRepository {
   id: number;
   name: string;
@@ -57,7 +57,7 @@ function* proseLines(markdown: string) {
     else if (!/^(?: {4}|\t)/.test(line)) yield line;
   }
 }
-export function repositoryDirectories(markdown: string) {
+export function repositoryDirectories(markdown: string, legacy?: string) {
   const directories = new Map<number, string>();
   const used = new Set<string>();
   for (const line of proseLines(markdown)) {
@@ -68,28 +68,48 @@ export function repositoryDirectories(markdown: string) {
     const key = dir.normalize('NFC').toLowerCase();
     if (
       !Number.isSafeInteger(id) ||
-      !validWikiSegment(dir) ||
+      (dir !== '.' && !validWikiSegment(dir)) ||
       dir.includes('/') ||
       key === 'index.md' ||
       directories.has(id) ||
-      used.has(key)
+      (dir !== '.' && used.has(key))
     )
       throw Error('代码仓库索引中的 superwiki-project 仓库 ID 或目录无效或重复。');
     directories.set(id, dir);
     used.add(key);
   }
+  if (legacy) {
+    for (const [id, folder] of repositoryDirectories(legacy)) {
+      if (directories.has(id)) continue;
+      const key = folder.normalize('NFC').toLowerCase();
+      if (folder !== '.' && used.has(key)) throw Error('新旧代码仓库索引登记了重复的目录。');
+      directories.set(id, folder);
+      used.add(key);
+    }
+  }
   return directories;
+}
+export async function readRepositoryIndex(dir: string, commit: string, project: string) {
+  const indexPath = repositoryIndex(project);
+  const legacyPath = project + '/repos/index.md';
+  const entries = await git(dir, ['ls-tree', '-z', commit, '--', indexPath, legacyPath]);
+  const texts = new Map<string, string>();
+  for (const row of entries.split('\0').filter(Boolean)) {
+    const [info, path] = row.split('\t');
+    const blob = /^100(?:644|755) blob ([a-f\d]{40,64})$/.exec(info ?? '');
+    if (!blob || !path) throw Error('代码仓库索引必须是普通文件。');
+    texts.set(path, (await gitBytes(dir, ['cat-file', 'blob', blob[1]!])).toString());
+  }
+  const index = texts.get(indexPath) ?? '';
+  const legacy = texts.get(legacyPath);
+  return { indexPath, index, legacy, directories: repositoryDirectories(index, legacy) };
 }
 export async function boundRepositoryDirectories(p: Project) {
   const snap = await snapshotState(p);
   if (!snap || !(await maybeRead(await local(p, 'wiki-git', '.git', 'HEAD'))))
     return new Map<number, string>();
   const dir = await local(p, 'wiki-git');
-  const entry = await git(dir, ['ls-tree', snap.commit, '--', repositoryIndex(p.projectId)]);
-  if (!entry) return new Map<number, string>();
-  const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\t/.exec(entry);
-  if (!blob) throw Error('代码仓库索引必须是普通文件。');
-  return repositoryDirectories((await gitBytes(dir, ['cat-file', 'blob', blob[1]!])).toString());
+  return (await readRepositoryIndex(dir, snap.commit, p.projectId)).directories;
 }
 
 // A resolver is scoped to one join, collection or Dreaming run. Negative

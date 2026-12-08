@@ -20,27 +20,24 @@ team-wiki/
 │   │   ├── SKILL.md
 │   │   └── references/支付渠道.md
 │   ├── memory/支付渠道切换.md
-│   ├── curator/memory.md             商城的整理手册
 │   └── members/
 │       ├── index.md                  商城成员索引
 │       ├── alice/
 │       │   ├── index.md              Alice 在商城项目的职责
-│       │   └── 支付联调环境.md        已整理的个人经验
+│       │   ├── 支付联调环境.md        已整理的个人经验
+│       │   └── refund-timeout.md
 │       ├── bob/index.md
-│       └── inbox/
-│           ├── alice/refund-timeout.md
-│           └── bob/test-payments/SKILL.md
+│       └── bob/test-payments/SKILL.md
 └── merchant-console/
     ├── PROJECT.md                    一级标题为「商家后台」
     ├── rule/
     ├── workflow/商家入驻.md
     ├── skill/
     ├── memory/
-    ├── curator/memory.md
     └── members/
         ├── index.md
         ├── alice/index.md
-        └── inbox/alice/onboarding.md
+        └── alice/onboarding.md
 ```
 
 下面是一份 `storefront/PROJECT.md`。成员在桌面绑定时看到「商城」。已有项目同名时，选择器会附上目录名帮助区分。项目覆盖哪些代码仓、由谁维护，都可以在这里说明。
@@ -83,27 +80,27 @@ superwiki project status --json
 | workflow/ | 人执行的步骤、输入和完成条件 | 客服处理退款的流程 |
 | skill/ | Agent 可重复执行的领域做法 | 包含入口 SKILL.md、脚本和参考资料的支付排障包 |
 | memory/ | 项目经历、决策背景和有依据的观察 | 支付渠道切换的原因 |
-| members/账号/ | 个人职责、环境及正式整理的成员知识 | Alice 的沙箱联调配置 |
-| members/inbox/账号/ | 原始投稿，按项目和作者归档 | Alice 分享的一次超时排查 |
+| members/账号/ | 成员首页、归档的经验 Markdown 和完整 Skill | Alice 的 index.md 和 refund-timeout.md |
 
-Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwiki draft preview refund-timeout`。预览显示目标仓库、完整路径和内容。确认后执行 `superwiki draft publish refund-timeout`，PR 的目标文件是 `storefront/members/inbox/alice/refund-timeout.md`。Skill 使用同样的命令预览和发布整个目录。成员个人首页通过 `superwiki member share-profile` 单独提交。要补充已整理的个人经验，可在 Wiki 编辑器内编辑 `storefront/members/alice/支付联调环境.md` 并发起修订 PR。
+Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwiki draft preview refund-timeout`。预览显示目标仓库、完整路径和内容。确认后执行 `superwiki draft publish refund-timeout`，PR 的目标文件是 `storefront/members/alice/refund-timeout.md`。Skill 使用同样的命令预览和发布整个目录。成员个人首页通过 `superwiki member share-profile` 单独提交。要修订已归档的经验，通过个人经验管理器预览并投稿。
 
-团队 Dreaming 保留成员投稿原件。成员可以通过个人经验管理器为自己已归档的 Markdown 经验提交修订或撤回 PR。一次投稿可同时编辑、改名或删除本项目内的多份本人经验。开放的投稿经成员重新预览后可继续修订。争议材料单独投到 `<projectId>/curator/conflicts/<login>/`，由 Curator 发起裁决。合并后，原版本仍可通过固定提交查阅。整理者可以将同一份观察分别引用到成员环境说明和团队退款流程，以默认分支的固定提交链接标注来源。手写补充稿也可以引用原稿。GitHub 登录名恰好为 inbox 的成员使用 members/@inbox/ 存放正式资料，以保留成员投稿目录。两种本地投稿来源（草稿目录和成员个人目录的 inbox）在同一项目、同一账号下共用草稿标识。不同项目可使用相同标识。
+旧 Wiki 的 `<项目 ID>/members/inbox/<成员登录名>/` 仍可读取。个人经验管理器修订其中的 Markdown 时，在同一个投稿 PR 中迁到成员目录，预览会列出两处路径。团队 Dreaming 保留成员投稿原件。成员可以通过个人经验管理器为自己已归档的 Markdown 经验提交修订或撤回 PR。一次投稿可同时编辑、改名或删除本项目内的多份本人经验。开放的投稿经成员重新预览后可继续修订。成员确认分享的争议和 Dreaming 发现的团队争议都在项目 Issue 中讨论。授权人在 Issue 留言后，Curator 把正文改动提交 PR 供审核。合并后关闭 Issue，正文附决定链接。旧 Wiki 的未结束裁决仍可从原路径续办。合并后，原版本仍可通过固定提交查阅。整理者可以将同一份观察分别引用到成员环境说明和团队退款流程，以默认分支的固定提交链接标注来源。手写补充稿也可以引用原稿。两种本地投稿来源（草稿目录和成员个人目录的 inbox）在同一项目、同一账号下共用草稿标识。不同项目可使用相同标识。
 
 ## 代码仓库与领域经验
 
-GitHub 成员 fork 默认以 fork 网络源仓的数值 ID 归属团队知识。实际开发仓、会话起始提交和各成员原件保留在来源中。Dreaming 会识别旧索引表中同一行的 GitHub 仓库链接和本地知识入口，首次收录时在 `<projectId>/repos/index.md` 登记沿用的目录。若一个项目已有多个入口，由维护者在索引中登记采用的目录。例如，下面这行把 ARSI-Evaluator 绑定到已存在的 `<projectId>/repos/ember-evaluator/`。
+在项目的 PROJECT.md 登记相关 GitHub 仓库。每行标记包含稳定的 GitHub 仓库 ID 和知识存放位置。`.` 表示项目根目录，多仓可以共用本项目的四类知识目录。例如：
 
 ```markdown
-<!-- superwiki-project: github.com:1441603853 ember-evaluator -->
+- [ARSI-Evaluator](https://github.com/ARSI-LAB/ARSI-Evaluator)
+<!-- superwiki-project: github.com:1441603853 . -->
 ```
 
-如果团队独立维护某个下游 fork，用该下游仓自己的 GitHub ID 和专有目录登记。其成员 fork 沿 GitHub 的直接父仓向上查找，以最近的已登记仓库为准。同一目录只对应一个 ID。通过正常的 Wiki 修订提交并同步索引后，采集和 Dreaming 都会使用新的归属。已归档的原件和固定提交链接可以继续查阅。
+Dreaming 首次收录带有已核实仓库来源的知识时补充登记。成员 fork 默认归属源仓；团队独立维护的下游可登记自身 ID。旧 Wiki 的 repos/index.md 和仓库专用入口仍可读取，同一 ID 优先采用 PROJECT.md 的登记。
 
 ## 阅读和自动化
 
 同步得到所选项目的固定版本快照，入口是 `PROJECT.md`。引用使用 GitHub 上的实际文件路径，例如 `https://github.com/acme/team-wiki/blob/<commit>/storefront/workflow/退款处理.md`。提问、检索、活动和编辑都跟随当前项目。团队提问同时带有 `bounty` 和 `project:<标识>` 标签。
 
-例如同一人把本地检出从商城改绑到商家后台，执行 `superwiki project join acme/team-wiki --project-id merchant-console` 后，新的投稿进入 `merchant-console/members/inbox/alice/`。若需要同时使用两套知识，可以给两个本地检出分别绑定项目。修改根目录的 `format.md` 会影响此 Wiki 的所有项目。
+例如同一人把本地检出从商城改绑到商家后台，执行 `superwiki project join acme/team-wiki --project-id merchant-console` 后，新的投稿进入 `merchant-console/members/alice/`。若需要同时使用两套知识，可以给两个本地检出分别绑定项目。修改根目录的 `format.md` 会影响此 Wiki 的所有项目。
 
-Curator 按 Wiki 地址和项目标识保存任务开关、调度、锁、运行历史与 Dreaming 检查点。Dreaming 阅读根目录 `format.md` 和当前项目的 `curator/memory.md`，整理当前项目的正式知识，并保留成员 inbox 原稿。商城和商家后台可以分别启用或停用任务。
+Curator 按 Wiki 地址和项目标识保存任务开关、调度、锁、运行历史与 Dreaming 检查点。Dreaming 阅读根目录 `format.md` 和项目首页；旧项目如有 `curator/memory.md` 也会读取，整理当前项目的正式知识，并保留成员 inbox 原稿。商城和商家后台可以分别启用或停用任务。

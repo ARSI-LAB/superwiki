@@ -59,6 +59,16 @@ switch (command) {
     break;
   }
   case 'api --paginate': {
+    if (/\/issues\?per_page=100&state=(all|open)(?:&creator=[^&]+)?$/.test(args[3] ?? '')) {
+      emit([
+        (state.issues ?? []).filter(
+          (i) =>
+            !args[3].includes('&creator=') ||
+            i.user?.login === decodeURIComponent(args[3].split('&creator=')[1]),
+        ),
+      ]);
+      break;
+    }
     if (args[2] === '--slurp' && args[3]?.includes('/issues?state=all&labels=bounty,project:')) {
       emit([state.issues.map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);
       break;
@@ -141,6 +151,36 @@ switch (command) {
   case 'issue list':
     emit(matching(state.issues || []).filter((issue) => issue.number !== state.unindexedIssue));
     break;
+  case 'api --method': {
+    if (args[2] === 'POST' && args[3] === 'repos/' + process.env.SUPERWIKI_TEST_REPO + '/issues') {
+      const data = JSON.parse(readFileSync(0, 'utf8')),
+        issues = (state.issues ??= []),
+        number = issues.length + 1;
+      const row = {
+        ...data,
+        labels: data.labels.map((name) => ({ name })),
+        author: { login },
+        assignees: [],
+        comments: [],
+        updated_at: new Date().toISOString(),
+        number,
+        state: 'open',
+        user: { login },
+        html_url: 'https://github.com/' + process.env.SUPERWIKI_TEST_REPO + '/issues/' + number,
+      };
+      issues.push(row);
+      writeFileSync(store, JSON.stringify(state));
+      emit(row);
+      break;
+    }
+    const pr = Object.values(state.pulls).find(
+      (p) => args[3] === 'repos/' + process.env.SUPERWIKI_TEST_REPO + '/pulls/' + p.number,
+    );
+    if (args[2] !== 'PATCH' || !pr || pr.state !== 'OPEN') process.exit(1);
+    pr.body = JSON.parse(readFileSync(0, 'utf8')).body;
+    writeFileSync(store, JSON.stringify(state));
+    break;
+  }
   case 'pr create': {
     if (state.failNextCreate) {
       delete state.failNextCreate;
@@ -158,6 +198,7 @@ switch (command) {
       headRefName: head,
       isCrossRepository: false,
       title: value('--title'),
+      body: value('--body'),
       updatedAt: new Date().toISOString(),
       state: 'OPEN',
       labels: args.flatMap((v, i) => (v === '--label' ? [{ name: args[i + 1] }] : [])),

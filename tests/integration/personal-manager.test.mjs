@@ -112,7 +112,7 @@ test('同一 Wiki 切换项目时隔离同一会话的材料和改稿，放弃�
   assert.equal(first.files.length, 2);
   const previous = await readDraft(project, first.id);
   assert.match(previous.body, /执行用户/);
-  assert.match(previous.body, /storefront\/members\/inbox\/anna/);
+  assert.match(previous.body, /storefront\/members\/anna/);
   await bind('backoffice');
   assert.deepEqual(await listDrafts(project), []);
   const second = await collectSession(file);
@@ -202,7 +202,7 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   await cmd(remote, 'init', '-q', '-b', 'main');
   await cmd(remote, 'config', 'user.name', 'Member');
   await cmd(remote, 'config', 'user.email', 'member@example.com');
-  await mkdir(path.join(remote, 'storefront/members/inbox', login), { recursive: true });
+  await mkdir(path.join(remote, 'storefront/members', login), { recursive: true });
   await writeFile(path.join(remote, 'format.md'), '# 本库格式');
   await writeFile(path.join(remote, 'storefront/PROJECT.md'), '# Wiki\n');
   await cmd(remote, 'add', '.');
@@ -237,7 +237,7 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   await writeFile(r.draftPath, baseline + '\n成员附注：此处只在环境 A 实测。\n');
   const archived = 'same-method-under-another-name.md';
   await writeFile(
-    path.join(remote, 'storefront/members/inbox', login, archived),
+    path.join(remote, 'storefront/members', login, archived),
     '# 另一台设备的记录\n恢复前核对产物版本。\n',
   );
   await cmd(remote, 'add', '.');
@@ -254,6 +254,34 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].memberEdit, true);
   assert.equal(await git(remote, ['branch', '--list', 'submissions/*']), '');
+
+  const old = 'storefront/members/inbox/anna/archived.md';
+  const profile = 'storefront/members/anna/index.md';
+  await mkdir(path.dirname(path.join(remote, old)), { recursive: true });
+  await writeFile(path.join(remote, old), '# 旧经验');
+  await writeFile(path.join(remote, profile), '# 成员首页');
+  await cmd(remote, 'add', '.');
+  await cmd(remote, 'commit', '-qm', 'legacy archive and member profile');
+  await sync(project);
+  m.managerResponses.push((input) => {
+    assert.ok(input.documents.some((d) => d.name === 'archived.md' && d.text === '# 旧经验'));
+    assert.ok(!input.documents.some((d) => d.name === 'index.md'));
+    return {
+      files: { 'archived.md': '# 修订后的经验' },
+      reason: '修订 `inbox\\archived.md`。历史位置：' + old,
+    };
+  });
+  const followup = await rollout(path.join(tmp, 'followup.jsonl'), project, 'revision');
+  const revision = await collectSession(followup);
+  const move = await previewForPublish(project, revision.changeSets[0].id);
+  assert.ok(move.pr.body.includes('修订 `storefront/members/anna/archived.md`。历史位置：' + old));
+  assert.deepEqual(
+    move.changes.map(({ path, before, after }) => [path, before, after]),
+    [
+      [old, '# 旧经验', null],
+      ['storefront/members/anna/archived.md', null, '# 修订后的经验'],
+    ],
+  );
 });
 test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端出现不同文件名也阻止旧版本自动归档', async (t) => {
   const { archivePath } = await import('../../packages/curator/dist/repository.js');
@@ -276,7 +304,7 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
   ]);
   const base = await git(dir, ['rev-parse', 'HEAD']);
   const edit = (path, body) => ({ path, body, mode: '100644' }),
-    own = 'storefront/members/inbox/anna/',
+    own = 'storefront/members/anna/',
     id = 'pe-' + '1'.repeat(24);
   async function submission(changes, group = id) {
     const tree = await writeGitTree(dir, base, changes);
@@ -296,15 +324,26 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
     normal.head.sha,
   );
   assert.equal(await archivePath(dir, rename, normal.head.sha), own + 'z-renamed.md');
+  const oldPath = 'storefront/members/inbox/anna/legacy.md';
+  const oldBase = (await submission([edit(oldPath, '# 旧文')])).head.sha;
+  const migrated = await amended(
+    [{ path: oldPath, remove: true }, edit(own + 'legacy.md', '# 修订')],
+    oldBase,
+  );
+  assert.equal(await archivePath(dir, migrated, oldBase), own + 'legacy.md');
+  assert.equal(
+    await archivePath(dir, await submission([edit(own + 'index.md', '# 成员首页')]), base),
+    undefined,
+  );
   const removal = await amended([{ path: own + 'z-renamed.md', remove: true }], rename.head.sha);
   assert.equal(await archivePath(dir, removal, rename.head.sha), own + 'z-renamed.md');
   assert.match(await git(dir, ['show', rename.head.sha + ':' + own + 'z-renamed.md']), /First/);
   const intruder = await submission([
     edit(own + 'first.md', '# First'),
-    edit('storefront/members/inbox/bob/note.md', '# Other'),
+    edit('storefront/members/bob/note.md', '# Other'),
   ]);
   assert.equal(await archivePath(dir, intruder, base), undefined);
-  const otherProject = await amended([edit('backoffice/members/inbox/anna/note.md', '# 另一项目')], base);
+  const otherProject = await amended([edit('backoffice/members/anna/note.md', '# 另一项目')], base);
   assert.equal(await archivePath(dir, otherProject, base), undefined);
   const other = (await submission([edit(own + 'elsewhere.md', '# First')])).head.sha;
   assert.equal(await archivePath(dir, normal, other), undefined);

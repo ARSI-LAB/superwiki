@@ -1,15 +1,16 @@
+import { conflictIssues } from './conflict-issues.js';
 import { repositoryFileUrl } from './wiki-links.js';
 import { hasLabel, isSubmissionPull, submissionBranch } from './github-items.js';
 import { issueTimeline, assignmentReplies } from './issue-replies.js';
 import { command, currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
-import { isMemberInbox, memberInbox } from './wiki-format.js';
+import { isMemberInbox, legacyMemberInbox, memberInbox } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 import { readSubmissions, type Submission } from './submission-state.js';
 import { SuperWikiError } from './errors.js';
 
 export interface ActivityItem {
-  kind: 'bounty' | 'submission';
+  kind: 'bounty' | 'submission' | 'conflict';
   number: number;
   url: string;
   title: string;
@@ -102,7 +103,7 @@ function submission(
     .map((f) => f.path)
     .filter((p) => p.startsWith(projectId + '/') && !isMemberInbox(p) && p.endsWith('.md'));
   let state = 'submitted',
-    next = '等待将原始材料归档到成员 inbox。';
+    next = '等待将原始材料归档到成员目录。';
   let entryUrl: string | undefined;
   if (pr.state === 'MERGED') {
     state = 'merged';
@@ -110,11 +111,14 @@ function submission(
     const entries = files.filter((p) => !p.endsWith('/index.md'));
     const entryPath = receipt?.value.entryPath;
     const branch = submissionBranch(pr.headRefName);
-    const inbox = branch && memberInbox(projectId, branch.login!) + '/' + branch.id;
-    const raw =
-      inbox &&
-      pr.files.every((f) => f.path === inbox + '.md' || f.path.startsWith(inbox + '/')) &&
-      pr.files.find((f) => f.path === inbox + '.md' || f.path === inbox + '/SKILL.md');
+    const root =
+      branch &&
+      [memberInbox, legacyMemberInbox]
+        .map((folder) => folder(projectId, branch.login!) + '/' + branch.id)
+        .find((candidate) =>
+          pr.files.every((f) => f.path === candidate + '.md' || f.path.startsWith(candidate + '/')),
+        );
+    const raw = root && pr.files.find((f) => f.path === root + '.md' || f.path === root + '/SKILL.md');
     if (raw) {
       state = 'archived';
       next = '原始材料已归档，Dreaming 会结合当前 Wiki 整理。';
@@ -367,11 +371,11 @@ export async function listActivity(projectDir: string): Promise<Activity> {
   const cache = await local(p, 'state/activity-v2.json');
   const records = await readSubmissions(p);
   const memberRecords = (login: string | undefined) =>
-    records.filter((r) => isUser(r.branch?.split('/')[1], login ?? ''));
+    records.filter((r) => isUser(r.memberLogin ?? r.branch?.split('/')[1], login ?? ''));
   let login: string | undefined;
   try {
     const account = (login = await currentLogin());
-    const [prs, assigned, authored] = await Promise.all([
+    const [prs, assigned, authored, disputes] = await Promise.all([
       github(p.repo, [
         'pr',
         'list',
@@ -390,14 +394,39 @@ export async function listActivity(projectDir: string): Promise<Activity> {
       ]),
       bountyIssues(p.repo, p.projectId, ['--assignee', login]),
       bountyIssues(p.repo, p.projectId, ['--author', login]),
+      conflictIssues(p.repo, p.projectId, 'all', login),
     ]);
     const pulls: PR[] = JSON.parse(prs);
     const mine = memberRecords(account);
-    for (const r of mine.filter((r) => !pulls.some((pr) => pr.number === r.number))) {
+    for (const r of mine.filter((r) => r.kind !== 'issue' && !pulls.some((pr) => pr.number === r.number))) {
       pulls.push(JSON.parse(await github(p.repo, ['pr', 'view', String(r.number), '--json', prFields])));
     }
     const issues = new Map([...assigned, ...authored].map((issue) => [issue.number, issue]));
     const items = [
+      ...disputes
+        .filter(
+          ({ issue, dispute }) =>
+            isUser(issue.user.login, account) &&
+            isUser(dispute.login, account) &&
+            dispute.id.startsWith('pc-'),
+        )
+        .map(({ issue, dispute }): ActivityItem => ({
+          kind: 'conflict',
+          number: issue.number,
+          url: issue.html_url,
+          title: issue.title,
+          author: issue.user.login,
+          authoredByMe: true,
+          state: issue.state.toLowerCase(),
+          next:
+            issue.state.toLowerCase() === 'closed'
+              ? '查看已关闭的裁决讨论。'
+              : '在 Issue 中查看双方依据及授权回复。',
+          updatedAt: issue.updated_at,
+          body: issue.body.split('\n\n<!-- superwiki:decision ')[0],
+          files: dispute.targets,
+          draftId: dispute.id,
+        })),
       ...pulls
         .filter((pr) => isSubmission(pr) && submissionBranch(pr.headRefName)?.projectId === p.projectId)
         .map((pr) =>
@@ -420,14 +449,15 @@ export async function listActivity(projectDir: string): Promise<Activity> {
     const valid = prev?.repo === p.repo && account && isUser(prev.login, account) ? prev : null;
     const items: ActivityItem[] = [...(valid?.items || [])];
     for (const r of memberRecords(account)) {
-      if (!items.some((i) => i.kind === 'submission' && i.number === r.number))
+      const kind = r.kind === 'issue' ? 'conflict' : 'submission';
+      if (!items.some((i) => i.kind === kind && i.number === r.number))
         items.push({
-          kind: 'submission',
+          kind,
           number: r.number,
           title: r.title,
           url: r.url,
           state: 'unknown',
-          next: '打开分享 PR 核实当前状态。',
+          next: kind === 'conflict' ? '打开争议 Issue 核实当前状态。' : '打开分享 PR 核实当前状态。',
           draftId: r.id,
         });
     }

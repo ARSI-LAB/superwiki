@@ -1,5 +1,14 @@
 import { posix } from 'node:path';
-import { git, gitBytes, github, mirror, personalPage, sha, type Project } from '@superwiki/core';
+import {
+  git,
+  gitBytes,
+  github,
+  legacyMemberInbox,
+  mirror,
+  personalPage,
+  sha,
+  type Project,
+} from '@superwiki/core';
 import type { Group, Change } from './personal-types.js';
 import { redact } from './privacy.js';
 
@@ -32,7 +41,8 @@ export async function inspectSubmission(p: Project, g: Group) {
   const changes: Change[] = [];
   for (const file of entries) {
     const name = posix.basename(file);
-    if (personalPage(p.projectId, p.memberLogin!, name) !== file)
+    const legacy = file === legacyMemberInbox(p.projectId, p.memberLogin!) + '/' + name;
+    if (personalPage(p.projectId, p.memberLogin!, name) !== file && !legacy)
       throw Error('投稿新增了本人成员经验以外的改动。');
     async function body(at: string) {
       const stat = await git(dir, ['ls-tree', at, '--', file]);
@@ -44,12 +54,22 @@ export async function inspectSubmission(p: Project, g: Group) {
       if (redact(text) !== text) throw Error('远端投稿含敏感内容。');
       return text;
     }
-    changes.push({
-      name,
-      before: await body(parent),
-      after: await body(row.headRefOid),
-      reason: '成员在开放投稿中编辑',
-    });
+    const before = await body(parent),
+      after = await body(row.headRefOid);
+    if (
+      legacy &&
+      (after !== null ||
+        before === null ||
+        (await git(dir, ['ls-tree', parent, '--', posix.dirname(file) + '/SKILL.md'])))
+    )
+      throw Error('只可迁出本人的旧归档经验。');
+    const paired = changes.find((change) => change.name === name);
+    if (paired) {
+      if ((legacy ? paired.before : before) !== null) throw Error('新旧目录有同名经验，请先核对。');
+      if (legacy) paired.before = before;
+      else paired.after = after;
+      paired.legacy = true;
+    } else changes.push({ name, before, after, legacy, reason: '成员在开放投稿中编辑' });
   }
   g.remoteChanges = changes;
   if (g.published) g.changes = changes;

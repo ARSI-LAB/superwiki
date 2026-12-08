@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { git, type ExperienceConflict, type TreeEdit } from '@superwiki/core';
+import { conflictIssueTitle, type ExperienceConflict } from '@superwiki/core';
 import { redactExperienceText } from '@superwiki/collector';
 import { evidenceAt } from './dream-evidence.js';
 import { markdownLinks } from './dream-edits.js';
@@ -41,9 +41,6 @@ export function checkTeamCase(project: string, value: ExperienceConflict, id: st
   )
     throw Error('团队裁决需要双方来源、观察、方案和本项目的正式页面。');
   return value;
-}
-export function teamCasePath(project: string, id: string) {
-  return project + '/curator/conflicts/team/' + id + '.json';
 }
 function items(body: string, heading: string) {
   const section = body
@@ -93,7 +90,7 @@ export async function parseDreamAction(
         id,
         login: 'team',
         scope: 'team',
-        question: title,
+        question: conflictIssueTitle(title),
         observations: items(body, '双方观察'),
         sources: items(body, '来源'),
         options: items(body, '选项'),
@@ -147,33 +144,6 @@ export async function readDreamActions(
     }
   }
   return { questions, cases };
-}
-
-export async function retainTeamCases(
-  dir: string,
-  project: string,
-  base: string,
-  tree: string,
-  cases: ExperienceConflict[],
-) {
-  const edits: TreeEdit[] = [];
-  for (const item of cases) {
-    if (await git(dir, ['diff', '--name-only', base, tree, '--', ...item.targets]))
-      throw Error('本轮需裁决的页面不能直接发布。');
-    let path = teamCasePath(project, item.id);
-    const existing = await git(dir, ['ls-tree', base, '--', path]);
-    if (existing) {
-      const old = checkTeamCase(project, JSON.parse(await git(dir, ['show', base + ':' + path])), item.id);
-      if (await git(dir, ['ls-tree', base, '--', project + '/curator/decisions/team/' + item.id + '.md'])) {
-        // A new challenge to a merged decision gets its own review and immutable record.
-        if (digest(old.sources) === digest(item.sources)) continue;
-        item.id = 'tc-' + digest([item.id, item.sources]).slice(0, 24);
-        path = teamCasePath(project, item.id);
-      } else if (digest(old) === digest(item)) continue;
-    }
-    edits.push({ path, mode: '100644', body: JSON.stringify(item, null, 2) + '\n' });
-  }
-  return edits;
 }
 
 export async function deliverQuestions(

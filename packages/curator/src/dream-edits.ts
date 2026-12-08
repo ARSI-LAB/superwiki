@@ -56,7 +56,7 @@ export async function validateDreamTree(
         link.startsWith('https://github.com/' + repo + '/') &&
         (link.includes('/curator/decisions/') ||
           link.includes('/curator/conflicts/team/tc-') ||
-          /\/pull\/\d+#issuecomment-\d+$/.test(link)),
+          /\/(?:pull|issues)\/\d+#issuecomment-\d+$/.test(link)),
     );
   const retained = new Set<string>();
   const removedAuthorities = new Set<string>();
@@ -67,9 +67,7 @@ export async function validateDreamTree(
     }
   }
   const active = evidenceAt(dir, repo, projectId, base);
-  const originals = (await git(dir, ['ls-tree', '-r', '-z', base, '--', projectId + '/members/inbox'])).split(
-    '\0',
-  );
+  const originals = (await git(dir, ['ls-tree', '-r', '-z', base, '--', projectId + '/members'])).split('\0');
   const renames = (
     await git(dir, ['diff', '--name-status', '-M100%', '-z', base, tree, '--', projectId])
   ).split('\0');
@@ -82,7 +80,9 @@ export async function validateDreamTree(
       if (formalPath(projectId, old)) moved.add(next);
     }
   }
-  const sourceModes = new Set(originals.map((v) => v.split('\t')[0]));
+  const sourceModes = new Set(
+    originals.filter((v) => isMemberInbox(v.split('\t')[1] ?? '')).map((v) => v.split('\t')[0]),
+  );
   for (const path of changed) {
     const blob = files.get(path);
     if (!blob || (path.endsWith('.md') && !blob.executable)) continue;
@@ -106,6 +106,7 @@ export async function validateDreamTree(
       if (previous) {
         const old = markdownLinks(await git(dir, ['show', base + ':' + entry.path]));
         const authority = decisionLinks(old);
+        if (authority.some((link) => links.has(link))) supported = true;
         if (authority.some((link) => !links.has(link)))
           throw Error('已有人工裁决的来源须保留，改变裁决请提交团队争议：' + entry.path);
       }

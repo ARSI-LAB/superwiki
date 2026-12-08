@@ -136,7 +136,7 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
     if (![target, change.path].every((p) => p.startsWith(s.projectId + '/')))
       throw Error('只能编辑当前项目。');
     if ([target, change.path].some(isMemberInbox))
-      throw Error('成员 inbox 保存原始材料，请通过待分享提交补充。');
+      throw Error('成员目录中的投稿保留原文，请通过待分享提交补充。');
     if (
       change.kind !== 'remove' &&
       files.some(

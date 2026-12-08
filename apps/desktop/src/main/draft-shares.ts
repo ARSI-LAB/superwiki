@@ -67,7 +67,7 @@ export class DraftShares {
     void publish(preview, undefined, (progress) => update({ progress })).then(
       (result) => {
         if (this.preview === preview) this.invalidatePreview();
-        update({ result: { url: result.url, number: result.number } });
+        update({ result: { url: result.url, number: result.number, kind: result.kind } });
         setTimeout(() => {
           if (this.jobs.has(token)) update({ notificationExpired: true });
         }, successNoticeMs).unref();

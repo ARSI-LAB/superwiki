@@ -112,7 +112,7 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   }
   const basis = experienceDigest(
     [...pages]
-      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null])
+      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null, v.legacy === true])
       .sort(([a], [b]) => String(a).localeCompare(String(b))),
   );
   const base = { ...source, pages, fingerprint: basis };
@@ -384,7 +384,7 @@ export async function consolidateProject(dir: string, thread?: string, withdrawn
   });
 }
 export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group) {
-  if (g.obsolete || g.closed) return g;
+  if (g.obsolete || g.closed || g.published?.kind === 'issue') return g;
   migrate(l);
   const candidate = l.runs[g.keys[0]]?.candidate;
   if (!candidate) return g;

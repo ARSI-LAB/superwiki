@@ -25,6 +25,8 @@ if (args[0] === '--version') {
   process.stdout.write('');
 } else if (command === 'repo create' && args[2] === process.env.SUPERWIKI_TEST_REPO) {
   console.log('https://github.com/' + args[2]);
+} else if (command === 'api --paginate' && args[3] === repo + '/issues?per_page=100&state=open') {
+  console.log('[[]]');
 } else if (command === 'auth status') {
   console.log('Logged in to github.com as demo');
 } else if (

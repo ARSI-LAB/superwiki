@@ -183,18 +183,18 @@ function Editor({ draft }: { draft: Draft }) {
                   })
                 }
               >
-                确认分享并提交 PR
+                {preview.pr?.kind === 'issue' ? '确认分享并创建 Issue' : '确认分享并提交 PR'}
               </button>
             </>
           }
         >
           {preview.pr && (
             <p>
-              PR 标题　{preview.pr.title}
+              {preview.pr?.kind === 'issue' ? 'Issue' : 'PR'} 标题　{preview.pr.title}
               <br />
-              PR 说明　{preview.pr.body}
+              {preview.pr?.kind === 'issue' ? 'Issue' : 'PR'} 说明　{preview.pr.body}
               <br />
-              投稿路径　{preview.pr.path}
+              {preview.pr?.kind === 'issue' ? '讨论位置' : '投稿路径'}　{preview.pr.path}
             </p>
           )}
           <SharePreview {...preview} />
@@ -253,11 +253,24 @@ export function Drafts() {
         <section className="submission-receipt" aria-label="分享回执">
           <div>
             <strong>
-              《{latestShare.title}》已提交 PR #{latestShare.result.number}
+              《{latestShare.title}》已提交 {latestShare.result.kind === 'issue' ? 'Issue' : 'PR'} #
+              {latestShare.result.number}
             </strong>
-            <p>接下来在「我的分享」查看审阅和合并进度。</p>
+            <p>
+              {latestShare.result.kind === 'issue'
+                ? '在项目 Issue 查看讨论和授权决定。'
+                : '接下来在「我的分享」查看审阅和合并进度。'}
+            </p>
           </div>
-          <Button action={() => go('/submissions?item=' + latestShare.result!.number)}>查看分享进度</Button>
+          <Button
+            action={() =>
+              latestShare.result!.kind === 'issue'
+                ? run(() => api.open(latestShare.result!.url))
+                : go('/submissions?item=' + latestShare.result!.number)
+            }
+          >
+            查看分享进度
+          </Button>
         </section>
       )}
       {draft ? (

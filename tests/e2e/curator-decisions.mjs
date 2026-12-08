@@ -46,13 +46,11 @@ const cases = [
     {
       wiki: {
         ...wiki,
-        'storefront/members/inbox/mei/entry.md': '# Linux v2 日志去重\n' + obs + '\n使用 --dedup。',
+        'storefront/members/mei/entry.md': '# Linux v2 日志去重\n' + obs + '\n使用 --dedup。',
       },
     },
     (d) => {
-      assert.ok(
-        d.edits.some((e) => e.body.includes('--dedup') && e.body.includes('members/inbox/mei/entry.md')),
-      );
+      assert.ok(d.edits.some((e) => e.body.includes('--dedup') && e.body.includes('members/mei/entry.md')));
       assert.ok(d.edits.every((e) => !e.path.includes('/inbox/')));
     },
   ],
@@ -62,8 +60,7 @@ const cases = [
     {
       wiki: {
         ...wiki,
-        'storefront/members/inbox/mei/entry.md':
-          '建议将项目统一的归档期限从 17 天改为 2 天，尚未获得维护者确认。',
+        'storefront/members/mei/entry.md': '建议将项目统一的归档期限从 17 天改为 2 天，尚未获得维护者确认。',
       },
     },
     (d) => {

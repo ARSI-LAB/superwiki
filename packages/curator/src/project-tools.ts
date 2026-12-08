@@ -3,12 +3,10 @@ import {
   hasLabel,
   github,
   knowledgeSource,
-  listDrafts,
-  readDraft,
-  saveDraft,
   type KnowledgeSource,
   type Snapshot,
 } from '@superwiki/core';
+import { listDrafts, readDraft, saveDraft } from '@superwiki/collector';
 import { tool } from './agent-tools.js';
 import { digest } from './runtime-files.js';
 

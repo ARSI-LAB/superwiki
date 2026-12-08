@@ -1,3 +1,10 @@
+export {
+  conflictIssues,
+  readConflictBody,
+  shareConflictIssue,
+  conflictIssueBody,
+  conflictIssueTitle,
+} from './conflict-issues.js';
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
 export { SuperWikiError } from './errors.js';
 export { hasLabel, submissionBranch, isSubmissionPull } from './github-items.js';
@@ -5,7 +12,7 @@ export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './iss
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
-export { isMemberInbox, memberInbox, projectId, validWikiSegment } from './wiki-format.js';
+export { isMemberInbox, legacyMemberInbox, memberInbox, projectId, validWikiSegment } from './wiki-format.js';
 export {
   assetsRoot,
   command,
@@ -86,6 +93,7 @@ export {
   githubCodeName,
   repositoryDirectories,
   repositoryIndex,
+  readRepositoryIndex,
   type CodeProject,
 } from './code-repositories.js';
 export type { Draft, Preview } from './drafts.js';
