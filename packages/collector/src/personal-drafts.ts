@@ -10,6 +10,13 @@ function paths(p: Project, g: Group) {
     ? [core.conflictPath(p.projectId, p.memberLogin!, g.id)]
     : g.changes.map((c) => core.personalPage(p.projectId, p.memberLogin!, c.name));
 }
+function archiveSummary(p: Project, summary: string) {
+  // Manager edits inbox/ in its workspace. Keep existing Wiki paths and fixed links intact.
+  return summary.replace(
+    /(?<![\w./\\:-])(?:\.[/\\])?inbox[/\\]/g,
+    () => core.memberInbox(p.projectId, p.memberLogin!) + '/',
+  );
+}
 function describe(p: Project, g: Group): Draft {
   const dispute = g.conflict;
   const body = dispute
@@ -24,7 +31,10 @@ function describe(p: Project, g: Group): Draft {
     : g.selected
       ? (g.changes[0].after ?? '')
       : g.changes
-          .map((c, i) => '## ' + paths(p, g)[i] + '\n\n' + c.reason + '\n\n' + (c.after ?? '已撤回'))
+          .map(
+            (c, i) =>
+              '## ' + paths(p, g)[i] + '\n\n' + archiveSummary(p, c.reason) + '\n\n' + (c.after ?? '已撤回'),
+          )
           .join('\n\n');
   return {
     id: g.id,
@@ -60,14 +70,14 @@ async function view(p: Project, g: Group): Promise<Preview> {
     projectDir: p.projectDir,
     projectId: p.projectId,
     repo: p.repo,
-    changes,
+    changes: changes.map((c) => ({ ...c, reason: archiveSummary(p, c.reason) })),
     base: g.base,
     hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
     pr: {
       title: g.title.slice(0, 230),
       path: targets.join('\n'),
       login: p.memberLogin!,
-      body: g.reason + '\n\n' + targets.map((f) => '• ' + f).join('\n'),
+      body: archiveSummary(p, g.reason) + '\n\n' + targets.map((f) => '• ' + f).join('\n'),
     },
   };
 }

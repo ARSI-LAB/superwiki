@@ -29,7 +29,7 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
     '# 恢复说明\n中断时核对版本。',
   );
   model.managerResponses.push((input) => ({
-    reason: '分别补充安装与恢复时机',
+    reason: '补充 `inbox/install.md` 与 `./inbox/recovery.md`，保留原文链接。',
     files: Object.fromEntries(input.documents.map((d) => [d.name, d.text + '\n新验证：记录产物版本。'])),
   }));
   const file = await rollout(join(f.temp, 'desktop.jsonl'), f.project);
@@ -42,6 +42,10 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   await dialog.locator('details > summary').first().waitFor();
   for (const summary of await dialog.locator('details > summary').all()) await summary.click();
   const text = await dialog.innerText();
+  const archiveReason =
+    '补充 `storefront/members/demo/install.md` 与 `storefront/members/demo/recovery.md`，保留原文链接。';
+  assert.ok(text.includes(archiveReason));
+  assert.doesNotMatch(text, /inbox\/(?:install|recovery)\.md/);
   for (const source of [
     'install.md',
     'recovery.md',
@@ -55,14 +59,17 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   await page.getByRole('button', { name: '继续编辑' }).click();
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   const id = group.changeSets[0].id;
-  await call('draft', 'preview', id);
+  const preview = await call('draft', 'preview', id);
   const state = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
   await writeFile(f.env.GH_STATE, JSON.stringify({ ...state, failNextCreate: true }));
   await assert.rejects(call('draft', 'publish', id), /PR 暂时无法创建/);
   const result = await call('draft', 'publish', id),
     again = await call('draft', 'publish', id);
   assert.deepEqual(again, result);
-  assert.equal(Object.keys(JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls).length, 1);
+  const pulls = Object.values(JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls);
+  assert.equal(pulls.length, 1);
+  assert.equal(pulls[0].body, preview.pr.body);
+  assert.ok(pulls[0].body.includes(archiveReason));
   const paths = (
     await f.git('--git-dir', f.gitdir, 'diff-tree', '--no-commit-id', '--name-only', '-r', result.branch)
   ).stdout
@@ -72,6 +79,22 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
     'storefront/members/demo/install.md',
     'storefront/members/demo/recovery.md',
   ]);
+  await appendFile(file, jsonl([message('user', '再确认安装产物的版本')]));
+  model.responses.push({
+    rollout_slug: 'install-version',
+    rollout_summary: '# 安装后核对版本\n新一轮已核对安装版本。',
+  });
+  model.managerResponses.push((input) => ({
+    reason: '在 `inbox/install.md` 补充版本检查。',
+    files: { 'install.md': input.documents.find((d) => d.name === 'install.md').text + '\n安装后核对版本。' },
+  }));
+  const amended = await call('collect', file);
+  const revision = await call('draft', 'preview', amended.changeSets[0].id);
+  const updated = await call('draft', 'publish', amended.changeSets[0].id);
+  assert.equal(updated.url, result.url);
+  const open = JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls[result.branch];
+  assert.equal(open.body, revision.pr.body);
+  assert.ok(open.body.includes('在 `storefront/members/demo/install.md` 补充版本检查。'));
 });
 
 test('手动 Dreaming 多选本项目会话，重复整理复用内容指纹', async (t) => {

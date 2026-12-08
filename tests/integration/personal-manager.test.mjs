@@ -266,11 +266,15 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   m.managerResponses.push((input) => {
     assert.ok(input.documents.some((d) => d.name === 'archived.md' && d.text === '# 旧经验'));
     assert.ok(!input.documents.some((d) => d.name === 'index.md'));
-    return { files: { 'archived.md': '# 修订后的经验' }, reason: '按新证据修订旧文。' };
+    return {
+      files: { 'archived.md': '# 修订后的经验' },
+      reason: '修订 `inbox\\archived.md`。历史位置：' + old,
+    };
   });
   const followup = await rollout(path.join(tmp, 'followup.jsonl'), project, 'revision');
   const revision = await collectSession(followup);
   const move = await previewForPublish(project, revision.changeSets[0].id);
+  assert.ok(move.pr.body.includes('修订 `storefront/members/anna/archived.md`。历史位置：' + old));
   assert.deepEqual(
     move.changes.map(({ path, before, after }) => [path, before, after]),
     [

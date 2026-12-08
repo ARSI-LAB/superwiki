@@ -141,6 +141,15 @@ switch (command) {
   case 'issue list':
     emit(matching(state.issues || []).filter((issue) => issue.number !== state.unindexedIssue));
     break;
+  case 'api --method': {
+    const pr = Object.values(state.pulls).find(
+      (p) => args[3] === 'repos/' + process.env.SUPERWIKI_TEST_REPO + '/pulls/' + p.number,
+    );
+    if (args[2] !== 'PATCH' || !pr || pr.state !== 'OPEN') process.exit(1);
+    pr.body = JSON.parse(readFileSync(0, 'utf8')).body;
+    writeFileSync(store, JSON.stringify(state));
+    break;
+  }
   case 'pr create': {
     if (state.failNextCreate) {
       delete state.failNextCreate;
@@ -158,6 +167,7 @@ switch (command) {
       headRefName: head,
       isCrossRepository: false,
       title: value('--title'),
+      body: value('--body'),
       updatedAt: new Date().toISOString(),
       state: 'OPEN',
       labels: args.flatMap((v, i) => (v === '--label' ? [{ name: args[i + 1] }] : [])),
