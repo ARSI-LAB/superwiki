@@ -105,13 +105,17 @@ test('目录搬迁时可取消移除并重新定位到原来的绑定', async (t
   const modal = page.getByRole('dialog', { name: '从工作台移除此项目？' });
   await modal.getByText(old, { exact: true }).waitFor();
   await modal.getByRole('button', { name: '取消' }).click();
+  await modal.waitFor({ state: 'hidden' });
   if (!(await button('重新选择代码文件夹').isVisible()))
     await page.getByRole('button', { name: /^切换项目/ }).click();
   assert.ok((await page.evaluate(() => window.superwiki.home())).teams[0].dirs.includes(old));
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, moved);
-  await Promise.all([page.waitForEvent('load'), button('重新选择代码文件夹').click()]);
+  const relocate = button('重新选择代码文件夹');
+  await relocate.focus();
+  await relocate.press('Enter');
+  await page.waitForFunction((dir) => document.querySelector('.project-trigger')?.title.endsWith(dir), moved);
   await page.waitForFunction(async (dir) => (await window.superwiki.home()).project?.dir === dir, moved);
   const home = await page.evaluate(() => window.superwiki.home());
   assert.deepEqual(home.teams[0].dirs, [f.project, moved]);
@@ -147,12 +151,12 @@ test('个人历史和团队历史保留项目范围，按编号可打开更早�
   await history.waitFor();
   assert.match(decodeURIComponent(await history.getAttribute('data-value')), /label:project:storefront/);
   await button('我发起的').click();
-  await page.getByRole('searchbox', { name: '搜索团队问题' }).fill('#1');
   await page.waitForFunction(() =>
     decodeURIComponent(
       document.querySelector('button[data-value*="issues?q="]')?.dataset.value ?? '',
     ).includes('author:@me'),
   );
+  await page.getByRole('searchbox', { name: '搜索团队问题' }).fill('#1');
   assert.equal(await page.getByText('其他项目问题', { exact: true }).count(), 0);
   await button('按编号打开团队问题').click();
   await page.getByRole('dialog', { name: '历史项目问题 1', exact: true }).waitFor();
