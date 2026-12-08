@@ -35,31 +35,10 @@ type Source = Omit<Candidate, 'key'>;
 const sourceKey = (c: Source) => experienceDigest([scopeOf(c), c.thread, c.slug]);
 export async function withLedger<T>(p: Project, fn: (l: Ledger, path: string) => Promise<T>) {
   const path = await ledgerPath(p);
-  return locked(path + '.lock', async () => {
-    const ledger = await readLedger(path);
-    if (!ledger.sources && Object.keys(ledger.runs).length) {
-      migrate(ledger);
-      for (const key of Object.keys(ledger.sources!)) {
-        const c = ledger.runs[key].candidate;
-        await atomicWrite(sourceFile(path, c), sourceMarkdown(c));
-      }
-      await writeJson(path, ledger);
-    }
-    return fn(ledger, path);
-  });
-}
-function migrate(l: Ledger) {
-  if (l.sources) return;
-  l.sources = {};
-  for (const run of Object.values(l.runs)) {
-    const c = run.candidate,
-      key = experienceDigest([scopeOf(c), c.thread]);
-    l.sources[key] = { integrated: c.markdown, integratedVersion: c.version };
-    l.runs[key] = { ...run, candidate: { ...c, key } };
-  }
+  return locked(path + '.lock', async () => fn(await readLedger(path), path));
 }
 function materials(l: Ledger, scope: string): Material[] {
-  return Object.entries(l.sources ?? {})
+  return Object.entries(l.sources)
     .filter(([key]) => scopeOf(l.runs[key].candidate) === scope)
     .map(([key, state]) => ({ candidate: l.runs[key].candidate, ...state }));
 }
@@ -74,7 +53,6 @@ export function sourceFile(path: string, c: Source) {
 export async function saveMaterials(p: Project, sources: Source[]) {
   if (!sources.length) return [];
   return withLedger(p, async (l, path) => {
-    migrate(l);
     const known = new Map(
       Object.values(l.runs).map(({ candidate }) => [sourceKey(candidate), candidate.key]),
     );
@@ -85,7 +63,7 @@ export async function saveMaterials(p: Project, sources: Source[]) {
       const c = { ...source, key };
       const previous = l.runs[key];
       l.runs[key] = { candidate: c, groups: previous?.groups ?? [], reason: previous?.reason ?? '' };
-      const state = (l.sources![key] ??= {});
+      const state = (l.sources[key] ??= {});
       if (state.integrated === c.markdown) state.integratedVersion = c.version;
       if (!state.withdrawn) await atomicWrite(sourceFile(path, c), sourceMarkdown(c));
       keys.push(key);
@@ -99,15 +77,9 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
     scope = scopeOf(c),
     repos = new CodeRepositories(),
     rules = await boundRepositoryDirectories(p);
-  const groups = Object.values(l.groups).filter(
-    (g) => (g.scope ?? (l.runs[g.keys[0]] && scopeOf(l.runs[g.keys[0]].candidate))) === scope,
-  );
+  const groups = Object.values(l.groups).filter((g) => g.scope === scope);
   const known = new Map<string, string>();
-  for (const g of Object.values(l.groups))
-    for (const change of g.changes) {
-      const owner = g.scope ?? (l.runs[g.keys[0]] && scopeOf(l.runs[g.keys[0]].candidate));
-      if (owner) known.set(change.name, owner);
-    }
+  for (const g of Object.values(l.groups)) for (const change of g.changes) known.set(change.name, g.scope);
   const pages = new Map<string, Page>();
   for (const [name, page] of source.pages) {
     if (known.has(name)) {
@@ -164,7 +136,6 @@ export async function consolidate(
   refresh?: Group,
   onlyKeys?: Set<string>,
 ) {
-  migrate(l);
   const all = materials(l, scope).flatMap((m) => {
     if (!onlyKeys || onlyKeys.has(m.candidate.key)) return [m];
     return m.integrated
@@ -187,13 +158,7 @@ export async function consolidate(
     return [];
   }
   for (const group of Object.values(l.groups)) {
-    if (
-      !group.published ||
-      group.closed ||
-      (group.scope ?? (l.runs[group.keys[0]] && scopeOf(l.runs[group.keys[0]].candidate))) !== scope ||
-      group.conflict
-    )
-      continue;
+    if (!group.published || group.closed || group.scope !== scope || group.conflict) continue;
     await inspectSubmission(p, group);
   }
   const { base, visible, all: allPages } = await scoped(p, l, all[0].candidate, refresh?.id);
@@ -363,7 +328,7 @@ export async function consolidate(
     r.reason = result.summary;
   }
   for (const m of changed) {
-    const state = l.sources![m.candidate.key];
+    const state = l.sources[m.candidate.key];
     state.integrated = m.withdrawn ? null : m.candidate.markdown;
     state.integratedVersion = m.candidate.version;
   }
@@ -373,7 +338,6 @@ export async function consolidate(
 }
 export async function consolidateScope(p: Project, scope: string, keys: Set<string>, signal?: AbortSignal) {
   return withLedger(p, async (l, path) => {
-    migrate(l);
     const pending = materials(l, scope).filter((m) => keys.has(m.candidate.key) && needsIntegration(m));
     await consolidate(p, l, path, scope, false, signal, undefined, keys);
     return new Set(pending.map((m) => m.candidate.key));
@@ -387,12 +351,11 @@ export async function consolidateProject(dir: string, thread?: string, withdrawn
     codeProject = await repos.project(await repos.lookup(remote), await boundRepositoryDirectories(p));
   const scope = scopeOf({ repo: remote?.replace(/^github\.com\//, '') ?? null, codeProject });
   return withLedger(p, async (l, path) => {
-    migrate(l);
     if (thread) {
       const topics = materials(l, scope).filter((m) => m.candidate.thread === thread);
       if (!topics.length) throw Error('本项目没有该会话来源。');
       for (const { candidate } of topics) {
-        l.sources![candidate.key].withdrawn = withdrawn;
+        l.sources[candidate.key].withdrawn = withdrawn;
         if (withdrawn) await rm(sourceFile(path, candidate), { force: true });
         else await atomicWrite(sourceFile(path, candidate), sourceMarkdown(candidate));
       }
@@ -407,7 +370,6 @@ export async function consolidateProject(dir: string, thread?: string, withdrawn
 }
 export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group) {
   if (g.obsolete || g.closed || g.published?.kind === 'issue') return g;
-  migrate(l);
   const candidate = l.runs[g.keys[0]]?.candidate;
   if (!candidate) return g;
   const remoteChanged = await inspectSubmission(p, g);

@@ -1326,13 +1326,6 @@ main h1[tabindex='-1']:focus-visible {
   justify-content: center;
   margin-top: 16px;
 }
-.source-guide {
-  margin: 0;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 13px;
-}
 .submission-receipt {
   display: flex;
   align-items: center;
@@ -1351,24 +1344,6 @@ main h1[tabindex='-1']:focus-visible {
 .activity-toolbar input[type='search'] {
   flex: 1 1 180px;
   max-width: 340px;
-}
-.first-lookup {
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line);
-  background: var(--canvas);
-}
-.first-lookup h2 {
-  margin: 0;
-  font-size: 16px;
-}
-.first-lookup p {
-  margin: 4px 0;
-  color: var(--muted);
-}
-.first-lookup blockquote {
-  margin: 10px 0;
-  padding-left: 12px;
-  border-left: 3px solid var(--primary);
 }
 .modal p {
   overflow-wrap: anywhere;

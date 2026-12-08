@@ -200,16 +200,5 @@ export async function materialDiff(
         ...d.replies.flatMap((r) => ['## ' + r.author, r.url, r.body]),
       ].join('\n\n'),
     );
-  const cases = (
-    await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', project + '/curator/conflicts/team'])
-  )
-    .split('\0')
-    .filter(Boolean);
-  for (const path of cases) {
-    const name = path.split('/').pop()!;
-    if (!/^tc-[a-f0-9]{24}\.json$/.test(name)) continue;
-    const data = await git(dir, ['show', base + ':' + path]);
-    materials.set('team-cases/' + name.replace(/\.json$/, '.md'), redactExperienceText(data));
-  }
   return { materials, changes };
 }

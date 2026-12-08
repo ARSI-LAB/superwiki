@@ -122,7 +122,7 @@ async function prepare(
     const ledger = await readLedger(await ledgerPath(project));
     const topics = Object.values(ledger.runs)
       .map(({ candidate }) => candidate)
-      .filter((c) => c.thread === threadId && scopeOf(c) === scope && !ledger.sources?.[c.key]?.withdrawn)
+      .filter((c) => c.thread === threadId && scopeOf(c) === scope && !ledger.sources[c.key]?.withdrawn)
       .map(({ slug, markdown }) => ({ slug, title: markdown.split('\n', 1)[0] }));
     const experiences = await extract(file, rendered.text, signal, topics);
     const source =
@@ -198,7 +198,7 @@ async function complete(batch: Prepared[], signal?: AbortSignal) {
     return {
       ...item.result,
       experiences: runs
-        .filter(({ candidate }) => !ledger.sources?.[candidate.key]?.withdrawn)
+        .filter(({ candidate }) => !ledger.sources[candidate.key]?.withdrawn)
         .map(({ candidate }) => ({ slug: candidate.slug, sourcePath: sourceFile(path, candidate) })),
       ...outcome(ledger, runs),
       ...(!item.keys.some((key) => processed.has(key)) ? { status: 'unchanged' as const } : {}),

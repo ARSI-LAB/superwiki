@@ -32,7 +32,7 @@ import {
   type Project,
 } from './local.js';
 
-import { desktopPrompt, onboardingOptions } from './onboarding.js';
+import { desktopPrompt, officialInstallGuide, onboardingOptions } from './onboarding.js';
 import { prepareMember } from './member-profile.js';
 import { inspectMemberSkill, installMemberSkill } from './member-skill.js';
 import { rememberProjectLocation } from './project-locations.js';
@@ -52,28 +52,24 @@ function onboardingPrompt(readme: string) {
   return cliSection && fence.exec(cliSection)?.[1];
 }
 
-function memberPromptFromCache(repo: string, block = '') {
+async function installGuideAtCommit(repo: string, checkout: string, commit: string) {
+  const readme = await git(checkout, ['show', commit + ':README.md']).catch(() => '');
+  const block = onboardingPrompt(readme) ?? '';
   const target = /^superwiki wiki projects (\S+) --json\r?$/m.exec(block)?.[1];
   if (target?.toLowerCase() === repoURL(repo).toLowerCase()) {
-    const guide = /^若本机缺少支持 project join 的 CLI，请先按此指南安装：(https:\/\/\S+)\s*$/m.exec(
-      block,
-    )?.[1];
-    return memberPrompt(repo, guide);
+    return /^若本机缺少支持 project join 的 CLI，请先按此指南安装：(https:\/\/\S+)\s*$/m.exec(block)?.[1];
   }
-  return memberPrompt(repo);
-}
-
-async function promptAtCommit(repo: string, checkout: string, commit: string): Promise<string> {
-  const readme = await git(checkout, ['show', commit + ':README.md']).catch(() => '');
-  return memberPromptFromCache(repo, onboardingPrompt(readme));
 }
 
 export async function projectPrompt(projectDir: string): Promise<string> {
   const p = await binding(projectDir);
   const snapshot = await cached(p);
-  return snapshot
-    ? promptAtCommit(p.repo, await local(p, 'wiki-git'), snapshot.commit)
-    : memberPrompt(p.repo);
+  const guide = snapshot && (await installGuideAtCommit(p.repo, await local(p, 'wiki-git'), snapshot.commit));
+  return `请把当前本地 Git 仓库接入团队 Wiki ${p.repo} 中的 ${p.projectId} 项目。
+先检查本机是否支持 superwiki project join。如需安装或更新 CLI，请按安装指南操作：${guide || officialInstallGuide}
+在当前仓库运行：
+superwiki project join ${repoURL(p.repo)} --project-id ${p.projectId} --json
+接入后，请按成员 Skill 读取团队知识首页 PROJECT.md，告诉我接入的项目名称和可打开的本地首页路径。`;
 }
 
 async function projectLabel(repo: string, id: string) {
@@ -263,7 +259,7 @@ export async function init(input: string) {
       const tree = await completeWikiTree(dir, 'FETCH_HEAD', await git(dir, ['write-tree']));
       await wikiProjectsAt(dir, tree);
       if (tree === (await git(dir, ['rev-parse', 'FETCH_HEAD^{tree}'])))
-        return { branch, prompt: await promptAtCommit(repo, dir, 'FETCH_HEAD') };
+        return { branch, prompt: memberPrompt(repo, await installGuideAtCommit(repo, dir, 'FETCH_HEAD')) };
       await git(dir, ['read-tree', tree]);
       await git(dir, ['update-ref', 'HEAD', 'FETCH_HEAD']);
     }
@@ -272,7 +268,7 @@ export async function init(input: string) {
     await git(dir, ['push', 'origin', 'HEAD:refs/heads/' + name]);
     return {
       branch: name,
-      prompt: branch ? await promptAtCommit(repo, dir, 'HEAD') : prompt,
+      prompt: branch ? memberPrompt(repo, await installGuideAtCommit(repo, dir, 'HEAD')) : prompt,
     };
   });
   for (const [name, color, description] of labels) {

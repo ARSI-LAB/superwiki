@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   assignedBountyNumbers,
+  codexCommand,
+  openAgentTools,
+  tool,
+  type AgentTools,
   ensureHumanLabel,
   assistantBounty,
   command,
@@ -16,8 +20,7 @@ import {
 } from '@superwiki/core';
 import { listDrafts, preview, publish } from '@superwiki/collector';
 import { projectIssueTools } from './project-tools.js';
-import { openAgentTools, tool, type AgentTools } from './agent-tools.js';
-import { agentFailure, codexCommand } from './agent.js';
+import { agentFailure } from './agent.js';
 import { digest } from './runtime-files.js';
 import {
   active,

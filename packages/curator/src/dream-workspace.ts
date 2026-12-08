@@ -1,9 +1,8 @@
 import { appendFile, chmod, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { checkWikiPath, git, gitBytes } from '@superwiki/core';
+import { tool, type AgentTools, checkWikiPath, git, gitBytes } from '@superwiki/core';
 import { redactExperienceText } from '@superwiki/collector';
 import { runCodex } from './agent.js';
-import { tool, type AgentTools } from './agent-tools.js';
 import { formalPath, actionPath } from './dream-paths.js';
 import { parseDreamAction } from './dream-actions.js';
 import { evidenceAt } from './dream-evidence.js';

@@ -214,27 +214,21 @@ export async function publish(
     if (!selectedGroup) throw Error('变更已重新分组，请重新预览。');
     const found = selectedGroup.published ? await refreshGroup(p, l, path, selectedGroup) : selectedGroup;
     if (found.closed && !found.published) throw Error('此前投稿已结束，请重新整合并预览当前差异。');
-    if (found.published) {
+    async function record(receipt: Submission) {
       await core.writeJson(
-        await core.local(p, 'state', 'submissions', 'member.' + p.memberLogin + '.' + found.id + '.json'),
-        found.published,
+        await core.submissionStateFile(p, { id: receipt.id, draftLogin: receipt.login }, 'receipt'),
+        receipt,
       );
-      return found.published;
+      return receipt;
     }
+    if (found.published) return record(found.published);
     const snapshot = await core.snapshotState(p);
     if (!snapshot || snapshot.stale) throw Error('需要最新的团队快照。');
     const mirror = await core.mirror(p);
     if (found.intent && found.intent.base !== snapshot.commit) {
       const branch =
         found.previousSubmission?.branch ??
-        'submissions/' +
-          p.memberLogin +
-          '/' +
-          p.projectId +
-          '/' +
-          found.id +
-          '-' +
-          (found.scope ? 'inbox' : found.intent.tree.slice(0, 12));
+        'submissions/' + p.memberLogin + '/' + p.projectId + '/' + found.id + '-inbox';
       const remote = await core.git(mirror, ['ls-remote', '--refs', 'origin', 'refs/heads/' + branch]);
       const previous = JSON.parse(
         await core.github(p.repo, [
@@ -291,11 +285,7 @@ export async function publish(
       };
       g.published = receipt;
       await core.writeJson(path, l);
-      await core.writeJson(
-        await core.local(p, 'state', 'submissions', 'member.' + login + '.' + g.id + '.json'),
-        receipt,
-      );
-      return receipt;
+      return record(receipt);
     }
     if (!g.intent) {
       for (const change of v.changes ?? []) {
@@ -322,7 +312,7 @@ export async function publish(
         description: v.pr.body,
         login,
         submission: true,
-        inbox: g.scope ? { previousHead: g.previousHead, branch: g.previousSubmission?.branch } : undefined,
+        inbox: { previousHead: g.previousHead, branch: g.previousSubmission?.branch },
       },
     );
     const result = {
@@ -338,10 +328,6 @@ export async function publish(
     g.published = result;
     g.previousHead = pr.headOid;
     await core.writeJson(path, l);
-    await core.writeJson(
-      await core.local(p, 'state', 'submissions', 'member.' + login + '.' + g.id + '.json'),
-      result,
-    );
-    return result;
+    return record(result);
   });
 }

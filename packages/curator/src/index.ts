@@ -1,5 +1,4 @@
 export { reviewExperienceConflicts } from './experience-conflicts.js';
-export { codexCommand } from './agent.js';
 export { processItem } from './process-item.js';
 export type { Config as CuratorConfig } from './config.js';
 export type { Options as CuratorOptions, Result as CuratorResult, Status as CuratorStatus } from './state.js';
@@ -25,5 +24,4 @@ export {
   type ReviewSkillStatus,
 } from './review-skill.js';
 
-export { tool, type AgentTools } from './agent-tools.js';
 export { draftTools, projectIssueTools, issueNumber } from './project-tools.js';

@@ -3,7 +3,7 @@ import { app, dialog, Menu, nativeImage, Tray, type MenuItemConstructorOptions }
 import { reviewScope, type Settings } from './settings.js';
 import { appIcon } from './app-icon.js';
 import { ensureToolPath } from './environment.js';
-import { findBinding, withProjectSelection } from '@superwiki/core';
+import { findBinding, matchesSelection, withProjectSelection } from '@superwiki/core';
 import {
   configureMember,
   memberStatus,
@@ -60,12 +60,7 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
             team.dirs.map(async (dir) => {
               try {
                 const binding = await findBinding(dir);
-                if (
-                  !binding?.memberLogin ||
-                  binding.repo !== team.repo ||
-                  binding.projectId !== team.projectId
-                )
-                  return;
+                if (!binding?.memberLogin || !matchesSelection(binding, { ...team, dir })) return;
                 return { dir, enabled: (await memberStatus(dir)).config.enabled };
               } catch {
                 return;
@@ -116,8 +111,7 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
             if (
               !settings()
                 .teams.find((t) => t.repo === team.repo && t.projectId === team.projectId)
-                ?.dirs.includes(dir) ||
-              (await findBinding(dir))?.repo !== team.repo
+                ?.dirs.includes(dir)
             )
               throw Error('本地目录的绑定已更改');
             await withProjectSelection({ ...team, dir }, () => configureMember(dir, !enabled));

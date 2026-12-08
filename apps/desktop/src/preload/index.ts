@@ -26,6 +26,8 @@ ipcRenderer.on('superwiki:flush-before-close', async () => {
   await call('closeAfterSave');
 });
 const api: DesktopApi = {
+  appearance: request('appearance'),
+  setAppearance: request('setAppearance'),
   desktopUpdate: request('desktopUpdate'),
   onDesktopUpdate(listener) {
     const receive = (_event: Electron.IpcRendererEvent, update: Parameters<typeof listener>[0]) =>

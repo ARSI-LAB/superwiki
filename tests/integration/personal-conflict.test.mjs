@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { git, conflictIssueTitle, conflictPath, shareConflictIssue } from '../../packages/core/dist/index.js';
+import { git, conflictIssueTitle, shareConflictIssue } from '../../packages/core/dist/index.js';
 import { dream } from '../../packages/curator/dist/dreaming.js';
 import { reconcileConflicts } from '../../packages/curator/dist/experience-conflicts.js';
 import { installGh } from './fixtures/install-gh.mjs';
@@ -14,132 +14,6 @@ test('争议标题沿用具体问句，缺少问题的栏目名不能投稿', ()
   assert.equal(conflictIssueTitle('待决问题', question + '\n\n另一段说明。'), question);
   assert.throws(() => conflictIssueTitle('待决问题', '两个方案的结果见下文。'), /具体问题/);
   assert.throws(() => conflictIssueTitle('争议'), /具体问题/);
-});
-
-test('裁决 PR 在授权人回复前保留草稿；暂缓、追问、第三种方案及重启均沿用同一 PR', async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), 'curator-personal-'));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
-  const dir = path.join(root, 'source'),
-    bin = path.join(root, 'bin'),
-    bare = path.join(root, 'remote.git'),
-    store = path.join(root, 'hosting.json');
-  await Promise.all([mkdir(dir), mkdir(bin)]);
-  await installGh(bin, new URL('./fixtures/conflicts-gh.mjs', import.meta.url));
-  process.env.PATH = bin + path.delimiter + process.env.PATH;
-  process.env.GH_STATE = store;
-  process.env.GH_BARE = bare;
-  const state = async () => JSON.parse(await readFile(store, 'utf8')),
-    write = (v) => writeFile(store, JSON.stringify(v));
-  await write({ comments: [] });
-  await git(dir, ['init', '-q', '-b', 'main']);
-  await git(dir, ['init', '-q', '--bare', '-b', 'main', bare]);
-  const id = 'pc-' + 'a'.repeat(24),
-    target = 'storefront/members/anna/catalog.md',
-    record = conflictPath('storefront', 'anna', id);
-  for (const [file, body] of [
-    ['storefront/PROJECT.md', '# Wiki'],
-    ['format.md', '# 格式'],
-    [target, '# Catalogue\nObserved A and B.'],
-    [
-      record,
-      JSON.stringify({
-        id,
-        login: 'anna',
-        scope: 'team',
-        question: 'Which default?',
-        observations: ['A observed', 'B observed'],
-        options: ['A', 'B'],
-        sources: ['Recorded A', 'Recorded B'],
-        targets: [target],
-      }),
-    ],
-  ]) {
-    await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
-    await writeFile(path.join(dir, file), body);
-  }
-  await git(dir, ['add', '.']);
-  await git(dir, ['-c', 'user.name=member', '-c', 'user.email=member@example.com', 'commit', '-qm', 'seed']);
-  const head = await git(dir, ['rev-parse', 'HEAD']);
-  await git(dir, ['push', bare, 'main']);
-  const meta = { default_branch: 'main', clone_url: bare },
-    calls = [];
-  async function decide(ctx) {
-    const last = ctx.humanOpinions.at(-1)?.text;
-    calls.push(last);
-    assert.ok(ctx.teamWiki.pages[target]);
-    const status =
-      last === 'wait'
-        ? 'defer'
-        : last === 'possibly A'
-          ? 'clarify'
-          : last === 'choose C'
-            ? 'resolved'
-            : 'ask';
-    return {
-      status,
-      investigation:
-        status === 'resolved'
-          ? 'Policy C was selected. Both observations remain valid.'
-          : 'Both observations remain valid.',
-      question: status === 'clarify' ? 'Confirm the intended default.' : 'Which default?',
-      edits:
-        status === 'resolved'
-          ? [
-              {
-                path: target,
-                body: ctx.targets[target] + '\nPolicy C was selected. Neither A nor B is a new verification.',
-              },
-            ]
-          : [],
-    };
-  }
-  const run = async () =>
-    (await reconcileConflicts('example/wiki', 'storefront', dir, head, meta, decide))[0];
-  async function reply(login, body) {
-    const v = await state();
-    v.comments.push({
-      id: v.comments.length + 1,
-      user: { login },
-      body,
-      updated_at: new Date().toISOString(),
-    });
-    await write(v);
-  }
-  const initial = await run();
-  assert.equal(initial.status, 'ask');
-  assert.equal((await state()).pr.isDraft, true);
-  await reply('unprivileged', 'choose C');
-  assert.equal((await run()).status, 'ask');
-  assert.equal(calls.length, 1);
-  await reply('maintainer', 'wait');
-  assert.equal((await run()).status, 'defer');
-  await run();
-  assert.equal(calls.length, 2);
-  await reply('maintainer', 'possibly A');
-  assert.equal((await run()).status, 'clarify');
-  const comments = (await state()).comments.length;
-  await run();
-  assert.equal((await state()).comments.length, comments);
-  await reply('maintainer', 'choose C');
-  const final = await run();
-  assert.equal(final.status, 'resolved');
-  assert.equal(final.url, initial.url);
-  const pr = (await state()).pr;
-  assert.equal(pr.isDraft, false);
-  assert.equal(await git(dir, ['--git-dir', bare, 'rev-parse', 'main']), head);
-  const revised = await git(dir, ['--git-dir', bare, 'show', pr.headRefName + ':' + target]);
-  assert.match(revised, /Observed A and B/);
-  assert.match(revised, /Policy C/);
-  assert.match(revised, /#issuecomment-/);
-  const decision = await git(dir, [
-    '--git-dir',
-    bare,
-    'show',
-    pr.headRefName + ':storefront/curator/decisions/anna/' + id + '.md',
-  ]);
-  assert.match(decision, /## 裁决与验证范围\n\nPolicy C was selected\. Both observations remain valid\./);
-  await run();
-  assert.equal(calls.length, 4);
 });
 
 for (const team of [false, true]) {
@@ -245,7 +119,7 @@ for (const team of [false, true]) {
       assert.equal((await shareConflictIssue(repo, project, d, author)).number, issue.number);
     }
     assert.ok(issue.body.includes('## 双方观察'));
-    async function run() {
+    async function run(decision = 'resolved') {
       return reconcileConflicts(
         repo,
         project,
@@ -259,10 +133,10 @@ for (const team of [false, true]) {
           );
           assert.equal(ctx.source, issue.html_url);
           return {
-            status: 'resolved',
+            status: decision,
             investigation: '已确认文本比较。',
             question: '',
-            edits: [{ path: target, body: '# 标识符\n\n默认按文本比较。' }],
+            edits: decision === 'resolved' ? [{ path: target, body: '# 标识符\n\n默认按文本比较。' }] : [],
           };
         },
       );
@@ -281,6 +155,13 @@ for (const team of [false, true]) {
     assert.equal((await run())[0].status, 'ask');
     assert.equal((await state()).pr, undefined);
     await addComment(team ? 'maintainer' : 'anna', '保留前导零');
+    if (!team) {
+      assert.equal((await run('clarify'))[0].status, 'clarify');
+      const count = (await state()).comments.length;
+      assert.equal((await run('clarify'))[0].url, issue.html_url);
+      assert.equal((await state()).comments.length, count);
+      assert.equal((await state()).pr, undefined);
+    }
     const result = (await run())[0];
     assert.equal(result.status, 'resolved');
     const pr = (await state()).pr;

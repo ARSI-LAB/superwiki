@@ -1,16 +1,9 @@
 import { randomUUID, createHash } from 'node:crypto';
 import * as personal from '@superwiki/collector';
 import * as core from '@superwiki/core';
-import {
-  askKnowledge,
-  draftTools,
-  issueNumber,
-  projectIssueTools,
-  tool,
-  type AgentTools,
-} from '@superwiki/curator';
+import { askKnowledge, draftTools, issueNumber, projectIssueTools } from '@superwiki/curator';
 import type { AgentEditProposal, ChatResult, DesktopHandlers } from '../shared.js';
-import { agentIssues } from './agent-issues.js';
+import { agentIssues, tool, type AgentTools } from '@superwiki/core';
 import type { WorkspaceSession } from './workspace-session.js';
 
 export function agentEdits(session: WorkspaceSession) {

@@ -1,13 +1,14 @@
 import {
   createAssistantDraft,
   hasLabel,
+  tool,
   github,
   knowledgeSource,
   type KnowledgeSource,
   type Snapshot,
 } from '@superwiki/core';
+import { searchKnowledge } from '@superwiki/core/wiki-links';
 import { listDrafts, readDraft, saveDraft } from '@superwiki/collector';
-import { tool } from './agent-tools.js';
 import { digest } from './runtime-files.js';
 
 export function draftTools(dir: string, changed = new Set<string>()) {
@@ -76,10 +77,7 @@ export function wikiTools(
         const { entries, snapshot } = await getCatalog();
         const start = Number(offset);
         if (!Number.isSafeInteger(start) || start < 0) throw Error('无效的起点。');
-        const q = query.toLowerCase();
-        const matches = entries.filter((e) =>
-          (e.path + '\n' + e.title + '\n' + e.body).toLowerCase().includes(q),
-        );
+        const matches = searchKnowledge(entries, query);
         return {
           commit: snapshot.commit,
           stale: snapshot.stale,

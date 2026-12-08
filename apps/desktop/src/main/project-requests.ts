@@ -24,15 +24,10 @@ function namedProject(input: string) {
     return { title, id: 'project-' + createHash('sha256').update(title).digest('hex').slice(0, 16) };
   }
 }
-export async function verifySelection({ repo, projectId, dir }: ProjectSelection) {
+export async function verifySelection(selection: ProjectSelection) {
   await ensureGitPath();
-  const project = await core.findBinding(dir);
-  if (
-    !project?.memberLogin ||
-    project.projectDir !== dir ||
-    project.projectId !== projectId ||
-    project.repo.toLowerCase() !== repo.toLowerCase()
-  )
+  const project = await core.findBinding(selection.dir);
+  if (!project?.memberLogin || !core.matchesSelection(project, selection))
     throw Error('本地目录的绑定已更改，请重新添加项目。');
 }
 
@@ -43,12 +38,7 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       if (home.project) {
         await ensureGitPath();
         const binding = await core.findBinding(home.project.dir).catch(() => null);
-        if (
-          !binding?.memberLogin ||
-          binding.projectDir !== home.project.dir ||
-          binding.projectId !== home.project.projectId ||
-          binding.repo.toLowerCase() !== home.project.repo.toLowerCase()
-        ) {
+        if (!binding?.memberLogin || !core.matchesSelection(binding, home.project)) {
           home.unavailableProject = { ...home.project, title: home.team!.title };
           home.project = null;
           home.team = null;
@@ -126,10 +116,8 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       if (target?.dir) {
         const binding = await core.findBinding(target.dir).catch(() => null);
         if (
-          binding &&
-          binding.repo === target.repo &&
-          binding.projectId === target.projectId &&
-          binding.memberLogin &&
+          binding?.memberLogin &&
+          core.matchesSelection(binding, target) &&
           (await memberStatus(target.dir)).config.enabled
         )
           await configureMember(target.dir, false);

@@ -264,7 +264,7 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
 });
 test('成员目录按完整差异合入，互不相干的并发编辑可以合并', async (t) => {
   const { memberChanges } = await import('../../packages/curator/dist/repository.js');
-  const { commitGitTree, writeGitTree, conflictPath } = await import('../../packages/core/dist/index.js');
+  const { commitGitTree, writeGitTree } = await import('../../packages/core/dist/index.js');
   const dir = await mkdtemp(path.join(tmpdir(), 'personal-archive-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 6 }));
   await git(dir, ['init', '-q', '-b', 'main']);
@@ -326,7 +326,7 @@ test('成员目录按完整差异合入，互不相干的并发编辑可以合�
   const other = (await submission([edit(own + 'elsewhere.md', '# First')])).head.sha;
   assert.ok(await inspect(normal, other));
   const caseId = 'pc-' + '2'.repeat(24),
-    route = conflictPath('storefront', 'anna', caseId);
+    route = 'storefront/curator/conflicts/anna/' + caseId + '.json';
   const body = JSON.stringify({
     id: caseId,
     login: 'anna',

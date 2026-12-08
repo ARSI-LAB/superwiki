@@ -29,9 +29,6 @@ jobs:
           - name: macOS 桌面端与 CLI
             os: macos-15
             script: verify
-          - name: Windows 桌面端与 CLI
-            os: windows-2025
-            script: verify
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -56,3 +53,25 @@ jobs:
       - name: 构建并验收 Ubuntu amd64 安装包
         if: runner.os == 'Linux' && github.ref_type != 'tag'
         run: bash scripts/verify-linux-deb.sh
+
+  windows:
+    name: Windows 桌面端与 CLI (${{ matrix.shard }}/3)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm build
+      - if: matrix.shard == 1
+        run: pnpm check && pnpm test:unit && pnpm test:integration
+      - name: 串行运行本组 Electron 测试
+        shell: bash
+        run: bash scripts/windows-electron-shard.sh ${{ matrix.shard }}
+      - if: matrix.shard == 1
+        run: pnpm test:dev

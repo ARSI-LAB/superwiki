@@ -77,7 +77,8 @@ function OnboardingSnippet({ cliPrompt }: { cliPrompt: string }) {
 export function Settings() {
   const { home, run, busy } = useWorkbench();
   const navigate = useNavigate();
-  const { info, prompt } = useLoaderData<typeof settingsLoader>();
+  const { info, prompt, appearance: initialAppearance } = useLoaderData<typeof settingsLoader>();
+  const [appearance, setAppearance] = useState(initialAppearance);
   const [login, setLogin] = useState('正在读取…');
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   useEffect(() => {
@@ -113,6 +114,31 @@ export function Settings() {
   return (
     <div className="project-settings">
       <Heading title="项目设置" desc="查看这个项目连接的知识库、本地代码目录和 GitHub 账号。" />
+      <section className="settings-members settings-action-row">
+        <div>
+          <h2>
+            <label htmlFor="desktop-appearance">外观</label>
+          </h2>
+          <p>适用于这台设备上的所有 SuperWiki 项目。</p>
+        </div>
+        <select
+          id="desktop-appearance"
+          value={appearance}
+          disabled={busy}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === 'system' || value === 'light' || value === 'dark')
+              run(async () => {
+                await api.setAppearance(value);
+                setAppearance(value);
+              }, false);
+          }}
+        >
+          <option value="system">跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
+      </section>
       <section className="settings-connection" aria-label="项目连接">
         <header className="settings-repository">
           <Icon name="folder" />

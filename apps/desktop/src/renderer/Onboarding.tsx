@@ -225,7 +225,6 @@ export function Welcome() {
       try {
         if (bound) return await open(project);
         const joined = await api.join(project.dir, wiki, projectId);
-        sessionStorage.setItem('joinedProject', joined.projectDir);
         sessionStorage.setItem(
           'offerProjectSkill',
           JSON.stringify([joined.projectDir, joined.repo, joined.projectId]),

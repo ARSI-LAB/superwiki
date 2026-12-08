@@ -1,24 +1,21 @@
 import { createHash } from 'node:crypto';
-import { createBounty, currentLogin, getBounty, github } from '@superwiki/core';
+import { createBounty, getBounty } from './activity.js';
+import { currentLogin, github } from './adapters.js';
 
 interface GitHubEntry {
   body: string | null;
   html_url: string;
   user: { login: string } | null;
-  pull_request?: unknown;
 }
 
 export function agentIssues(dir: string, repo: string, projectId: string, turnId: string) {
   const uncertain = new Set<string>();
   const posted = new Map<string, string>();
-  async function publish(
-    key: string[],
-    body: string,
-    collection: string,
-    send: (content: string) => Promise<string>,
-  ) {
+  async function comment(number: number, body: string) {
+    if (!body.trim()) throw Error('回复不能为空。');
+    await getBounty(dir, number);
     const hash = createHash('sha256')
-      .update(JSON.stringify([projectId, turnId, ...key, body]))
+      .update(JSON.stringify([projectId, turnId, 'comment', String(number), body]))
       .digest('hex');
     const marker = '<!-- superwiki:chat ' + hash + ' -->';
     const known = posted.get(marker);
@@ -26,15 +23,18 @@ export function agentIssues(dir: string, repo: string, projectId: string, turnId
     const actor = await currentLogin();
     async function recover() {
       const pages: GitHubEntry[][] = JSON.parse(
-        await github(repo, ['api', '--paginate', '--slurp', 'repos/' + repo + collection]),
+        await github(repo, [
+          'api',
+          '--paginate',
+          '--slurp',
+          'repos/' + repo + '/issues/' + number + '/comments?per_page=100',
+        ]),
       );
       return pages
         .flat()
         .find(
           (row) =>
-            !row.pull_request &&
-            row.user?.login.toLowerCase() === actor.toLowerCase() &&
-            row.body?.trimEnd().endsWith(marker),
+            row.user?.login.toLowerCase() === actor.toLowerCase() && row.body?.trimEnd().endsWith(marker),
         )?.html_url;
     }
     if (uncertain.has(marker)) {
@@ -43,7 +43,9 @@ export function agentIssues(dir: string, repo: string, projectId: string, turnId
     }
     uncertain.add(marker);
     try {
-      const url = await send(body.trimEnd() + '\n\n' + marker);
+      const url = await github(repo, ['issue', 'comment', String(number), '--body-file', '-'], {
+        input: body.trimEnd() + '\n\n' + marker,
+      });
       posted.set(marker, url);
       uncertain.delete(marker);
       return url;
@@ -58,16 +60,6 @@ export function agentIssues(dir: string, repo: string, projectId: string, turnId
       if (!title.trim() || !body.trim()) throw Error('请提供问题标题与正文。');
       return createBounty(dir, { title, body }, turnId);
     },
-    async comment(number: number, body: string) {
-      if (!body.trim()) throw Error('回复不能为空。');
-      await getBounty(dir, number);
-      return publish(
-        ['comment', String(number)],
-        body,
-        '/issues/' + number + '/comments?per_page=100',
-        (content) =>
-          github(repo, ['issue', 'comment', String(number), '--body-file', '-'], { input: content }),
-      );
-    },
+    comment,
   };
 }

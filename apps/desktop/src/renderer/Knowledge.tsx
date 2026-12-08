@@ -5,9 +5,9 @@ import {
   type SnapshotRevision,
 } from '@superwiki/core/wiki-links';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useLoaderData, useNavigate, useRevalidator, useSearchParams } from 'react-router-dom';
+import { useLoaderData, useRevalidator } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
-import { Modal, Button, SyncKnowledgeButton, CopyPrompt, Empty, External, Heading, Status } from './ui';
+import { Modal, Button, SyncKnowledgeButton, Empty, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
@@ -18,8 +18,6 @@ interface Folder {
   files: Article[];
 }
 const order = new Intl.Collator('zh-CN', { numeric: true });
-const lookupPrompt =
-  '请用 SuperWiki 查一下团队里有没有适用于本次会话任务的做法。如果我还没描述任务，先问我想解决什么问题。找到相关条目后，先打开同步快照中的正文，读出适用条件和验证方法，再决定本次任务怎么做。答复中说明采用了哪一步，并附上固定版本的原文链接。没有找到时说明查过哪里、还缺什么依据。';
 function buildTree(entries: Article[]) {
   const root: Folder = { folders: new Map(), files: [] };
   for (const entry of entries) {
@@ -158,18 +156,8 @@ function ArticleBody({
 }
 export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
-  const { run, reader, home, report, go } = useWorkbench();
-  const navigate = useNavigate();
+  const { run, reader, report, go } = useWorkbench();
   const { revalidate } = useRevalidator();
-  const [params] = useSearchParams();
-  const guide = params.get('guide');
-  const checkSource = guide === 'source';
-  const [joinedProject] = useState(() => sessionStorage.getItem('joinedProject'));
-  const [lookupDismissed, dismissLookup] = useState(false);
-  const justJoined = !guide && !lookupDismissed && !!home.project && joinedProject === home.project.dir;
-  useEffect(() => {
-    sessionStorage.removeItem('joinedProject');
-  }, []);
   const [query, setQuery] = useState('');
   const [unreadable, setUnreadable] = useState<{ path: string; url: string } | null>(null);
   const [selected, select] = useState(reader.current.article);
@@ -178,7 +166,6 @@ export function Knowledge() {
   const [expanded, setExpanded] = useState(reader.current.expanded);
   const [searchExpanded, setSearchExpanded] = useState(new Map<string, boolean>());
   const treeElement = useRef<HTMLElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
   const citation = wikiCitation(query.trim(), snapshot.repo, snapshot.projectId);
   const citationPath = citation?.path;
   const otherVersion = !!citation && citation.commit !== snapshot.commit;
@@ -367,7 +354,6 @@ export function Knowledge() {
             <input
               type="search"
               id="search"
-              ref={searchInput}
               aria-label="搜索团队知识"
               placeholder="搜条目或粘贴 Wiki 引用链接"
               value={query}
@@ -431,33 +417,6 @@ export function Knowledge() {
           <p>{snapshot.syncError}</p>
           <p>连接恢复后，点页面上方的「刷新知识」重试。</p>
         </details>
-      )}
-      {justJoined && (
-        <section className="first-lookup" aria-label="首次查阅团队经验">
-          <h2>已加入 {snapshot.repo}</h2>
-          <p>
-            在 <strong>{base(home.project?.dir ?? '')}</strong> 的 Agent
-            会话里描述你的任务，再粘贴下面的提示词。
-          </p>
-          <blockquote>{lookupPrompt}</blockquote>
-          <div className="actions">
-            <CopyPrompt text={lookupPrompt} />
-            <Button
-              kind="link"
-              action={() => {
-                void Promise.resolve(navigate('/knowledge?guide=source')).then(() => dismissLookup(true));
-                searchInput.current?.focus({ preventScroll: true });
-              }}
-            >
-              核对 Agent 引用
-            </Button>
-          </div>
-        </section>
-      )}
-      {checkSource && (
-        <p className="source-guide">
-          把 Agent 回复中的条目链接粘贴到上方搜索框，核对适用条件和版本。也可以按标题或关键词搜索。
-        </p>
       )}
       {active ? (
         <div className="knowledge-split">

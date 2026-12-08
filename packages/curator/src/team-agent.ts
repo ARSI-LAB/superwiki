@@ -2,8 +2,8 @@ import type { ExecFileException } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { assetsRoot, command, git } from '@superwiki/core';
-import { agentFailure, codexCommand } from './agent.js';
+import { assetsRoot, codexCommand, command, git } from '@superwiki/core';
+import { agentFailure } from './agent.js';
 
 export interface TeamTask {
   projectId: string;

@@ -1,8 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assetsRoot, binding, listTeamKnowledge, type KnowledgeSource } from '@superwiki/core';
+import {
+  assetsRoot,
+  binding,
+  listTeamKnowledge,
+  type AgentTools,
+  type KnowledgeSource,
+} from '@superwiki/core';
 import { runCodex } from './agent.js';
-import type { AgentTools } from './agent-tools.js';
 import { wikiTools } from './project-tools.js';
 
 export interface KnowledgeAnswer {

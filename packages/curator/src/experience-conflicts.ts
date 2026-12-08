@@ -9,7 +9,6 @@ import {
   gitBytes,
   github,
   personalPage,
-  repositoryFileUrl,
   writeGitTree,
   type ExperienceConflict,
   locked,
@@ -87,7 +86,6 @@ async function opinions(
   dispute: ExperienceConflict,
   comments: (Comment & { html_url?: string })[],
   number: number,
-  channel = 'pull',
 ) {
   const permitted = new Map<string, boolean>(),
     result: Opinion[] = [];
@@ -106,67 +104,10 @@ async function opinions(
         login: actor,
         text: redactExperienceText(c.body),
         updated: c.updated_at,
-        url:
-          c.html_url ?? 'https://github.com/' + repo + '/' + channel + '/' + number + '#issuecomment-' + c.id,
+        url: c.html_url ?? 'https://github.com/' + repo + '/issues/' + number + '#issuecomment-' + c.id,
       });
   }
   return result;
-}
-async function humanFeedback(repo: string, projectId: string, d: ExperienceConflict, pr: number) {
-  const host = makeHost(repo, projectId);
-  type Review = Comment & { html_url: string; state?: string; submitted_at?: string };
-  async function rows(kind: string): Promise<Review[]> {
-    const pages: Review[][] = JSON.parse(
-      await github(repo, [
-        'api',
-        '--paginate',
-        '--slurp',
-        'repos/' + repo + '/pulls/' + pr + '/' + kind + '?per_page=100',
-      ]),
-    );
-    return pages
-      .flat()
-      .filter((r) => r.body?.trim() && r.user && !['PENDING', 'DISMISSED'].includes(r.state ?? ''))
-      .map((r) => ({ ...r, updated_at: r.updated_at ?? r.submitted_at ?? '' }));
-  }
-  const [comments, reviews, inline] = await Promise.all([
-    host.comments(pr),
-    rows('reviews'),
-    rows('comments'),
-  ]);
-  return opinions(
-    repo,
-    d,
-    [...comments, ...reviews, ...inline].sort(
-      (a, b) => a.updated_at.localeCompare(b.updated_at) || a.id - b.id,
-    ),
-    pr,
-  );
-}
-function note(d: ExperienceConflict, f: Finding, source: string, feedback: Opinion[]) {
-  const rows = (items: string[]) => items.map((v) => '- ' + v).join('\n');
-  return (
-    [
-      '# ' + d.question,
-      '## 双方观察',
-      rows(d.observations),
-      '## 双方依据',
-      rows(d.sources) + '\n- [已归档的争议原件](' + source + ')',
-      '## 可选方案',
-      rows(d.options),
-      ...(f.status === 'resolved'
-        ? ['## 裁决与验证范围', f.investigation]
-        : [
-            '## 已做调查',
-            f.investigation,
-            '## ' + { ask: '需要人决定的问题', clarify: '需要澄清的问题', defer: '暂缓决定' }[f.status],
-            f.question || d.question,
-          ]),
-      ...(feedback.length
-        ? ['## 授权人回复', rows(feedback.map((h) => '[' + h.login + ' 的回复](' + h.url + ')：' + h.text))]
-        : []),
-    ].join('\n\n') + '\n'
-  );
 }
 async function at(dir: string, ref: string, path: string) {
   return (await gitBytes(dir, ['show', ref + ':' + path])).toString('utf8');
@@ -180,35 +121,10 @@ export async function reconcileConflicts(
   decide = investigate,
   selected?: ReadonlySet<string>,
 ) {
-  const paths = (
-    await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', projectId + '/curator/conflicts'])
-  )
-    .split('\0')
-    .filter(Boolean);
   const results: { id: string; url: string; status: string }[] = [];
-  const cases: {
-    dispute: ExperienceConflict;
-    trustedTeamCase: boolean;
-    path?: string;
-    issue?: { number: number; html_url: string; newEvidence: number; author: string };
-  }[] = [];
-  for (const path of paths) {
-    const match = /^curator\/conflicts\/([a-z\d-]+)\/((?:pc|tc)-[\da-f]{24})\.json$/.exec(
-      path.slice(projectId.length + 1),
-    );
-    if (!match) continue;
-    const [, login, id] = match;
-    if (selected && !selected.has(id)) continue;
-    const trustedTeamCase = login === 'team' && id.startsWith('tc-');
-    if (!trustedTeamCase && !id.startsWith('pc-')) continue;
-    const value = JSON.parse(await at(dir, base, path));
-    const dispute = trustedTeamCase
-      ? checkTeamCase(projectId, value, id)
-      : checkConflict(projectId, value, login, id);
-    cases.push({ dispute, trustedTeamCase, path });
-  }
   const host = makeHost(repo, projectId);
   for (const { issue, dispute: original } of await conflictIssues(repo, projectId, 'open')) {
+    if (selected && !selected.has(original.id)) continue;
     let dispute = original;
     let newEvidence = 0;
     for (const comment of await host.comments(issue.number)) {
@@ -225,8 +141,7 @@ export async function reconcileConflicts(
         newEvidence = comment.id;
       }
     }
-    if (typeof dispute.id !== 'string' || (selected && !selected.has(dispute.id))) continue;
-    const trustedTeamCase = dispute.id?.startsWith('tc-') && dispute.login === 'team';
+    const trustedTeamCase = dispute.id.startsWith('tc-') && dispute.login === 'team';
     const actor = issue.user.login.toLowerCase();
     if (
       trustedTeamCase
@@ -241,70 +156,54 @@ export async function reconcileConflicts(
     } catch {
       continue;
     }
-    cases.push({ dispute, trustedTeamCase, issue: { ...issue, newEvidence, author: actor } });
-  }
-  for (const { dispute, trustedTeamCase, path, issue } of cases) {
     const { id, login } = dispute;
-    const branch =
-        'decisions/' + projectId + '/' + login + '/' + id + (issue ? '-issue-' + issue.number : ''),
-      ref = 'refs/heads/' + branch,
-      doc = projectId + '/curator/decisions/' + login + '/' + id + '.md';
+    const branch = 'decisions/' + projectId + '/' + login + '/' + id + '-issue-' + issue.number;
+    const ref = 'refs/heads/' + branch;
     const pr = await pull(repo, branch, meta.default_branch);
     if (pr && pr.state !== 'OPEN') {
-      if (issue && pr.state === 'MERGED')
+      if (pr.state === 'MERGED')
         await github(repo, ['issue', 'close', String(issue.number), '--reason', 'completed']);
-      results.push({ id, url: pr.url, status: issue && pr.state === 'CLOSED' ? 'pr-closed' : pr.state });
+      results.push({ id, url: pr.url, status: pr.state === 'CLOSED' ? 'pr-closed' : pr.state });
       continue;
     }
     async function getFeedback() {
-      if (!issue) return pr ? humanFeedback(repo, projectId, dispute, pr.number) : [];
       const comments = await host.comments(issue.number);
-      const relevant = comments.filter((c) => c.id > issue.newEvidence);
+      const relevant = comments.filter((c) => c.id > newEvidence);
       if (
         relevant.some(
-          (c) =>
-            c.user.login.toLowerCase() === issue.author && readConflictBody(projectId, c.body)?.id === id,
+          (c) => c.user.login.toLowerCase() === actor && readConflictBody(projectId, c.body)?.id === id,
         )
       )
         throw Error('争议有新材料，请重新核对。');
-      return opinions(repo, dispute, relevant, issue.number, 'issues');
+      return opinions(repo, dispute, relevant, issue.number);
     }
     const feedback = await getFeedback();
-    if (issue && !feedback.length) {
+    if (!feedback.length) {
       if (pr && !pr.isDraft) await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
       results.push({ id, url: issue.html_url, status: 'ask' });
       continue;
     }
     const head = (await git(dir, ['ls-remote', '--refs', meta.clone_url, ref])).split('\t')[0];
-    let priorVersion = '',
-      priorStatus = '';
+    let priorVersion;
     if (head) {
       if (pr && head !== pr.headRefOid) throw Error('冲突 PR 正在变化，请重试。');
       await git(dir, ['fetch', '--no-tags', '--', meta.clone_url, ref]);
       const message = await git(dir, ['log', '-1', '--format=%s', head]);
-      const marker =
-        /^SuperWiki conflict ((?:pc|tc)-[a-f0-9]{24}) ([a-f0-9]{64}) (ask|resolved|clarify|defer)$/.exec(
-          message,
-        );
+      const marker = /^SuperWiki conflict ((?:pc|tc)-[a-f0-9]{24}) ([a-f0-9]{64}) resolved$/.exec(message);
       if (!marker || marker[1] !== id) throw Error('决策分支已有人手改，请在原 PR 核对改动：' + branch);
-      [, , priorVersion, priorStatus] = marker;
+      priorVersion = marker[2];
     }
     const targets = dispute.targets.length
       ? dispute.targets
       : [personalPage(projectId, login, 'decision-' + id + '.md')];
     const inspectedTree = await git(dir, ['ls-tree', base, '--', projectId, 'format.md']);
-    const discussions =
-      trustedTeamCase && feedback.length ? await dreamDiscussions(host, repo, projectId) : [];
+    const discussions = trustedTeamCase ? await dreamDiscussions(host, repo, projectId) : [];
     const version = experienceDigest(
       trustedTeamCase
         ? ['team-decision-v2', dispute, inspectedTree, feedback, discussions]
         : ['decision-note-v2', dispute, inspectedTree, feedback],
     );
-    let status = priorStatus,
-      content = '';
-    const source =
-      issue?.html_url ??
-      repositoryFileUrl(repo, await git(dir, ['log', '-1', '--format=%H', base, '--', path!]), path!);
+    const source = issue.html_url;
     if (priorVersion !== version) {
       const wiki = await wikiAt(dir, base, projectId, dispute.question + ' ' + targets.join(' '));
       const targetText: Record<string, string> = {};
@@ -318,30 +217,21 @@ export async function reconcileConflicts(
       const earlier = [];
       for (const h of history.slice(-40))
         earlier.push({ path: h, body: redactExperienceText(await at(dir, base, h)).slice(0, 12000) });
-      const f: Finding =
-        trustedTeamCase && !feedback.length
-          ? {
-              status: 'ask',
-              investigation: dispute.observations.join('\n\n'),
-              question: dispute.question,
-              edits: [],
-            }
-          : await decide({
-              trustedTeamCase,
-              discussionChannel: issue ? 'issue' : 'legacy-pr',
-              dispute,
-              source,
-              targets: targetText,
-              teamWiki: {
-                omitted: wiki.omitted,
-                pages: Object.fromEntries(
-                  Object.entries(wiki.pages).map(([path, body]) => [path, redactExperienceText(body)]),
-                ),
-              },
-              earlierDecisions: earlier,
-              discussions,
-              humanOpinions: feedback,
-            });
+      const f = await decide({
+        trustedTeamCase,
+        dispute,
+        source,
+        targets: targetText,
+        teamWiki: {
+          omitted: wiki.omitted,
+          pages: Object.fromEntries(
+            Object.entries(wiki.pages).map(([path, body]) => [path, redactExperienceText(body)]),
+          ),
+        },
+        earlierDecisions: earlier,
+        discussions,
+        humanOpinions: feedback,
+      });
       if (
         !['ask', 'resolved', 'clarify', 'defer'].includes(f.status) ||
         !f.investigation?.trim() ||
@@ -349,15 +239,11 @@ export async function reconcileConflicts(
         (f.status !== 'resolved' && f.edits.length)
       )
         throw Error('Curator 冲突裁决格式无效。');
-      if (!issue && f.status === 'resolved' && !f.edits.length)
-        throw Error('裁决需要提交至少一份有依据的目标正文。');
       for (const text of [f.investigation, f.question, ...f.edits.map((e) => e.body)])
         if (typeof text !== 'string' || text !== redactExperienceText(text))
           throw Error('裁决正文含不宜分享的内容。');
-      status = f.status;
-      content = f.question || dispute.question;
-      const reviewed = note(dispute, f, source, feedback);
-      if (issue && (status !== 'resolved' || !f.edits.length)) {
+      const status = f.status;
+      if (status !== 'resolved' || !f.edits.length) {
         if (experienceDigest(await getFeedback()) !== experienceDigest(feedback))
           throw Error('讨论有新回复，请重新处理。');
         const marker = '<!-- superwiki:conflict ' + id + ' ' + version + ' -->';
@@ -367,7 +253,10 @@ export async function reconcileConflicts(
             (c) => c.user.login.toLowerCase() === curator && c.body.includes(marker),
           )
         )
-          await host.comment(issue.number, (f.investigation + '\n\n' + content).trim() + '\n\n' + marker);
+          await host.comment(
+            issue.number,
+            (f.investigation + '\n\n' + (f.question || dispute.question)).trim() + '\n\n' + marker,
+          );
         if (pr && !pr.isDraft) await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
         if (status === 'resolved') {
           if (pr) await github(repo, ['pr', 'close', String(pr.number)]);
@@ -387,20 +276,12 @@ export async function reconcileConflicts(
         edits.push({
           path: edit.path,
           mode: '100644',
-          body: issue
-            ? edit.body.trimEnd() + '\n\n[裁决依据](' + feedback.at(-1)!.url + ')\n'
-            : edit.body.trimEnd() +
-              '\n\n[裁决依据](' +
-              source +
-              ')' +
-              feedback.map((h) => ' · [授权人回复](' + h.url + ')').join('') +
-              '\n',
+          body: edit.body.trimEnd() + '\n\n[裁决依据](' + feedback.at(-1)!.url + ')\n',
         });
       }
       // Build against the current default branch, retaining the original case and every unrelated page.
       let tree: string;
-      if (trustedTeamCase && f.edits.length) {
-        if (!feedback.length) throw Error('团队策略需要维护者明确决定。');
+      if (trustedTeamCase) {
         const official = await linkDecisionPages(
           dir,
           base,
@@ -420,17 +301,14 @@ export async function reconcileConflicts(
         );
         tree = official;
       } else tree = await writeGitTree(dir, base, edits);
-      if (!issue) tree = await writeGitTree(dir, tree, [{ path: doc, mode: '100644', body: reviewed }]);
       const commit = await commitGitTree(dir, {
         tree,
         parent: base,
         title: 'SuperWiki conflict ' + id + ' ' + version + ' ' + status,
         login: await host.login(),
       });
-      if (pr || issue) {
-        const latest = await getFeedback();
-        if (experienceDigest(latest) !== experienceDigest(feedback)) throw Error('PR 有新回复，请重新处理。');
-      }
+      if (experienceDigest(await getFeedback()) !== experienceDigest(feedback))
+        throw Error('讨论有新回复，请重新处理。');
       const remoteBase = (
         await git(dir, ['ls-remote', '--refs', meta.clone_url, 'refs/heads/' + meta.default_branch])
       ).split('\t')[0];
@@ -445,18 +323,6 @@ export async function reconcileConflicts(
     }
     let url = pr?.url;
     if (!url) {
-      const description =
-        '待决定的问题\n\n' +
-        dispute.question +
-        '\n\n' +
-        dispute.observations.map((o) => '- ' + o).join('\n') +
-        '\n\n候选方案\n\n' +
-        dispute.options.map((o) => '- ' + o).join('\n') +
-        '\n\n[查看双方证据](' +
-        source +
-        ')。请' +
-        (dispute.scope === 'personal' ? '成员 ' + login : '仓库维护者') +
-        '在本 PR 留言。Curator 将按明确答复更新本 PR，最终差异由人审阅合并。';
       url = await github(repo, [
         'pr',
         'create',
@@ -467,22 +333,12 @@ export async function reconcileConflicts(
         '--title',
         ('裁决：' + dispute.question).slice(0, 230),
         '--body',
-        issue
-          ? '根据[项目裁决](' + source + ')修订正文，请审核实际差异。\n\nCloses #' + issue.number
-          : description,
-        ...(status === 'resolved' ? [] : ['--draft']),
+        '根据[项目裁决](' + source + ')修订正文，请审核实际差异。\n\nCloses #' + issue.number,
       ]);
-    } else if (pr) {
-      if (status === 'resolved' && pr.isDraft) await github(repo, ['pr', 'ready', String(pr.number)]);
-      if (status !== 'resolved' && !pr.isDraft)
-        await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
-      if (status === 'clarify' || status === 'defer') {
-        const marker = '<!-- superwiki:conflict ' + id + ' ' + version + ' -->';
-        if (!(await host.comments(pr.number)).some((c) => c.body.includes(marker)))
-          await host.comment(pr.number, (content || dispute.question) + '\n\n' + marker);
-      }
+    } else if (pr?.isDraft) {
+      await github(repo, ['pr', 'ready', String(pr.number)]);
     }
-    results.push({ id, url, status });
+    results.push({ id, url, status: 'resolved' });
   }
   return results;
 }

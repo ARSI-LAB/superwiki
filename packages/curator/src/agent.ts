@@ -1,9 +1,8 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexCommand } from '@superwiki/core';
+import { openAgentTools, type AgentTools, codexCommand } from '@superwiki/core';
 import { execFile, type ExecFileException } from 'node:child_process';
-import { openAgentTools, type AgentTools } from './agent-tools.js';
 
 // Only publish fixed messages. Codex stderr can contain the complete input and shell transcript.
 export function agentFailure(error: ExecFileException, stderr: string) {
@@ -27,7 +26,6 @@ export function agentFailure(error: ExecFileException, stderr: string) {
   return '退出状态 ' + (error.code ?? error.signal ?? '未知') + '。';
 }
 
-export { codexCommand };
 export async function runCodex<T>(
   instructions: string,
   properties: Record<string, unknown>,
