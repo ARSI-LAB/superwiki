@@ -2,12 +2,6 @@ import * as core from '@superwiki/core';
 import * as workers from '@superwiki/curator';
 import { defineCommand, type Context } from './command.js';
 
-async function repo({ project, values }: Context) {
-  if (!values.repo && values['project-id']) throw Error('显式选择项目时请同时提供 --repo 和 --project-id。');
-  return values.repo
-    ? { repo: core.repoSlug(values.repo), projectId: core.projectId(values['project-id']) }
-    : await core.binding(project);
-}
 function formatCurator(
   result: workers.CuratorStatus | { repo: string; projectId: string; requested: string },
 ) {
@@ -26,20 +20,18 @@ function formatCurator(
 export const curatorCommands = [
   defineCommand({
     name: 'curator conflicts',
-    flags: ['repo', 'project-id'],
     description: '处理项目争议 Issue，按授权决定提交正文修订 PR',
     async run(ctx) {
-      const target = await repo(ctx);
+      const target = await core.binding(ctx.project);
       return { conflicts: await workers.reviewExperienceConflicts(target.repo, target) };
     },
     format: (r) => r.conflicts.map((c) => c.status + '  ' + c.url).join('\n') || '没有已分享的争议。',
   }),
   defineCommand({
     name: 'curator dream',
-    flags: ['repo', 'project-id'],
     description: '运行一次 Dreaming，整理默认分支的知识库并查看运行结果',
     async run(ctx) {
-      const { repo: repository, projectId } = await repo(ctx);
+      const { repo: repository, projectId } = await core.binding(ctx.project);
       const status = await workers.runCurator(repository, { projectId, once: true, kind: 'dreaming' });
       if (status.running) return { repo: repository, projectId, requested: 'dreaming' };
       if (status.lastError) throw Error(status.lastError);
@@ -49,10 +41,10 @@ export const curatorCommands = [
   }),
   defineCommand({
     name: 'curator run',
-    flags: ['repo', 'project-id', 'once'],
+    flags: ['once'],
     description: '启动团队自动化，或单次处理',
     async run(ctx) {
-      const { repo: repository, projectId } = await repo(ctx);
+      const { repo: repository, projectId } = await core.binding(ctx.project);
       if (!ctx.values.once) return workers.startCurator(repository, { projectId });
       const status = await workers.runCurator(repository, { projectId, once: true });
       if (status.lastError) throw Error(status.lastError);
@@ -62,19 +54,17 @@ export const curatorCommands = [
   }),
   defineCommand({
     name: 'curator status',
-    flags: ['repo', 'project-id'],
     description: '查看团队自动化运行状态',
-    run: async (ctx) => repo(ctx).then((p) => workers.curatorStatus(p.repo, p)),
+    run: async (ctx) => core.binding(ctx.project).then((p) => workers.curatorStatus(p.repo, p)),
     format: formatCurator,
   }),
   ...(['scan', 'stop'] as const).map((action) =>
     defineCommand({
       name: 'curator ' + action,
-      flags: ['repo', 'project-id'],
       format: formatCurator,
       description: action === 'scan' ? '请求常驻进程补扫' : '请求常驻进程停止',
       async run(ctx: Context) {
-        const { repo: repository, projectId } = await repo(ctx);
+        const { repo: repository, projectId } = await core.binding(ctx.project);
         await workers.controlCurator(repository, action, { projectId });
         return { repo: repository, projectId, requested: action };
       },

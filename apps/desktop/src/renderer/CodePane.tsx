@@ -15,31 +15,35 @@ import 'monaco-editor/features/codicon/register';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker&inline';
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
-const palette = getComputedStyle(document.documentElement);
-// Monaco's token theme requires six-digit hex values; CSS can shorten them.
-const color = (name: string) =>
-  palette
-    .getPropertyValue('--' + name)
-    .trim()
-    .replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
-monaco.editor.defineTheme('superwiki', {
-  base: 'vs',
-  inherit: true,
-  rules: [
-    { token: 'keyword.md', foreground: '345577' },
-    { token: 'string.link.md', foreground: '286B65' },
-  ],
-  colors: {
-    'editor.background': color('paper'),
-    'editor.foreground': color('ink'),
-    'editorLineNumber.foreground': color('muted'),
-    'editorLineNumber.activeForeground': color('primary'),
-    'editor.lineHighlightBackground': color('canvas'),
-    'editor.selectionBackground': color('active'),
-    'editorCursor.foreground': color('primary'),
-    'editorIndentGuide.background1': color('line'),
-  },
-});
+function applyEditorTheme() {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const palette = getComputedStyle(document.documentElement);
+  // Monaco's token theme requires six-digit hex values; CSS can shorten them.
+  const color = (name: string) =>
+    palette
+      .getPropertyValue('--' + name)
+      .trim()
+      .replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
+  monaco.editor.defineTheme('superwiki', {
+    base: dark ? 'vs-dark' : 'vs',
+    inherit: true,
+    rules: [
+      { token: 'keyword.md', foreground: dark ? 'B9D9FF' : '345577' },
+      { token: 'string.link.md', foreground: dark ? '9DE2D6' : '286B65' },
+    ],
+    colors: {
+      'editor.background': color('paper'),
+      'editor.foreground': color('ink'),
+      'editorLineNumber.foreground': color('muted'),
+      'editorLineNumber.activeForeground': color('primary'),
+      'editor.lineHighlightBackground': color('canvas'),
+      'editor.selectionBackground': color('active'),
+      'editorCursor.foreground': color('primary'),
+      'editorIndentGuide.background1': color('line'),
+    },
+  });
+  monaco.editor.setTheme('superwiki');
+}
 export interface BufferState {
   model: monaco.editor.ITextModel;
   view: monaco.editor.ICodeEditorViewState | null;
@@ -70,6 +74,9 @@ export default function CodePane(props: Props) {
       entry = { model, view: null };
       buffers.set(path, entry);
     } else if (entry.model.getValue() !== body) entry.model.setValue(body);
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    applyEditorTheme();
+    media.addEventListener('change', applyEditorTheme);
     const editor = monaco.editor.create(host.current!, {
       model: entry.model,
       theme: 'superwiki',
@@ -113,6 +120,7 @@ export default function CodePane(props: Props) {
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => latest.current.save());
     cursor();
     return () => {
+      media.removeEventListener('change', applyEditorTheme);
       jump.current = null;
       entry.view = editor.saveViewState();
       edit.dispose();

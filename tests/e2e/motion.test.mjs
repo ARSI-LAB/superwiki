@@ -27,7 +27,7 @@ test('打开工作台时，加载提示居中并避开窗口按钮', async (t) =
   );
 
   await finishLoading.evaluate((finish) => finish());
-  await page.getByRole('heading', { name: '连接项目知识库' }).waitFor();
+  await page.getByRole('heading', { name: '连接项目' }).waitFor();
   assert.equal(await status.count(), 0);
 });
 

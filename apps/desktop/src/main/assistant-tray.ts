@@ -140,11 +140,11 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
             type: 'checkbox' as const,
             label:
               kind === 'reviewSkill'
-                ? '自动自我改进检视Skill'
+                ? '自动改进代码审查规则'
                 : kind === 'submission'
-                  ? '自动归档投稿'
+                  ? '自动合入成员 PR'
                   : kind === 'dreaming'
-                    ? '自动整理 Wiki'
+                    ? '自动整理团队知识库'
                     : '自动跟进提问',
             checked: tasks[kind],
             click: action(team, async () => {

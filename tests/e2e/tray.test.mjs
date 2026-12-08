@@ -39,7 +39,7 @@ test(
           globalThis.testTrayMenu = menu;
           const team = template.find((item) => item.label?.startsWith('团队自动化 ·'));
           globalThis.testEnableReview = team.submenu.find(
-            (item) => item.label === '自动自我改进检视Skill',
+            (item) => item.label === '自动改进代码审查规则',
           ).click;
           Menu.buildFromTemplate = build;
         }

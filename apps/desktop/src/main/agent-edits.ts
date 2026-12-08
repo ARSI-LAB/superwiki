@@ -16,6 +16,7 @@ import type { WorkspaceSession } from './workspace-session.js';
 export function agentEdits(session: WorkspaceSession) {
   const proposals = new Map<string, { view: AgentEditProposal; publish(): Promise<{ url: string }> }>();
   const turns = new Map<string, Promise<ChatResult>>();
+  const controllers = new Map<string, AbortController>();
   const attempts = new Map<string, ReturnType<typeof turnState>>();
   function turnState(dir: string, repo: string, projectId: string, id: string) {
     return {
@@ -34,7 +35,7 @@ export function agentEdits(session: WorkspaceSession) {
       throw Error('项目绑定已变更，请重新打开。');
     return item.publish();
   }
-  const requests: Pick<DesktopHandlers, 'agentTurn' | 'publishAgentEdit'> = {
+  const requests: Pick<DesktopHandlers, 'agentTurn' | 'stopAgentTurn' | 'publishAgentEdit'> = {
     agentTurn(id, question, conversation) {
       if (!/^[\w-]{1,80}$/.test(id)) throw Error('无效的消息标识。');
       const previous = turns.get(id);
@@ -44,6 +45,8 @@ export function agentEdits(session: WorkspaceSession) {
       const { repo, projectId } = session.activeTeam();
       const attempt = attempts.get(id) ?? turnState(dir, repo, projectId, id);
       attempts.set(id, attempt);
+      const controller = new AbortController();
+      controllers.set(id, controller);
       const { prepared, submitted, operations, writes, issues } = attempt;
       function proposal(
         action: AgentEditProposal['action'],
@@ -234,12 +237,14 @@ export function agentEdits(session: WorkspaceSession) {
         const call = entry.call;
         entry.call = async (args) => {
           session.checkSession(started);
+          controller.signal.throwIfAborted();
           if (entry.annotations.readOnlyHint) return call(args);
           return session.withSettings(async () => {
             session.checkSession(started);
             const bound = await core.binding(dir);
             if (bound.projectId !== projectId || bound.repo !== repo)
               throw Error('项目绑定已变更，请重新打开。');
+            controller.signal.throwIfAborted();
             const key =
               id +
               ':' +
@@ -257,7 +262,7 @@ export function agentEdits(session: WorkspaceSession) {
           });
         };
       }
-      const response = askKnowledge(dir, question, conversation, tools)
+      const response = askKnowledge(dir, question, conversation, tools, controller.signal)
         .then((result) => {
           session.checkSession(started);
           return {
@@ -266,8 +271,16 @@ export function agentEdits(session: WorkspaceSession) {
             operations,
           };
         })
-        .catch((error) => {
+        .catch(async (error) => {
           session.checkSession(started);
+          if (controller.signal.aborted)
+            return session.withSettings(() => ({
+              answer: '已停止本轮处理。已完成的操作可在下方查看。',
+              sources: [],
+              checked: [],
+              operations,
+              proposals: [...prepared.values()].filter((p) => !submitted.has(p.token)),
+            }));
           if (operations.length)
             return {
               answer: '以下操作已完成。处理后续步骤时遇到问题：' + (error as Error).message,
@@ -278,9 +291,15 @@ export function agentEdits(session: WorkspaceSession) {
             };
           if (turns.get(id) === response) turns.delete(id);
           throw error;
+        })
+        .finally(() => {
+          if (controllers.get(id) === controller) controllers.delete(id);
         });
       turns.set(id, response);
       return response;
+    },
+    async stopAgentTurn(id) {
+      controllers.get(id)?.abort();
     },
     publishAgentEdit(token) {
       const id = session.id;
@@ -293,6 +312,8 @@ export function agentEdits(session: WorkspaceSession) {
   return {
     requests,
     clear() {
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
       turns.clear();
       proposals.clear();
       attempts.clear();

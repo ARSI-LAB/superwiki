@@ -4,7 +4,7 @@
 
 ## Demo 阶段的开发原则
 
-以当前产品设计为准。变更接口、配置或数据格式时，直接更新实现、调用方、测试和文档，删除已被替代的分支。旧版兼容层、迁移脚本和过渡开关仅在需求明确要求时添加。
+以当前产品设计为准。变更接口、配置或数据格式时，直接更新实现、调用方、测试和文档，删除已被替代的分支。发现不兼容的历史实现或数据格式时直接删除对应的旧内容，不添加兼容层、迁移入口或过渡开关。用户连接项目或初始化 Wiki 时，所选目标可以直接覆盖旧绑定和不兼容的 Wiki 布局。
 
 ## 模块职责与依赖
 
@@ -15,8 +15,8 @@ CLI 和桌面端通过共享包访问业务功能。Curator 可以调用 Collect
 | 位置 | 职责与修改原则 |
 | --- | --- |
 | `packages/core/` | 实现项目接入、Wiki 同步与编辑、草稿和分享等共用操作，封装本地文件、Git 和 GitHub 访问。编辑器和成员首页从 [Wiki 修订发布](packages/core/src/wiki-publish.ts) 创建 PR；同步与发布共用[快照校验](packages/core/src/wiki-tree.ts)。草稿预览、发布和活动查询使用[投稿状态文件](packages/core/src/submission-state.ts)。保持该包独立于 Electron、CLI 参数和 Curator 调度。 |
-| `packages/collector/` | 从 Codex JSONL 读取项目会话，按优先级整理并脱敏，用一次提取请求生成候选。Personal Experience Manager 在隔离工作区读取来源差异和已有 Inbox，直接编辑成员 Markdown。程序保存来源版本、验证 Git 差异并管理待分享批次。[提示词与输入模板](assets/collector/)随 CLI 一起分发。 |
-| `packages/curator/` | 编排投稿审阅、团队求证和成员助手任务，管理轮询、Webhook、任务状态及 Agent CLI 调用。[控制入口](packages/curator/src/curator-control.ts)启动或通知后台进程，[团队工作器](packages/curator/src/curator-worker.ts)执行调度。知识问答也由此包组装快照、检索与 Agent 调用。 |
+| `packages/collector/` | 从 Codex JSONL 读取项目会话，按优先级整理并脱敏，用一次提取请求生成候选。Personal Experience Manager 在隔离工作区直接编辑本人成员 Markdown，程序核对实际差异、管理来源版本并续改开放投稿。[提示词与输入模板](assets/collector/)随 CLI 一起分发。 |
+| `packages/curator/` | 编排投稿审阅、团队求证和成员助手任务，管理定时调度、任务状态及 Agent CLI 调用。[控制入口](packages/curator/src/curator-control.ts)启动或通知后台进程，[团队工作器](packages/curator/src/curator-worker.ts)执行调度。知识问答也由此包组装快照、检索与 Agent 调用。 |
 | `apps/cli/` | 负责命令分派、参数、帮助、人类可读输出及 `--json` 接口。在对应命令组用 [defineCommand](apps/cli/src/command.ts) 声明参数、执行函数及人类可读输出。JSON 直接序列化执行结果。 |
 | `apps/desktop/` | 负责 Electron 应用、React 工作台和桌面系统集成。桌面构建复用 [CLI 构建脚本](apps/cli/scripts/build.mjs) 生成随应用分发的 CLI 和 Curator。 |
 | `assets/` | `wiki-template/` 提供仓库级文件，`project-template/` 提供首个及后续项目的目录骨架，`skills/superwiki/` 是分发给项目成员的 Skill，`curator/` 是整理任务提示词，`review-skill/` 是单独分发的 Node 工作器，包含自身的运行时锁文件。修改分发内容时编辑此处的源文件；涉及目录或收录规则时同步核对 [Wiki 格式](docs/wiki-format.md)。 |

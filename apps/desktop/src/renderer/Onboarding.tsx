@@ -1,7 +1,7 @@
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { WikiPicker } from './WikiPicker';
 import type { DesktopApi } from '../shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { DesktopUpdater } from './DesktopUpdater';
 import { EnvironmentDetails, useEnvironmentDiagnostics } from './EnvironmentDiagnostics';
@@ -13,27 +13,30 @@ import './onboarding.css';
 
 type Directory = Awaited<ReturnType<DesktopApi['inspectDirectory']>>;
 interface AccessState {
-  project?: Pick<Directory, 'dir' | 'repo' | 'projectId'>;
+  dir?: string;
   preparedRepo?: string;
   repo?: string;
   projectId?: string;
-  attach?: boolean;
   recover?: boolean;
   returnTo?: string;
+}
+
+type StepState = '可选' | '待选择' | '待添加' | '待就绪' | '检查中' | '需处理' | '已完成';
+
+function StepStatus({ state, label = state }: { state: StepState; label?: string }) {
+  return (
+    <span className="setup-step-status" data-state={state} role="img" aria-label={label}>
+      {state === '已完成' && <Icon name="check" />}
+      {label}
+    </span>
+  );
 }
 
 function ProjectNameField({ initial = '' }: { initial?: string }) {
   return (
     <label>
       项目名称
-      <input
-        name="title"
-        required
-        pattern={'.*\\S.*'}
-        title="请输入项目名称"
-        defaultValue={initial}
-        placeholder="例如：商城"
-      />
+      <input name="title" required pattern={'.*\\S.*'} title="请输入项目名称" defaultValue={initial} />
     </label>
   );
 }
@@ -43,8 +46,7 @@ export function Welcome() {
   const navigate = useNavigate();
   const state: AccessState = useLocation().state ?? {};
   const unavailable = home.unavailableProject;
-  const initialTeam = state.attach ? home.team : (unavailable ?? home.pendingSetup);
-  const initialDir = state.project?.dir ?? (state.repo === undefined ? home.pendingSetup?.dir : undefined);
+  const initialDir = state.dir;
   const [project, setProject] = useState<Directory>();
   const [checkingDir, setCheckingDir] = useState(!!initialDir);
   const [dirError, setDirError] = useState('');
@@ -68,9 +70,9 @@ export function Welcome() {
       current = false;
     };
   }, [initialDir]);
-  const [wiki, setWiki] = useState(state.repo ?? initialTeam?.repo ?? '');
+  const [wiki, setWiki] = useState(state.repo ?? unavailable?.repo ?? '');
   const [projectId, setProjectId] = useState(
-    state.projectId ?? (state.repo ? '' : initialTeam?.projectId) ?? '',
+    state.projectId ?? (state.repo ? '' : unavailable?.projectId) ?? '',
   );
   const [catalog, setCatalog] = useState<
     Awaited<ReturnType<DesktopApi['inspectWikiRepository']>> & {
@@ -117,48 +119,54 @@ export function Welcome() {
     !diagnostics.pending &&
     diagnostics.tools.some((t) => t.tool === 'git' && t.version) &&
     diagnostics.tools.some((t) => t.tool === 'gh' && t.login);
+  const envPanel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!diagnostics.pending && !canJoin && envPanel.current) envPanel.current.open = true;
+  }, [canJoin, diagnostics.pending]);
   const conflict = !!(project?.repo && wiki && project.repo.toLowerCase() !== wiki.toLowerCase());
   const bound = !!(
     project?.personal &&
     wiki &&
     !conflict &&
     project.projectId === projectId &&
-    (selected || list?.error || list?.initializationReason)
+    (selected || list?.error)
   );
-  const switching = !!(project?.personal && !conflict && selected && selected.id !== project.projectId);
-  const skillConflicts = project?.skillConflicts ?? [];
-  const keepSkill = !!skillConflicts.length && !bound && !conflict;
-  const canConnect = !!(project && wiki && (conflict || bound || (selected && canJoin)));
-  const registered = home.teams.find(
-    (team) => team.repo.toLowerCase() === wiki.toLowerCase() && team.projectId === projectId,
-  );
-  const prepared = !!wiki && (wiki === state.preparedRepo || wiki === home.pendingSetup?.repo);
+  const switching = !!(project?.personal && selected && (conflict || selected.id !== project.projectId));
+  const canConnect = !!(project && wiki && (bound || (selected && canJoin)));
+  const prepared = !!wiki && wiki === state.preparedRepo;
   const emptyWiki = !!list && !list.error && !list.initializationReason && !list.projects.length;
-  const canManage =
-    !registered?.dirs.length &&
-    (selected || registered) &&
-    (prepared ||
-      (!project &&
-        (!home.team ||
-          home.team.repo.toLowerCase() !== wiki.toLowerCase() ||
-          home.team.projectId !== projectId)));
+  const wikiState: StepState = !wiki
+    ? '待选择'
+    : !list
+      ? '检查中'
+      : list.error || list.initializationReason
+        ? '需处理'
+        : '已完成';
+  const projectState: StepState =
+    wikiState !== '已完成' ? '待就绪' : emptyWiki ? '待添加' : selected ? '已完成' : '待选择';
+  const directoryState: StepState = checkingDir
+    ? '检查中'
+    : dirError
+      ? '需处理'
+      : project
+        ? '已完成'
+        : '待选择';
   function connectionStatus() {
     if (connecting) return '正在连接项目…';
-    if (dirError) return '请重新选择本地代码目录';
-    if (checkingDir) return '正在检查本地代码目录…';
-    if (conflict) return '本地目录已连接其他知识库';
+    if (dirError) return '请重新选择本地项目仓库';
+    if (checkingDir) return '正在检查本地项目仓库…';
     if (bound) return selected ? '此目录已连接到「' + selected.title + '」' : '可以打开此目录已绑定的项目';
     if (!wiki) return '下一步：选择或创建团队知识库';
     if (!list) return '正在读取项目…';
     if (list.initializationReason) return '请先初始化团队知识库';
     if (list.error) return '请检查知识库地址或访问权限';
     if (!selected) return '请选择要连接的项目';
-    if (!project) return '下一步：选择本地代码目录';
+    if (!project) return '下一步：选择本地项目仓库';
     if (diagnostics.pending) return '正在检查本机环境…';
     if (!canJoin) return '请检查本机环境';
     if (joinError) return '连接尚未完成';
-    if (switching) return '将「' + base(project.dir) + '」切换到「' + selected.title + '」';
-    return '将「' + base(project.dir) + '」连接到「' + selected.title + '」';
+    if (switching) return '将「' + project.dir + '」切换到「' + selected.title + '」';
+    return '将「' + project.dir + '」连接到「' + selected.title + '」';
   }
   async function open(dir: Directory) {
     if (!dir.repo || !dir.projectId) return;
@@ -171,6 +179,7 @@ export function Welcome() {
       if (!dir) return;
       setDirError('');
       setJoinError('');
+      setCheckingDir(true);
       let next: Directory;
       try {
         next = await api.inspectDirectory(dir);
@@ -178,6 +187,8 @@ export function Welcome() {
         setProject(undefined);
         setDirError(errorText(cause));
         return;
+      } finally {
+        setCheckingDir(false);
       }
       setProject(next);
       if (next.repo && (!wiki || next.repo.toLowerCase() === wiki.toLowerCase())) {
@@ -199,7 +210,7 @@ export function Welcome() {
     return navigate('/create', {
       state: {
         ...state,
-        project,
+        dir: project?.dir,
         repo: wiki,
         projectId,
         initializeSelected,
@@ -212,14 +223,13 @@ export function Welcome() {
     run(async () => {
       setConnecting(true);
       try {
-        if (conflict && !project.personal && project.repo) {
-          selectWiki(project.repo);
-          setProjectId(project.projectId ?? '');
-          return;
-        }
-        if (conflict || bound) return await open(project);
-        const joined = await api.join(project.dir, wiki, projectId, keepSkill);
+        if (bound) return await open(project);
+        const joined = await api.join(project.dir, wiki, projectId);
         sessionStorage.setItem('joinedProject', joined.projectDir);
+        sessionStorage.setItem(
+          'offerProjectSkill',
+          JSON.stringify([joined.projectDir, joined.repo, joined.projectId]),
+        );
         window.location.reload();
       } catch (cause) {
         setJoinError(errorText(cause));
@@ -227,9 +237,6 @@ export function Welcome() {
         try {
           const refreshed = await api.inspectDirectory(project.dir);
           setProject(refreshed);
-          if (!keepSkill && refreshed.skillConflicts.length && errorText(cause).includes('本地成员 Skill')) {
-            setJoinError('本地 Skill 在上次检查后发生了变化。请确认上方列出的文件，再继续连接。');
-          }
         } catch (inspectionError) {
           setProject(undefined);
           setDirError(errorText(inspectionError));
@@ -250,28 +257,31 @@ export function Welcome() {
         )}
         {home.teams.length > 0 && (!home.team || state.recover) && <ProjectSwitcher />}
         <header className="setup-heading">
-          <h1 tabIndex={-1}>连接项目知识库</h1>
+          <h1 tabIndex={-1}>连接项目</h1>
           <p>
             {prepared && emptyWiki
               ? '团队知识库已就绪。你可以在库中添加项目，也可以稍后再来。'
               : unavailable && !project
                 ? '上次连接的「' +
                   unavailable.title +
-                  '」无法从原目录打开。请选择移动后的目录，或打开其他项目。'
-                : '选择团队知识库和项目，连接本地代码目录后即可浏览、提问和分享。'}
+                  '」需要重新连接。请选择当前的本地项目仓库，或打开其他项目。'
+                : '把本地项目仓库连到团队知识库，就能查看这个项目的文档和团队经验。'}
           </p>
         </header>
         <div className="access-board">
-          <section className="access-row" aria-label="团队知识库">
-            <span className="setup-icon">
-              <Icon name="book" />
-            </span>
+          <section className="access-row" aria-labelledby="bind-wiki-label">
+            <StepStatus
+              state={wikiState}
+              label={
+                wikiState === '需处理' ? (list?.initializationReason ? '待初始化' : '无法读取') : wikiState
+              }
+            />
             <div className="access-value">
-              <h2>团队知识库</h2>
-              <p>{wiki || '在这里保存团队共享的知识。已有团队仓库时，可直接粘贴 GitHub 地址。'}</p>
+              <h2 id="bind-wiki-label">选择团队知识库</h2>
+              <p>{wiki || '输入团队知识库的 GitHub 地址。如果团队还没有知识库，可以在这里创建。'}</p>
             </div>
             <div className="actions">
-              <Button disabled={busy} action={() => setChoosing(true)}>
+              <Button kind={wiki ? 'secondary' : 'primary'} disabled={busy} action={() => setChoosing(true)}>
                 {wiki ? '更换知识库' : '选择知识库'}
               </Button>
               {!wiki && (
@@ -282,16 +292,17 @@ export function Welcome() {
             </div>
           </section>
           {wiki && (
-            <section className="access-row project-row" aria-label="知识库中的项目">
-              <span className="setup-icon">
-                <Icon name="git" />
-              </span>
+            <section className="access-row project-row" aria-labelledby="bind-project-label">
+              <StepStatus
+                state={projectState}
+                label={projectState === '待就绪' ? (list ? '先检查知识库' : '正在读项目') : projectState}
+              />
               <div className="access-value">
-                <h2 id="bind-project-label">知识库中的项目</h2>
+                <h2 id="bind-project-label">选择要连接的项目</h2>
                 {!list ? (
                   <p role="status">正在读取项目…</p>
                 ) : list.initializationReason ? (
-                  <p role="status">{list.initializationReason} 初始化可补齐知识库所需的文件。</p>
+                  <p role="status">{list.initializationReason} 初始化会写入当前 Wiki 格式。</p>
                 ) : list.error ? (
                   <div className="setup-feedback" role="alert">
                     <p>
@@ -305,70 +316,81 @@ export function Welcome() {
                     </details>
                   </div>
                 ) : list.projects.length > 1 ? (
-                  <select
-                    aria-labelledby="bind-project-label"
-                    value={projectId}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setProjectId(e.target.value);
-                      setJoinError('');
-                    }}
-                  >
-                    <option value="" disabled>
-                      请选择项目
-                    </option>
-                    {list.projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {list.projects.some((other) => other.id !== p.id && other.title === p.title)
-                          ? p.title + '（' + p.id + '）'
-                          : p.title}
+                  <div className="project-choice-field">
+                    <Icon name="folder" />
+                    <select
+                      aria-labelledby="bind-project-label"
+                      value={projectId}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setProjectId(e.target.value);
+                        setJoinError('');
+                      }}
+                    >
+                      <option value="" disabled>
+                        请选择项目
                       </option>
-                    ))}
-                  </select>
+                      {list.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {list.projects.some((other) => other.id !== p.id && other.title === p.title)
+                            ? p.title + '（' + p.id + '）'
+                            : p.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 ) : (
                   <p>{list.projects[0]?.title ?? '知识库中还没有项目'}</p>
                 )}
               </div>
-              <div className="actions">
-                {list?.initializationReason ? (
-                  <Button disabled={busy} action={() => showWikiSetup(true)}>
-                    初始化知识库
-                  </Button>
-                ) : (
-                  <Button
-                    kind={emptyWiki ? 'primary' : 'link'}
-                    icon="plus"
-                    disabled={busy || !list || !!list.error}
-                    action={() => run(async () => setAdding(true))}
+              {wiki && (
+                <div className="actions">
+                  {list?.initializationReason ? (
+                    <Button disabled={busy} action={() => showWikiSetup(true)}>
+                      初始化知识库
+                    </Button>
+                  ) : (
+                    <Button
+                      kind={emptyWiki ? 'primary' : 'link'}
+                      icon="plus"
+                      disabled={busy || !list || !!list.error}
+                      action={() => run(async () => setAdding(true))}
+                    >
+                      添加项目
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    className="link refresh-projects"
+                    aria-label="刷新项目"
+                    title="刷新项目"
+                    disabled={busy || !list}
+                    onClick={() => setRevision((n) => n + 1)}
                   >
-                    添加项目
-                  </Button>
-                )}
-                <button
-                  type="button"
-                  className="link refresh-projects"
-                  aria-label="刷新项目"
-                  title="刷新项目"
-                  disabled={busy || !list}
-                  onClick={() => setRevision((n) => n + 1)}
-                >
-                  <Icon name="refresh" />
-                </button>
-              </div>
+                    <Icon name="refresh" />
+                  </button>
+                </div>
+              )}
             </section>
           )}
           {(!emptyWiki || project) && (
-            <section className="access-row" aria-label="本地代码目录">
-              <span className="setup-icon">
-                <Icon name="folder" />
-              </span>
+            <section className="access-row" aria-labelledby="bind-directory-label">
+              <StepStatus
+                state={directoryState}
+                label={dirError ? '请重选目录' : conflict ? '已连到其他库' : directoryState}
+              />
               <div className="access-value">
-                <h2>本地代码目录</h2>
+                <h2 id="bind-directory-label">选择本地项目仓库</h2>
                 <p>
                   {project?.dir ??
-                    (unavailable
-                      ? '上次的目录：' + unavailable.dir
-                      : '选择这台电脑上平时开发、启动 Agent 的 Git 仓库。')}
+                    (unavailable ? (
+                      '上次的目录：' + unavailable.dir
+                    ) : (
+                      <>
+                        选择这个项目在本机的 Git 仓库根目录。团队知识会同步到该目录下的{' '}
+                        <code>.superwiki/</code>。
+                      </>
+                    ))}
                 </p>
                 {dirError && (
                   <div role="alert" className="setup-feedback">
@@ -388,24 +410,9 @@ export function Welcome() {
                 )}
               </div>
               <Button disabled={busy || checkingDir} action={pickProject}>
-                {project ? '更换目录' : '选择本地目录'}
+                {project ? '更换仓库' : '选择本地仓库'}
               </Button>
             </section>
-          )}
-          {keepSkill && (
-            <div className="setup-skill-note">
-              <Icon name="file" />
-              <div>
-                <strong>这个目录已有自定义的 SuperWiki Skill</strong>
-                <p>Agent 将继续使用本地说明。选择「保留本地版本并连接」即可同步项目知识。</p>
-                <details>
-                  <summary>查看将保留的文件</summary>
-                  {skillConflicts.map((name) => (
-                    <code key={name}>.agents/skills/superwiki/{name}</code>
-                  ))}
-                </details>
-              </div>
-            </div>
           )}
           {joinError && (
             <div className="setup-feedback join-feedback" role="alert">
@@ -413,58 +420,37 @@ export function Welcome() {
               <p>{joinError}</p>
             </div>
           )}
-          {(!emptyWiki || conflict) && (
+          {!emptyWiki && (
             <footer className="access-status">
               <div role="status">
                 <strong>{connectionStatus()}</strong>
                 <p>
                   {conflict
-                    ? '此目录已绑定 ' + project?.repo + '。可以打开原项目或更换目录。'
+                    ? '连接后会覆盖此目录原有的 ' + project?.repo + ' 绑定。'
                     : bound
                       ? '打开此目录已连接的项目。'
                       : !canJoin && !diagnostics.pending
-                        ? '在下方展开本机环境，检查 Git 和 GitHub CLI 的登录状态。'
+                        ? '请在下方查看本机环境，处理提示后重新检查。'
                         : switching
                           ? '原项目的个人草稿会保留。你可以随时在项目设置中切换回来。'
                           : selected && project
                             ? '同步后即可打开项目首页、知识库和个人工作区。'
-                            : '团队知识保存在 GitHub，本地目录用来运行 Agent 和保存个人草稿。'}
+                            : ''}
                 </p>
               </div>
-              <Button kind="primary" disabled={busy || !canConnect} pending={connecting} action={connect}>
-                {connecting
-                  ? '正在连接…'
-                  : conflict && !project?.personal
-                    ? '使用目录原有的知识库'
-                    : conflict || bound
-                      ? '打开已绑定项目'
-                      : keepSkill
-                        ? '保留本地版本并连接'
-                        : switching
-                          ? '切换并同步'
-                          : '连接并同步'}
+              <Button
+                kind={canConnect ? 'primary' : 'secondary'}
+                disabled={busy || !canConnect}
+                pending={connecting}
+                pendingLabel="正在连接…"
+                action={connect}
+              >
+                {bound ? '打开已绑定项目' : switching ? '切换并同步' : '连接并同步'}
               </Button>
             </footer>
           )}
         </div>
-        {canManage && (
-          <div className="setup-manage">
-            <Button
-              kind="link"
-              disabled={busy}
-              action={() =>
-                run(async () => {
-                  await api.manageWiki(wiki, projectId);
-                  window.location.reload();
-                })
-              }
-            >
-              仅管理知识库
-            </Button>
-            <span>直接审阅分享和管理团队自动化，稍后可连接本地目录。</span>
-          </div>
-        )}
-        <details className="setup-tools">
+        <details className="setup-tools" ref={envPanel}>
           <summary>本机环境与更新</summary>
           <div className="local-settings">
             <EnvironmentDetails {...diagnostics} />
@@ -490,9 +476,16 @@ export function Welcome() {
               <Button disabled={busy} action={() => setAdding(false)}>
                 取消
               </Button>
-              <button form="add-project" className="primary" disabled={busy}>
-                {busy ? '正在创建…' : '创建项目'}
-              </button>
+              <Button
+                type="submit"
+                form="add-project"
+                kind="primary"
+                disabled={busy}
+                pending={busy}
+                pendingLabel="正在创建…"
+              >
+                创建项目
+              </Button>
             </>
           }
         >
@@ -504,7 +497,7 @@ export function Welcome() {
               run(async () => {
                 if (list.projects.some((p) => p.title === title))
                   throw Error('此项目已存在，请选择已有项目或更换项目名称。');
-                const added = await api.addWikiProject(wiki, title, project?.dir);
+                const added = await api.addWikiProject(wiki, title);
                 setProjectId(added.projectId);
                 setRevision((n) => n + 1);
                 setAdding(false);
@@ -568,8 +561,8 @@ export function Onboarding() {
             if (blocked || busy) return;
             run(async () => {
               const { repo } = create
-                ? await api.create(account.trim(), name.trim(), visibility, context.project?.dir)
-                : await api.initialize(address.trim(), context.project?.dir);
+                ? await api.create(account.trim(), name.trim(), visibility)
+                : await api.initialize(address.trim());
               await navigate('/welcome', {
                 state: { ...context, repo, projectId: '', preparedRepo: repo },
               });
@@ -647,7 +640,7 @@ export function Onboarding() {
                   placeholder="owner/team-wiki 或 GitHub 仓库地址"
                 />
                 <span id="existing-repo-hint" className="setup-note">
-                  初始化会保留已有文件。请确认你有仓库写入权限，且仓库已启用 Issues。
+                  初始化会覆盖旧 Wiki 布局和冲突的模板路径。请确认你有仓库写入权限，且仓库已启用 Issues。
                 </span>
               </label>
             )}
@@ -676,9 +669,15 @@ export function Onboarding() {
                 {error}
               </div>
             )}
-            <button className="primary" type="submit" disabled={busy || blocked}>
-              {busy ? '正在准备知识库…' : create ? '创建知识库' : '初始化仓库'}
-            </button>
+            <Button
+              type="submit"
+              kind="primary"
+              disabled={busy || blocked}
+              pending={busy}
+              pendingLabel="正在准备知识库…"
+            >
+              {create ? '创建知识库' : '初始化仓库'}
+            </Button>
           </footer>
         </form>
       </div>

@@ -100,7 +100,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     undefined,
   );
   assert.match(text, /checkpoint passed/);
-  assert.equal(path.dirname(result.draftPath), path.join(state, 'members/member/inbox'));
+  assert.equal(path.dirname(result.draftPath), path.join(state, 'member-drafts/member'));
   assert.match(await readFile(result.draftPath, 'utf8'), /real-thread/);
   assert.match(await readFile(result.draftPath, 'utf8'), /https:\/\/github\.com\/example\/source-code/);
   await appendFile(file, jsonl([{ type: 'event_msg', payload: { type: 'token_count' } }]));

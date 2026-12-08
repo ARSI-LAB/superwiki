@@ -2,7 +2,15 @@ import { createContext, useContext, type Context, type RefObject } from 'react';
 import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
 import type { useChatSession } from './useChatSession';
 
+export interface SummaryTask {
+  pending: boolean;
+  message: string;
+  targets: { file: string; label: string }[];
+}
 export interface Workbench {
+  summary: SummaryTask | null;
+  summarize(id: string): void;
+  dismissSummary(): void;
   chat: ReturnType<typeof useChatSession>;
   shares: ShareStatus[];
   desktopUpdate: DesktopUpdateStatus | null;

@@ -1,18 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Icon } from './Icon';
 import { api } from './model';
-import { External } from './ui';
 import { useWorkbench } from './workbench';
 
 export function ReviewSkillRepository({
   repo,
   history,
-  webhook,
   enabled,
 }: {
   repo: string;
   history?: string;
-  webhook: boolean;
   enabled: boolean;
 }) {
   const { run } = useWorkbench();
@@ -53,7 +50,6 @@ export function ReviewSkillRepository({
           </dd>
         </dl>
       )}
-      {webhook && target && <External url={url + '/settings/hooks'}>打开项目主仓的 Webhook 设置</External>}
     </>
   );
 }

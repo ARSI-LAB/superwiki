@@ -2,7 +2,7 @@ import { projectId } from '@superwiki/core';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import type { Mode, PublicConfig, Schedule, Task } from './config.js';
+import type { Mode, Config, Schedule, Task } from './config.js';
 
 export { readJson, storeJson, digest } from './runtime-files.js';
 export type { Task } from './config.js';
@@ -36,7 +36,7 @@ export interface Status {
   lastEnabledAt?: string;
   pid?: number;
   startedAt?: string;
-  config: PublicConfig;
+  config: Config;
   schedules: Record<Task, Schedule>;
   activeMode?: Mode | 'daily' | 'mixed';
   history?: Partial<
@@ -47,18 +47,11 @@ export interface Status {
   >;
   /** Effective worker interval, or the interval a new polling worker would use. */
   pollIntervalMs?: number;
-  listenPort?: number;
-  delivery?: Delivery;
   lastPollAt?: string;
   lastError?: string;
   dreaming?: import('./dreaming.js').DreamReport;
   recent: Result[];
   logFile: string;
-}
-export interface Delivery {
-  event: string;
-  id?: string;
-  at: string;
 }
 export interface Options {
   projectId: string;
@@ -76,7 +69,6 @@ export function paths(repo: string, opts: Options) {
   return {
     root,
     config: join(root, 'config.json'),
-    delivery: join(root, 'delivery.json'),
     log: join(root, 'curator.log'),
     status: join(root, 'status.json'),
     lock: join(root, 'process.lock'),

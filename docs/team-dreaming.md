@@ -1,10 +1,12 @@
-# 从成员 Inbox 整理团队知识
+# 从成员目录整理团队知识
 
-在已绑定项目执行 `superwiki curator dream`，或在桌面「Dreaming 整理 Wiki」中启动。指定其他 Wiki 时使用 `superwiki curator dream --repo acme/team-wiki --project-id storefront`。手动和定时任务共用同一个项目检查点。
+在已绑定项目执行 `superwiki curator dream`，或在桌面「Dreaming 整理 Wiki」中启动。从其他目录运行时使用 `superwiki curator dream --project <已接入的代码目录>`。手动和定时任务共用同一个项目检查点。
 
 ## 本轮材料
 
 程序固定团队 Wiki 默认分支的提交，生成 `team_experience_diff.md`。清单列出来源和正式知识的新增、修订、改名和撤回，以及项目求证讨论的回复。短差异直接附在清单中。Agent 可以按路径搜索、分页读当前或历史原文，并查看脱敏回复。首次运行、原提交脱离历史、提示词、项目规范或整理手册变化时重新核对现存材料。手动运行可以主动复核；定时运行在输入和策略都相同时跳过。
+
+例如商城成员 Mei 分享 `storefront/members/mei/refund-v2.md`。如果原稿验证了退款超时的重试条件，整理者可以更新 `storefront/skill/check-refund/SKILL.md`。如果还有经验证的客服恢复步骤，可更新 `storefront/workflow/恢复退款.md` 并引用同一原件。只适用于 Mei 本地环境的设置由 Mei 自己维护在 `storefront/members/mei/联调环境.md`。
 
 ## 哪些经验值得收录
 
@@ -22,7 +24,7 @@ Agent 先查已有条目，按本库 `format.md`、项目手册和代码仓归�
 ## 发布和待办
 
 - 有依据的改动由程序核对编辑范围、来源和站内链接，校验 Skill 附件及执行权限。通过后提交到默认分支。空差异不创建提交。
-- 能补测的事实写入临时 `questions/`。程序复用或创建带 `bounty` 和 `project:<标识>` 标签的 Issue，真实回复进入下一轮材料。
+- Agent 用 gh 查阅、回复或创建带 `bounty` 和 `project:<标识>` 标签的 Issue，真实回复进入下一轮材料。
 - 同条件实测相反、需要团队选择或涉及更改已有裁决的事项写入临时 `conflicts/`。程序把双方观察、来源、方案和目标页写入项目裁决 Issue。维护者在 Issue 确认、建议其他方案或暂缓。`superwiki curator conflicts` 和后台轮询会读取授权回复。需要改正文时提交关联 PR，由人审核合并后关闭 Issue。正文保留决定链接。成员投稿中的争议只能修订本人成员经验，团队裁决单独限制到本项目正式页面。
 
 项目状态目录的 `dreaming-runs/` 保存每轮的输入差异、实际正式知识差异和结果；`dreaming-pending.json` 在发布和待办送达后才清除。默认分支并发更新时重新读取基线。仓库布局和绑定方式见[团队 Wiki 格式](wiki-format.md)。

@@ -25,7 +25,6 @@ import {
   maybeRead,
   projectRoot,
   readBinding,
-  readJson,
   scratch,
   skillRelative,
   writeJson,
@@ -40,8 +39,7 @@ import { rememberProjectLocation } from './project-locations.js';
 
 const labels = [
   ['bounty', '007F85', '团队知识缺口和证据征集'],
-  ['superwiki-submission', '4168AF', '成员确认分享的知识内容'],
-  ['superwiki-review', 'C07923', '需要审阅的知识变更'],
+  ['needs-human', 'C07923', '需要人工处理，完成后移除'],
 ];
 
 function onboardingPrompt(readme: string) {
@@ -54,7 +52,7 @@ function onboardingPrompt(readme: string) {
   return cliSection && fence.exec(cliSection)?.[1];
 }
 
-export function memberPromptFromCache(repo: string, block = '') {
+function memberPromptFromCache(repo: string, block = '') {
   const target = /^superwiki wiki projects (\S+) --json\r?$/m.exec(block)?.[1];
   if (target?.toLowerCase() === repoURL(repo).toLowerCase()) {
     const guide = /^若本机缺少支持 project join 的 CLI，请先按此指南安装：(https:\/\/\S+)\s*$/m.exec(
@@ -76,21 +74,6 @@ export async function projectPrompt(projectDir: string): Promise<string> {
   return snapshot
     ? promptAtCommit(p.repo, await local(p, 'wiki-git'), snapshot.commit)
     : memberPrompt(p.repo);
-}
-
-export async function publishedPrompt(repo: string): Promise<string> {
-  return scratch(async (dir) => {
-    await git(dir, [
-      'clone',
-      '--bare',
-      '--depth=1',
-      '--filter=blob:none',
-      '--no-tags',
-      repoURL(repo) + '.git',
-      '.',
-    ]);
-    return promptAtCommit(repo, dir, 'HEAD');
-  });
 }
 
 async function projectLabel(repo: string, id: string) {
@@ -136,7 +119,22 @@ async function fetchWikiHead(dir: string, repo: string) {
   return branch;
 }
 
+function hasSingleProjectLayout(paths: Set<string>) {
+  return paths.has('superwiki.json') && paths.has('wiki/project/index.md') && !paths.has('wiki/PROJECT.md');
+}
 async function availableProjects(dir: string, commit: string) {
+  const markers = await git(dir, [
+    'ls-tree',
+    '--name-only',
+    '-z',
+    commit,
+    '--',
+    'superwiki.json',
+    'wiki/project/index.md',
+    'wiki/PROJECT.md',
+  ]);
+  if (hasSingleProjectLayout(new Set(markers.split('\0'))))
+    throw new InvalidWikiTree('这个 Wiki 使用旧的单项目布局。');
   const projects = await wikiProjectsAt(dir, commit);
   if (!projects.length) {
     const member = await git(dir, ['ls-tree', commit, '--', 'templates/member/index.md']);
@@ -202,23 +200,42 @@ async function treeEntries(dir: string, tree: string) {
     });
 }
 
-// Overlay only missing template files on the fetched commit, without checking out the user's files.
+// Replace incompatible paths in the Git tree without checking out remote files.
 async function completeWikiTree(dir: string, base: string, template: string) {
   const pathKey = (name: string) => name.normalize('NFC').toLowerCase();
   const entries = await treeEntries(dir, template);
   const expected = new Map(entries.map((entry) => [pathKey(entry.path), entry]));
   const present = new Set<string>();
-  for (const entry of await treeEntries(dir, base)) {
+  const original = await treeEntries(dir, base);
+  const obsolete = new Set<string>();
+  if (hasSingleProjectLayout(new Set(original.map((entry) => entry.path)))) {
+    for (const path of [
+      'superwiki.json',
+      'wiki',
+      'curator/memory.md',
+      'templates/member',
+      '.github/ISSUE_TEMPLATE/bounty.yml',
+      'README.md',
+    ])
+      obsolete.add(path);
+  }
+  for (const entry of original) {
     const target = expected.get(pathKey(entry.path));
     if (!target) continue;
     const compatible =
       target.mode === '040000' ? entry.mode === '040000' : /^100(?:644|755)$/.test(entry.mode);
-    if (!compatible || target.path !== entry.path)
-      throw Error('初始化需要路径 ' + target.path + '，请先处理仓库中的冲突路径：' + entry.path);
-    present.add(entry.path);
+    if (!compatible || target.path !== entry.path) obsolete.add(entry.path);
   }
-  const missing: TreeEdit[] = entries.filter((entry) => entry.mode !== '040000' && !present.has(entry.path));
-  return writeGitTree(dir, base, missing);
+  const edits: TreeEdit[] = [];
+  for (const entry of original) {
+    if (entry.mode === '040000') continue;
+    const parts = entry.path.split('/');
+    if (parts.some((_, index) => obsolete.has(parts.slice(0, index + 1).join('/'))))
+      edits.push({ path: entry.path, remove: true });
+    else present.add(entry.path);
+  }
+  edits.push(...entries.filter((entry) => entry.mode !== '040000' && !present.has(entry.path)));
+  return writeGitTree(dir, base, edits);
 }
 
 export async function init(input: string) {
@@ -289,8 +306,6 @@ export async function createWiki(name: string, visibility: 'private' | 'public' 
 }
 
 async function excludeLocal(projectDir: string) {
-  if (await git(projectDir, ['ls-files', '--', '.superwiki']))
-    throw new Error('代码仓库已经跟踪 .superwiki 文件，请先处理这些文件。');
   const file = resolve(projectDir, await git(projectDir, ['rev-parse', '--git-path', 'info/exclude']));
   const hasRule = /^\/\.superwiki\/\r?$/m;
   const readExclude = async () => (await maybeRead(file))?.toString() ?? '';
@@ -311,11 +326,15 @@ export async function inspectDirectory(cwd: string) {
     repo: binding?.repo ?? null,
     projectId: binding?.projectId ?? null,
     personal: !!binding?.memberLogin,
-    skillConflicts: await inspectMemberSkill(dir),
   };
 }
 
-export async function join(projectDir: string, input: string, id: string, keepLocalSkill = false) {
+export async function join(
+  projectDir: string,
+  input: string,
+  id: string,
+  keepLocalSkill: boolean | 'skip' = false,
+) {
   const root = await projectRoot(projectDir);
   const candidate = repoSlug(input);
   projectId(id);
@@ -323,11 +342,11 @@ export async function join(projectDir: string, input: string, id: string, keepLo
   await excludeLocal(root);
   const result = await locked(state, async () => {
     const config = await checked(root, '.superwiki/config.json');
-    const stored = await readJson<{ repo?: string; projectId?: string; memberLogin?: string }>(config);
-    const prior = stored?.projectId ? stored : undefined;
-    if (prior && prior.repo?.toLowerCase() !== candidate.toLowerCase()) {
-      throw new Error('本项目绑定的知识库与请求不符。请检查 ' + config);
-    }
+    const binding = await readBinding(root);
+    const prior =
+      binding?.repo.toLowerCase() === candidate.toLowerCase() && binding.projectId === id
+        ? binding
+        : undefined;
     const repo = prior?.repo ?? candidate;
     const project: Project = {
       projectDir: root,
@@ -335,7 +354,7 @@ export async function join(projectDir: string, input: string, id: string, keepLo
       repo,
       skillPath: pathJoin(root, skillRelative),
     };
-    await inspectMemberSkill(root, keepLocalSkill === true);
+    if (keepLocalSkill !== 'skip') await inspectMemberSkill(root, keepLocalSkill);
     // A first-time member needs a GitHub identity before fetching the Wiki.
     const firstLogin = !prior?.memberLogin ? await currentLogin() : undefined;
     await mkdir(await local(project, 'drafts'), { recursive: true });
@@ -350,7 +369,8 @@ export async function join(projectDir: string, input: string, id: string, keepLo
     ).toLowerCase();
 
     const memberDir = await prepareMember(project, memberLogin, snapshot.commit);
-    const preservedSkillFiles = await installMemberSkill(root, keepLocalSkill === true);
+    const preservedSkillFiles =
+      keepLocalSkill === 'skip' ? [] : await installMemberSkill(root, keepLocalSkill);
     await writeJson(config, { repo, projectId: id, memberLogin });
     return {
       ...project,

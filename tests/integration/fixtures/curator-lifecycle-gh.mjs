@@ -18,14 +18,14 @@ const pr = {
   user: { login: 'member' },
   author_association: 'COLLABORATOR',
   html_url: 'https://github.com/' + slug + '/pull/51',
-  head: { ref: 'submissions/another-member/storefront/abc', sha: 'a'.repeat(40), repo: { full_name: slug } },
+  head: { ref: 'notes', sha: readFileSync(path.join(dir, 'head'), 'utf8'), repo: { full_name: slug } },
   base: { ref: 'main', repo: { full_name: slug } },
-  labels: [{ name: 'superwiki-submission' }, { name: 'superwiki-review' }],
+  labels: [{ name: 'needs-human' }],
 };
 
 let result;
 if (args[1] === 'user') result = 'curator';
-else if (endpoint === '') result = { default_branch: 'main' };
+else if (endpoint === '') result = { default_branch: 'main', clone_url: path.join(dir, 'wiki') };
 else if (endpoint?.startsWith('/pulls?')) result = [phase === 'open' ? [pr] : []];
 else if (endpoint?.startsWith('/issues?')) result = [[]];
 else if (endpoint === '/pulls/51') result = pr;

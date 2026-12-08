@@ -43,7 +43,13 @@ test('仅接受 GitHub 已支持的主机、协议与端口组合', async () => 
 test('未安装全局 CLI 也可显示使用说明和稳定的 JSON 错误', () => {
   const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /superwiki curator run/);
+  assert.ok(help.stdout.includes('superwiki project join <owner/repo> --project-id <标识>'));
+  const catalog = spawnSync(process.execPath, [cli, '--help', '--json'], { encoding: 'utf8' });
+  for (const { name } of JSON.parse(catalog.stdout).commands)
+    assert.ok(help.stdout.includes(name.split(' ')[0]), name);
+  const group = spawnSync(process.execPath, [cli, 'curator'], { encoding: 'utf8' });
+  assert.match(group.stdout, /superwiki curator run/);
+  assert.doesNotMatch(group.stdout, /superwiki project join/);
   const collect = spawnSync(process.execPath, [cli, 'collect', '--help'], { encoding: 'utf8' });
   assert.match(collect.stdout, /collect <Codex会话文件>.*JSON/);
   assert.doesNotMatch(collect.stdout, /--project|--json/);
@@ -70,8 +76,15 @@ test('未安装全局 CLI 也可显示使用说明和稳定的 JSON 错误', () 
     ['wiki', 'sync', 'unexpected'],
     ['sync'],
     ['curator', 'status', '--once'],
+    ['curator', 'status', '--repo', 'example/team', '--project-id', 'storefront'],
+    ['wiki', 'projects', 'example/team', '--project', '.'],
+    ['assistant', 'configure', '--port', '8788'],
     ['assistant', 'configure', '--frequency', 'soon'],
     ['assistant', 'configure', '--bounty-mode', 'interval'],
+    ['project', 'join', 'example/team'],
+    ['wiki', 'add-project', 'example/team'],
+    ['assistant', 'source', 'thread'],
+    ['assistant', 'source', 'thread', '--withdraw', '--restore'],
     ['assistant', 'sync-memory'],
     ['assistant', 'configure', '--sync-enabled', 'on'],
   ]) {
@@ -93,8 +106,10 @@ test('帮助和版本的 JSON 输出可直接由脚本读取', () => {
     else {
       assert.ok(value.commands.length);
       assert.ok(value.globalFlags.includes('json'));
-      if (args.includes('join'))
+      if (args.includes('join')) {
         assert.deepEqual(value.commands[0].flags, ['project-id', 'keep-local-skill']);
+        assert.deepEqual(value.commands[0].requiredFlags, ['project-id']);
+      }
     }
   }
   const literal = spawnSync(process.execPath, [cli, '--', '--json'], { encoding: 'utf8' });

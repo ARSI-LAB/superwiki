@@ -20,62 +20,81 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
       (await promisify(execFile)(process.execPath, [cli, ...args, '--json'], { cwd: f.project, env: f.env }))
         .stdout,
     );
-  await writeFile(
-    join(f.project, '.superwiki/projects', f.repo, 'storefront/members/demo/inbox', 'install.md'),
-    '# 安装说明\n首次安装前检查目录。',
+  const wiki = join(f.temp, 'wiki');
+  await f.git('clone', '-q', f.gitdir, wiki);
+  const remoteFile = join(wiki, 'storefront/members/demo/install.md');
+  await mkdir(join(wiki, 'storefront/members/demo'), { recursive: true });
+  await writeFile(remoteFile, '# 安装说明\n旧步骤。\n');
+  await f.git('-C', wiki, 'add', '.');
+  await f.git(
+    '-C',
+    wiki,
+    '-c',
+    'user.name=Demo',
+    '-c',
+    'user.email=demo@example.org',
+    'commit',
+    '-qm',
+    '安装说明',
   );
+  await f.git('-C', wiki, 'push', '-q', 'origin', 'main');
+  await call('wiki', 'sync');
   await writeFile(
-    join(f.project, '.superwiki/projects', f.repo, 'storefront/members/demo/inbox', 'recovery.md'),
+    join(f.project, '.superwiki/projects', f.repo, 'storefront/member-drafts/demo', 'recovery.md'),
     '# 恢复说明\n中断时核对版本。',
   );
   model.managerResponses.push((input) => ({
-    reason: '补充 `inbox/install.md` 与 `./inbox/recovery.md`，保留原文链接。',
-    files: Object.fromEntries(input.documents.map((d) => [d.name, d.text + '\n新验证：记录产物版本。'])),
+    reason: '分别补充安装与恢复时机',
+    files: Object.fromEntries(
+      input.documents.map((d) => [
+        d.name,
+        d.text.replace('旧步骤。', '首次安装前检查目录。') + '\n新验证：记录产物版本。',
+      ]),
+    ),
   }));
   const file = await rollout(join(f.temp, 'desktop.jsonl'), f.project);
   const group = await call('collect', file);
   assert.equal(group.changeSets[0].files.length, 2);
   const { page } = await f.openProfile(f.data);
   await page.getByRole('button', { name: '待分享', exact: true }).click();
+  const changes = page.getByRole('region', { name: 'PR 文件差异' });
+  const install = changes
+    .locator('details')
+    .filter({ has: page.locator('summary', { hasText: 'install.md' }) });
+  await install.getByText('修改', { exact: true }).waitFor();
+  const displayedPatch = await install.locator('pre').textContent();
+  assert.match(displayedPatch, /-旧步骤。/);
+  assert.match(await install.innerText(), /\+首次安装前检查目录。/);
+  assert.match(await changes.innerText(), /新增[\s\S]*recovery.md/);
   await page.getByRole('button', { name: '预览分享', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.locator('details > summary').first().waitFor();
-  for (const summary of await dialog.locator('details > summary').all()) await summary.click();
-  const text = await dialog.innerText();
-  const archiveReason =
-    '补充 `storefront/members/demo/install.md` 与 `storefront/members/demo/recovery.md`，保留原文链接。';
-  assert.ok(text.includes(archiveReason));
-  assert.doesNotMatch(text, /inbox\/(?:install|recovery)\.md/);
-  for (const source of [
-    'install.md',
-    'recovery.md',
-    '首次安装前检查目录',
-    '中断时核对版本',
-    '新验证：记录产物版本',
-    '修改前',
-    '修改后',
-  ])
-    assert.ok(text.includes(source), source);
+  assert.equal(
+    await dialog.locator('.draft-diff').innerText(),
+    await page.locator('section.detail > .draft-diff').innerText(),
+  );
   await page.getByRole('button', { name: '继续编辑' }).click();
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   const id = group.changeSets[0].id;
-  const preview = await call('draft', 'preview', id);
+  await call('draft', 'preview', id);
   const state = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
   await writeFile(f.env.GH_STATE, JSON.stringify({ ...state, failNextCreate: true }));
   await assert.rejects(call('draft', 'publish', id), /PR 暂时无法创建/);
-  await page.getByRole('button', { name: '预览分享', exact: true }).click();
-  await dialog.getByRole('button', { name: '确认分享并提交 PR' }).click();
-  await page
-    .getByRole('region', { name: '分享回执' })
-    .getByText(/已提交 PR #/)
-    .waitFor();
   const result = await call('draft', 'publish', id),
     again = await call('draft', 'publish', id);
   assert.deepEqual(again, result);
-  const pulls = Object.values(JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls);
-  assert.equal(pulls.length, 1);
-  assert.equal(pulls[0].body, preview.pr.body);
-  assert.ok(pulls[0].body.includes(archiveReason));
+  assert.equal(Object.keys(JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls).length, 1);
+  const committedPatch = (
+    await f.git(
+      '--git-dir',
+      f.gitdir,
+      'diff',
+      result.branch + '^',
+      result.branch,
+      '--',
+      'storefront/members/demo/install.md',
+    )
+  ).stdout;
+  assert.equal(displayedPatch, committedPatch.slice(committedPatch.indexOf('\n@@') + 1));
   const paths = (
     await f.git('--git-dir', f.gitdir, 'diff-tree', '--no-commit-id', '--name-only', '-r', result.branch)
   ).stdout
@@ -85,25 +104,9 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
     'storefront/members/demo/install.md',
     'storefront/members/demo/recovery.md',
   ]);
-  await appendFile(file, jsonl([message('user', '再确认安装产物的版本')]));
-  model.responses.push({
-    rollout_slug: 'install-version',
-    rollout_summary: '# 安装后核对版本\n新一轮已核对安装版本。',
-  });
-  model.managerResponses.push((input) => ({
-    reason: '在 `inbox/install.md` 补充版本检查。',
-    files: { 'install.md': input.documents.find((d) => d.name === 'install.md').text + '\n安装后核对版本。' },
-  }));
-  const amended = await call('collect', file);
-  const revision = await call('draft', 'preview', amended.changeSets[0].id);
-  const updated = await call('draft', 'publish', amended.changeSets[0].id);
-  assert.equal(updated.url, result.url);
-  const open = JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls[result.branch];
-  assert.equal(open.body, revision.pr.body);
-  assert.ok(open.body.includes('在 `storefront/members/demo/install.md` 补充版本检查。'));
 });
 
-test('手动 Dreaming 多选本项目会话，重复整理复用内容指纹', async (t) => {
+test('批量整理本项目会话，重复整理复用内容指纹', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
   const model = await collectorService(t);
@@ -119,13 +122,21 @@ test('手动 Dreaming 多选本项目会话，重复整理复用内容指纹', a
   const button = (name) => page.getByRole('button', { name, exact: true });
   await button('个人自动化').click();
   for (let i = 0; i < 2; i++) {
-    await button('选择会话').click();
-    const group = page.getByRole('group', { name: '选择本项目的 Codex 会话' });
-    assert.equal(await group.getByRole('checkbox', { name: /other/ }).count(), 0);
-    await group.getByRole('checkbox', { name: /first/ }).check();
-    await group.getByRole('checkbox', { name: /second/ }).check();
-    await button('整理所选会话').click();
-    await group.waitFor({ state: 'detached' });
+    const previous = await page.evaluate(
+      async () => (await window.superwiki.assistant()).progress.lastReview,
+    );
+    await page
+      .getByRole('region', { name: '从 Agent 会话整理经验' })
+      .getByRole('button', { name: '运行一次' })
+      .click();
+    const deadline = Date.now() + 40000;
+    for (;;) {
+      const { progress, taskBusy } = await page.evaluate(() => window.superwiki.assistant());
+      assert.ok(!progress.errors.review, progress.errors.review);
+      if (progress.lastReview && progress.lastReview !== previous && !taskBusy.review) break;
+      assert.ok(Date.now() < deadline, JSON.stringify(progress));
+      await delay(100);
+    }
     assert.equal(model.requests.length, 2);
     assert.equal(model.managerRequests.length, 1);
     assert.deepEqual(model.managerRequests[0].body.sources.map((source) => source.name).sort(), [
@@ -135,13 +146,13 @@ test('手动 Dreaming 多选本项目会话，重复整理复用内容指纹', a
   }
 });
 
-test('手选会话后首次自动扫描补齐遗漏，续写失败保留进度并可重试', async (t) => {
+test('首次自动扫描整理近期会话，续写失败保留进度并可重试', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
   const model = await collectorService(t);
   Object.assign(f.env, model.env);
   const sessions = join(f.env.CODEX_HOME, 'sessions');
-  const a = await rollout(join(sessions, 'a.jsonl'), f.project, 'thread-a', [message('user', '核验手选甲')]);
+  const a = await rollout(join(sessions, 'a.jsonl'), f.project, 'thread-a', [message('user', '核验自动甲')]);
   await rollout(join(sessions, 'b.jsonl'), f.project, 'thread-b', [message('user', '核验自动乙')]);
   const old = await rollout(join(sessions, 'old.jsonl'), f.project, 'old');
   const expired = new Date(Date.now() - 8 * 86400_000);
@@ -149,13 +160,8 @@ test('手选会话后首次自动扫描补齐遗漏，续写失败保留进度�
 
   const { page } = await f.openProfile(f.data);
   await page.getByRole('button', { name: '个人自动化', exact: true }).click();
-  await page.getByRole('button', { name: '选择会话' }).click();
-  await page.getByRole('checkbox', { name: /thread-a/ }).check();
-  await page.getByRole('button', { name: '整理所选会话' }).click();
-  await page.getByRole('group', { name: '选择本项目的 Codex 会话' }).waitFor({ state: 'detached' });
   const inputs = () => model.requests.map((req) => req.body.input.map((m) => m.content[0].text).join(''));
-  assert.equal(inputs().length, 1);
-  assert.match(inputs()[0], /核验手选甲/);
+  assert.equal(inputs().length, 0);
 
   await page.evaluate(() =>
     window.superwiki.configureAssistant(false, {
@@ -198,7 +204,8 @@ test('手选会话后首次自动扫描补齐遗漏，续写失败保留进度�
   const first = await scheduledRun();
   assert.ok(Date.parse(first.autoScanStartedAt));
   assert.equal(inputs().length, 2);
-  assert.match(inputs()[1], /核验自动乙/);
+  assert.ok(inputs().some((input) => input.includes('核验自动甲')));
+  assert.ok(inputs().some((input) => input.includes('核验自动乙')));
   await appendFile(a, jsonl([message('user', '甲的续写验收')]));
   model.responses.push(503);
   const failed = await scheduledRun(true);
@@ -209,6 +216,45 @@ test('手选会话后首次自动扫描补齐遗漏，续写失败保留进度�
   assert.ok(retried.autoScanStartedAt > first.autoScanStartedAt);
   assert.equal(inputs().length, 4);
   assert.equal(inputs()[3], inputs()[2]);
+});
+
+test('任务历史汇总提问结果，并能定位到仍待确认的回复', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const { page } = await f.openProfile(f.data);
+  await page.getByRole('button', { name: '个人自动化', exact: true }).click();
+  await page.getByText('当前没有待确认的回复。').waitFor();
+  await page.evaluate(() => window.superwiki.configureAssistant(false, {}));
+  const [dir] = (await readdir(f.env.SUPERWIKI_MEMBER_HOME, { withFileTypes: true })).filter((entry) =>
+    entry.isDirectory(),
+  );
+  const root = join(f.env.SUPERWIKI_MEMBER_HOME, dir.name);
+  const discussions = [41, 42].map((number) => ({
+    kind: 'Issue',
+    number,
+    title: '问题 ' + number,
+    url: 'https://github.com/' + f.repo + '/issues/' + number,
+    outcome: number === 41 ? '已回复' : '待确认回复',
+  }));
+  const run = {
+    task: 'scan',
+    startedAt: new Date().toISOString(),
+    status: 'completed',
+    message: '已检查 2 个团队提问',
+    discussions,
+  };
+  await mkdir(join(root, 'worker-scan'), { recursive: true });
+  await writeFile(join(root, 'worker-scan/progress.json'), JSON.stringify({ runs: [run] }));
+  await writeFile(
+    join(root, 'replies.json'),
+    JSON.stringify({ 42: { ...discussions[1], version: 'v1', body: '答复正文', status: 'ready' } }),
+  );
+  const history = page.getByRole('region', { name: '任务运行历史' });
+  await history.locator('summary').filter({ hasText: '已回复 1 项 · 待确认回复 1 项' }).click();
+  await history.getByRole('button', { name: '编辑当前待确认回复' }).click();
+  const editor = page.getByRole('textbox', { name: '回复内容' });
+  assert.equal(await editor.inputValue(), '答复正文');
+  assert.equal(await editor.evaluate((node) => document.activeElement === node), true);
 });
 
 test('争议从待分享进入 Issue，刷新后可从我的分享打开；团队整理显示裁决链接', async (t) => {

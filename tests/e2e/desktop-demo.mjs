@@ -33,7 +33,7 @@ export async function exerciseDesktop(action, opts) {
   };
   const openCurator = async () => {
     await page
-      .getByRole('navigation', { name: '团队知识' })
+      .getByRole('navigation', { name: '团队维护' })
       .getByRole('button', { name: '团队自动化', exact: true })
       .click();
     await finish();
@@ -76,12 +76,10 @@ export async function exerciseDesktop(action, opts) {
       assert.equal(output.runtime.packaged, true);
       await shoot('packaged-finder-login');
     } else if (action === 'create' || action === 'init') {
-      if (!opts.repo) throw Error('缺少 --repo owner/name');
+      if (!opts.repo || !opts.project) throw Error('需要 --repo owner/name 和 --project 本地代码目录');
       await form('创建团队知识库');
-      await page.getByLabel('项目名称').fill(opts.title ?? projectId ?? 'storefront');
       if (action === 'create') {
         const [owner, name] = opts.repo.split('/');
-        await page.getByText('仓库设置', { exact: true }).click();
         await page.getByLabel('GitHub 账号或组织').fill(owner);
         await page.getByLabel('仓库名称').fill(name);
         assert.equal(await page.getByLabel('仓库可见性').inputValue(), 'private');
@@ -104,9 +102,15 @@ export async function exerciseDesktop(action, opts) {
         await page.getByLabel('项目名称').fill(title);
         await button('创建项目').click();
       } else if (projects.length > 1) {
-        await page.getByRole('combobox', { name: '知识库中的项目' }).selectOption(existing.id);
+        await page.getByRole('combobox', { name: '选择要连接的项目' }).selectOption(existing.id);
       }
-      await button('仅管理知识库').click();
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+      }, opts.project);
+      await button('选择本地仓库').click();
+      await button('连接并同步').click();
+      await button('进入项目').click();
+      await button('项目设置').click();
       await waitHeading('项目设置');
       await finish();
       output.projectId = (await page.evaluate(() => window.superwiki.home())).team.projectId;
@@ -122,18 +126,17 @@ export async function exerciseDesktop(action, opts) {
       if (!opts.project || !opts.repo) throw Error('接入需要 --project 本地代码目录 和 --repo owner/name');
       const home = await page.evaluate(() => window.superwiki.home());
       if (!home.project) {
-        if (home.team) await button('加入本地代码项目').click();
-        await button(home.team ? '更换知识库' : '选择知识库').click();
+        await button('选择知识库').click();
         await page.getByLabel('GitHub 仓库地址').fill(opts.repo);
         await button('使用此知识库').click();
         await app.evaluate(({ dialog }, dir) => {
           dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
         }, opts.project);
-        await button('选择本地目录').click();
+        await button('选择本地仓库').click();
         await finish();
         await page.getByRole('button', { name: '刷新项目' }).waitFor();
         await page.waitForFunction(() => !document.querySelector('button[aria-label="刷新项目"]')?.disabled);
-        const picker = page.getByRole('combobox', { name: '知识库中的项目' });
+        const picker = page.getByRole('combobox', { name: '选择要连接的项目' });
         if (await picker.count()) await picker.selectOption(projectId ?? 'storefront');
         else if (projectId) {
           const projects = await page.evaluate(
@@ -146,11 +149,13 @@ export async function exerciseDesktop(action, opts) {
           );
         }
         const connect = page.getByRole('button', {
-          name: /^(连接并同步|切换并同步|保留本地版本并连接|打开已绑定项目)$/,
+          name: /^(连接并同步|切换并同步|打开已绑定项目)$/,
         });
         if (await connect.isVisible()) {
           await shoot('join-' + path.basename(opts.project));
+          const installing = (await connect.innerText()) !== '打开已绑定项目';
           await connect.click();
+          if (installing) await button('进入项目').click();
         }
         await page.getByRole('group', { name: '当前项目' }).waitFor({ timeout: 120_000 });
         await finish();
@@ -160,7 +165,7 @@ export async function exerciseDesktop(action, opts) {
       assert.equal(output.project.repo.toLowerCase(), repoSlug(opts.repo).toLowerCase());
       await shoot('joined-' + path.basename(opts.project));
     } else if (action === 'welcome') {
-      await waitHeading('连接项目知识库');
+      await waitHeading('连接项目');
       await shoot('welcome');
     } else {
       if (opts.project) await checkProject();
@@ -174,6 +179,7 @@ export async function exerciseDesktop(action, opts) {
         await finish();
         if (opts.draft)
           await page.locator('[data-act="draft"]').filter({ hasText: opts.draft }).first().click();
+        await button('编辑草稿').click();
         const editor = page.getByRole('textbox', { name: '草稿正文' });
         await editor.waitFor();
         const file = await page.locator('[data-act="draft"][aria-current="true"]').getAttribute('data-value');
@@ -186,6 +192,7 @@ export async function exerciseDesktop(action, opts) {
         await dialog.waitFor();
         const saved = await readFile(file, 'utf8');
         assert.equal(saved.replace(/\r\n?/g, '\n'), edited);
+        await dialog.getByText('查看渲染后的正文').click();
         const article = dialog.getByRole('article', { name: '草稿预览' });
         assert.ok(
           await article.evaluate((element, html) => {
@@ -220,7 +227,7 @@ export async function exerciseDesktop(action, opts) {
           output.detail = await dialog.innerText();
           if (opts.open) {
             const link = dialog.getByRole('button', {
-              name: action === 'bounty' ? '在 GitHub 中查看 Issue' : '打开正式条目',
+              name: action === 'bounty' ? '在 GitHub 中查看 Issue' : '打开合入内容',
             });
             output.opened = await link.getAttribute('data-value');
             await link.click();

@@ -1,40 +1,31 @@
+import { SuperWikiError } from './errors.js';
 export function markdownTitle(body: string, fallback: string) {
   return /^\uFEFF?#\s+(.+)$/m.exec(body)?.[1]?.trim() || fallback;
 }
 
 // Paths in Git trees are repository-relative and always use forward slashes.
 export function projectId(value: unknown): string {
-  if (
-    typeof value !== 'string' ||
-    !/^[a-z0-9][a-z0-9_-]{0,41}$/.test(value) ||
-    !validWikiSegment(value) ||
-    value === 'templates'
-  )
-    throw Error('请填写有效的项目标识（小写字母、数字、短横线或下划线）。');
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,41}$/.test(value))
+    throw new SuperWikiError(
+      'INVALID_ARGUMENT',
+      '请填写有效的项目标识（1 至 42 位，以小写字母或数字开头，可含短横线和下划线）。项目显示名称可以使用中文。',
+    );
+  if (value === 'templates' || !validWikiSegment(value))
+    throw new SuperWikiError(
+      'INVALID_ARGUMENT',
+      '「' +
+        value +
+        '」是保留名。请避开 templates、con、prn、aux、nul 以及 com0–com9、lpt0–lpt9。显示名称可以使用中文。',
+    );
   return value;
 }
 
-export function isMemberInbox(path: string) {
-  return memberExperienceAuthor(path) !== undefined;
+export function isMemberFile(path: string) {
+  return /^[^/]+\/members\/[a-z\d-]+(?:\/|$)/i.test(path);
 }
 
-export function memberExperienceAuthor(path: string) {
-  const parts = path.split('/');
-  if (parts[1] !== 'members' || parts.length < 4) return;
-  const legacy = parts[2] === 'inbox' && parts.length >= 5;
-  const login = parts[legacy ? 3 : 2];
-  const relative = parts.slice(legacy ? 4 : 3).join('/');
-  if (!relative || (!legacy && relative.toLowerCase() === 'index.md')) return;
-  if (legacy && !/^[a-z0-9][a-z0-9-]*$/i.test(login)) return 'inbox';
-  if (!/^[a-z0-9][a-z0-9-]*$/i.test(login)) return;
-  return login;
-}
-
-export function legacyMemberInbox(project: string, login: string) {
-  return projectId(project) + '/members/inbox/' + login.toLowerCase();
-}
-
-export function memberInbox(project: string, login: string) {
+export function memberDirectory(project: string, login: string) {
+  if (!/^[a-z\d][a-z\d-]*$/i.test(login) || !validWikiSegment(login)) throw Error('无效的 GitHub 账号。');
   return projectId(project) + '/members/' + login.toLowerCase();
 }
 

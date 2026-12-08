@@ -1,7 +1,6 @@
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { locked, writeJson } from '@superwiki/core';
-import { collectSelectedSessions } from '@superwiki/collector';
 import { digest, readJson } from './runtime-files.js';
 import { owner } from './worker-process.js';
 import { launchMemberWorker, stopMemberWorker } from './member-process.js';
@@ -32,10 +31,14 @@ async function taskStatus(p: MemberPaths, task: Task) {
     exists(worker.request),
     readJson<string>(worker.manualAt),
   ]);
-  return { ...progress, lock, requested, manualAt };
+  const runs = progress.runs ?? [];
+  for (const run of runs) {
+    if (run.status === 'running' && run.workerToken !== lock?.token) run.status = 'interrupted';
+  }
+  return { ...progress, runs, lock, requested, manualAt };
 }
 async function snapshot(p: MemberPaths) {
-  const [{ secret, ...config }, review, scan, replies] = await Promise.all([
+  const [config, review, scan, replies] = await Promise.all([
     configAt(p),
     taskStatus(p, 'review'),
     taskStatus(p, 'scan'),
@@ -50,9 +53,10 @@ async function snapshot(p: MemberPaths) {
     scan: Boolean(scan.lock && (!workers.scan || scan.activity || scan.requested)),
   };
   return {
-    config: { ...config, hasSecret: Boolean(secret) },
+    config,
     workers,
     taskBusy,
+    runs: [...review.runs, ...scan.runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
     running: Object.values(workers).some(Boolean),
     progress: {
       reviewManualAt: review.manualAt,
@@ -65,7 +69,6 @@ async function snapshot(p: MemberPaths) {
         workers.scan && config.bountyMode === 'daily'
           ? dailySlot(config.bountyTime, new Date(), true)
           : undefined,
-      lastDelivery: scan.lastDelivery,
       activity: [review.lock && review.activity, scan.lock && scan.activity].filter(Boolean).join(' · '),
       errors: { review: review.error, scan: scan.error },
     },
@@ -87,8 +90,7 @@ export async function memberReply(
   return reviewReply(await memberPaths(project), number, version, body, action);
 }
 function settings(config: MemberConfig, task: Task) {
-  if (task === 'scan')
-    return [config.bountyMode, config.bountyTime, config.pollMinutes, config.port, config.secret];
+  if (task === 'scan') return [config.bountyMode, config.bountyTime, config.pollMinutes];
   return [config.frequency, config.frequency === 'interval' ? config.reviewMinutes : config.time];
 }
 async function applyConfig(p: MemberPaths, old: MemberConfig, config: MemberConfig) {
@@ -169,13 +171,6 @@ export async function resumeMember(project: string) {
     return true;
   });
 }
-export async function reviewSelectedSessions(project: string, ids: string[]) {
-  const paths = await memberPaths(project);
-  await writeJson(workerPaths(paths, 'review').manualAt, new Date().toISOString());
-  const results = await collectSelectedSessions(paths.project.projectDir, ids);
-  return results.filter((result) => result.status === 'created' || result.status === 'updated').length;
-}
-
 export async function requestMemberTask(project: string, task: Task) {
   if (!tasks.includes(task)) throw Error('未知助手任务。');
   const p = await memberPaths(project);

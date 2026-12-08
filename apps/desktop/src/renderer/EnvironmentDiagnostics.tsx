@@ -40,8 +40,8 @@ export function EnvironmentDetails({
     <section className="environment-diagnostics local-setting" aria-label="本机环境">
       <header className="local-setting-header">
         <h2>本机环境</h2>
-        <Button icon="refresh" pending={pending} action={check}>
-          {pending ? '正在检查…' : '检查本机环境'}
+        <Button icon="refresh" pending={pending} pendingLabel="正在检查…" action={check}>
+          检查本机环境
         </Button>
       </header>
       {error && (

@@ -17,11 +17,6 @@ export async function setCuratorTask(
   if (!kinds.includes(kind) || typeof enabled !== 'boolean') throw Error('任务设置无效');
   const dir = await ensureState(repoSlug(repoInput), opts);
   const lock = await owner(dir.lock);
-  if (lock && !lock.configuring && !lock.once) {
-    const snapshot = await readJson<Status>(dir.status);
-    if (snapshot?.startedAt === lock.startedAt && (!snapshot.tasks || !(kind in snapshot.tasks)))
-      throw Error('请先关闭旧版团队自动化，再设置任务开关');
-  }
   if (kind === 'reviewSkill' && enabled)
     await rememberReviewProject(
       { repo: repoInput, projectId: opts.projectId, projectDir: opts.projectDir },

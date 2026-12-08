@@ -10,6 +10,7 @@ import { agentEdits } from './agent-edits.js';
 import { appIcon } from './app-icon.js';
 import { assistantRequests } from './assistant-requests.js';
 import { assistantTray } from './assistant-tray.js';
+import { draftFileDiffs } from './draft-diff.js';
 import { DraftShares } from './draft-shares.js';
 import { environmentDiagnostics, ensureToolPath } from './environment.js';
 import { githubUrl } from './github-url.js';
@@ -70,25 +71,13 @@ function register() {
       revealDesktopUpdate: desktopUpdates.reveal,
       installDesktopUpdate: desktopUpdates.install,
       diagnostics: environmentDiagnostics,
+      draftListing: () => personal.draftListing(current()),
       drafts: () => personal.listDrafts(current()),
       createExampleDraft: async () => {
         const draft = await personal.saveDraft(
           current(),
           'experience-' + randomUUID(),
-          [
-            '# 如何在［具体场景］下［达成目标］',
-            '',
-            '## 适用场景',
-            '当［任务或环境］出现［可识别的现象］时，可以用这个方法。使用前先确认［必要条件］。',
-            '',
-            '## 关键步骤',
-            '1. 检查［日志、配置或文件］。看到［判断依据］后，再继续。',
-            '2. ［写下实际操作，保留复现所需的命令、路径或参数。］',
-            '',
-            '## 验证结果',
-            '我用［测试命令或检查方法］验证，观察到［实际输出、指标变化或可见行为］。',
-            '',
-          ].join('\n'),
+          core.exampleDraftBody,
         );
         return draft.file;
       },
@@ -99,11 +88,13 @@ function register() {
       },
       trashDraft: (file, previous) =>
         personal.trashDraft(current(), file, previous, (target) => shell.trashItem(target)),
+      draftDiff: async (file) => draftFileDiffs(await personal.localDraftPreview(current(), file)),
       preview: async (file) => {
         const started = session.id;
         const result = await personal.preview(current(), file);
+        const diff = await draftFileDiffs(result);
         checkSession(started);
-        return shares.remember(result);
+        return { ...shares.remember(result), diff };
       },
       startShare: (token) => shares.start(token),
       shares: () => shares.list(),
@@ -115,6 +106,7 @@ function register() {
         if (error) throw Error('无法打开知识库目录：' + error);
       },
       sync: () => core.sync(current()),
+      snapshotImage: (commit, path) => core.snapshotImage(current(), commit, path),
       knowledge: (query) => core.listKnowledge(current(), query),
       wikiEditor: () => core.wikiEditor(current()),
       wikiFile: (revision, path) => core.wikiFile(current(), revision, path),
@@ -126,6 +118,12 @@ function register() {
       getBounty: (number) => core.getBounty(current(), number),
       createBounty: (draft) => core.createBounty(current(), draft),
       copyDraftText: (body: string) => clipboard.writeText(body),
+      openArticleLink: async (value) => {
+        const url = new URL(value);
+        if (!['https:', 'http:'].includes(url.protocol) || !url.hostname || url.username || url.password)
+          throw Error('请选择有效的 HTTP 或 HTTPS 资料链接。');
+        await shell.openExternal(url.href);
+      },
       open: (url) => shell.openExternal(githubUrl(url)),
     },
   );

@@ -4,9 +4,8 @@ import {
   experienceDigest,
   local,
   maybeRead,
-  memberInbox,
+  memberDirectory,
   personalPage,
-  legacyMemberInbox,
   readJson,
   snapshotState,
   type Project,
@@ -36,7 +35,8 @@ async function files(dir: string) {
       (f) =>
         f.isFile() &&
         !f.name.startsWith('.') &&
-        !['index.md', 'skill.md'].includes(f.name.toLowerCase()) &&
+        f.name.toLowerCase() !== 'skill.md' &&
+        f.name.toLowerCase() !== 'index.md' &&
         f.name.toLowerCase().endsWith('.md'),
     )
     .map((f) => f.name)
@@ -48,31 +48,26 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
   const pages = new Map<string, Page>(),
     baseline = new Map<string, string>();
   if (snap) {
-    for (const [legacy, root] of [
-      [true, legacyMemberInbox(p.projectId, login)],
-      [false, memberInbox(p.projectId, login)],
-    ] as const) {
-      const archive = await local(p, 'cache', snap.commit, root);
-      // A Skill shared by the account named inbox can occupy a former archive path.
-      if (legacy && (await maybeRead(await local(p, 'cache', snap.commit, root, 'SKILL.md')))) continue;
-      for (const name of await files(archive)) {
-        personalPage(p.projectId, login, name);
-        const body = await readFile(await local(p, 'cache', snap.commit, root, name), 'utf8');
-        pages.set(name, { name, body, remote: body, legacy });
-        baseline.set(root + '/' + name, experienceDigest(body));
-      }
+    const archive = await local(p, 'cache', snap.commit, memberDirectory(p.projectId, login));
+    for (const name of await files(archive)) {
+      const body = await readFile(
+        await local(p, 'cache', snap.commit, personalPage(p.projectId, login, name)),
+        'utf8',
+      );
+      pages.set(name, { name, body, remote: body });
+      baseline.set('archive/' + name, experienceDigest(body));
     }
   }
   const groups = Object.values(ledger.groups);
   const projections = new Map<string, Group>();
   for (const group of groups) if (group.selected) projections.set(group.selected.file, group);
-  const others = await readdir(await local(p, 'members'), { withFileTypes: true }).catch(
+  const others = await readdir(await local(p, 'member-drafts'), { withFileTypes: true }).catch(
     (e: NodeJS.ErrnoException) => {
       if (e.code === 'ENOENT') return [];
       throw e;
     },
   );
-  const dirs = [['members', login, 'inbox']];
+  const dirs = [['member-drafts', login]];
   if (!others.some((entry) => entry.isDirectory() && entry.name.toLowerCase() !== login.toLowerCase()))
     dirs.unshift(['drafts']);
   for (const dir of dirs) {
@@ -89,13 +84,13 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
           p,
           'state',
           'submissions',
-          (dir[0] === 'drafts' ? '' : 'inbox.' + login + '.') + basename(name, '.md') + '.json',
+          (dir[0] === 'drafts' ? '' : 'member.' + login + '.') + basename(name, '.md') + '.json',
         ),
       );
       const remote = pages.get(name)?.remote ?? null;
       if (receipt?.repo === p.repo && remote !== null && !managed) continue;
       if (remote === body) continue;
-      pages.set(name, { ...pages.get(name), name, body, remote, localFile: file });
+      pages.set(name, { name, body, remote, localFile: file });
       baseline.set('local/' + file, experienceDigest(body));
     }
   }
@@ -107,7 +102,6 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
     if (body !== undefined && body !== c.after) {
       baseline.set('edited/' + file, experienceDigest(body));
       pages.set(c.name, {
-        ...pages.get(c.name),
         name: c.name,
         body,
         remote: pages.get(c.name)?.remote ?? null,
@@ -135,7 +129,6 @@ export function overlay(base: View, groups: Group[]): Map<string, Page> {
       if (c.after === null) pages.delete(c.name);
       else
         pages.set(c.name, {
-          legacy: old?.legacy,
           name: c.name,
           body: c.after,
           remote: old?.remote ?? null,

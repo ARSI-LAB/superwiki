@@ -37,6 +37,7 @@ export function AgentEdit({ proposal }: { proposal: AgentEditProposal }) {
               <Button
                 kind="primary"
                 pending={busy}
+                pendingLabel="正在提交…"
                 action={() =>
                   run(async () => {
                     const result = await api.publishAgentEdit(proposal.token);
@@ -45,7 +46,7 @@ export function AgentEdit({ proposal }: { proposal: AgentEditProposal }) {
                   })
                 }
               >
-                {busy ? '正在提交…' : '确认提交 ' + publication}
+                {'确认提交 ' + publication}
               </Button>
             </>
           }

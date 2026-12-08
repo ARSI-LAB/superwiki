@@ -46,6 +46,7 @@ export function EditorExplorer({
       return next.size === previous.size ? previous : next;
     });
   }, [active]);
+  const [searchCollapsed, setSearchCollapsed] = useState(new Set<string>());
   const tree = useMemo(() => {
     const root = directory('', '');
     for (const file of files) {
@@ -67,7 +68,8 @@ export function EditorExplorer({
     return (
       <ul>
         {[...folder.folders.values()].map((child) => {
-          const open = !!filter || !collapsed.has(child.path);
+          const current = filter ? searchCollapsed : collapsed;
+          const open = !current.has(child.path);
           return (
             <li key={child.path}>
               <button
@@ -75,10 +77,10 @@ export function EditorExplorer({
                 aria-expanded={open}
                 title={child.path}
                 onClick={() => {
-                  const next = new Set(collapsed);
+                  const next = new Set(current);
                   if (open) next.add(child.path);
                   else next.delete(child.path);
-                  setCollapsed(next);
+                  (filter ? setSearchCollapsed : setCollapsed)(next);
                 }}
               >
                 <i className={open ? 'expanded' : ''}>
@@ -103,7 +105,7 @@ export function EditorExplorer({
               onClick={() => select(f.path)}
             >
               <FileGlyph path={f.path} />
-              <span className="ide-name">{base(f.path)}</span>
+              <span className="ide-name">{filter ? f.path : base(f.path)}</span>
               {f.change && <small title={f.change}>{f.change === '新增' ? 'A' : 'M'}</small>}
             </button>
           </li>
@@ -112,7 +114,20 @@ export function EditorExplorer({
     );
   }
   return (
-    <nav className="ide-tree" aria-label="编辑工作区文件">
+    <nav
+      onKeyDown={(event) => {
+        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button.file')];
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (index < 0) return;
+        event.preventDefault();
+        buttons[
+          Math.max(0, Math.min(buttons.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
+        ]?.focus();
+      }}
+      className="ide-tree"
+      aria-label="编辑工作区文件"
+    >
       {tree.files.length || tree.folders.size ? rows(tree) : <p>没有匹配的文件</p>}
     </nav>
   );

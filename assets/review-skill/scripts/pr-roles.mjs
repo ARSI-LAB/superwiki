@@ -1,9 +1,7 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parse } from 'yaml';
 import {
   atomicJson,
-  command,
   digest,
   readJson,
 } from '../src/ingest/common.mjs';
@@ -119,107 +117,7 @@ async function dirs(path) {
   }
 }
 
-async function github(endpoint) {
-  try {
-    return JSON.parse(
-      await command(process.env.GH_PATH || process.env.GH_BIN || 'gh', [
-        'api',
-        endpoint,
-      ]),
-    );
-  } catch (error) {
-    if (/HTTP 404/.test(error.stderr ?? '')) return undefined;
-    throw error;
-  }
-}
-
-// Older runs did not freeze repository / merge SHA in their replay manifests.
-// Prefer the matching local collection. Otherwise identify the original PR by
-// its globally unique review-comment ID and reviewed commit before backfilling.
-async function legacyRoles(saved, shards, target, history, input, lookup) {
-  const metadata = await readJson(join(input, 'collection.json'));
-  const current = await readJson(join(input, 'replay.json'));
-  const repos = new Set(
-    [history, target, metadata?.repository].filter(Boolean),
-  );
-  const learning = [],
-    replay = [];
-  for (const pr of trainedPrs(
-    shards.map((s) => s.id),
-    target,
-  )) {
-    const cached = metadata?.learning.find((r) => prId(r) === prId(pr));
-    const mergeSha =
-      cached?.mergeSha ??
-      (await lookup('repos/' + pr.repository + '/pulls/' + pr.number))
-        ?.merge_commit_sha;
-    learning.push(identity({ ...pr, mergeSha }));
-  }
-  for (const c of saved.cases) {
-    const sameCase = current?.cases.some(
-      (item) =>
-        item.id === c.id &&
-        item.baseSha === c.baseSha &&
-        item.headSha === c.headSha &&
-        item.labels.length === c.labels.length &&
-        item.labels.every((label, index) => label.id === c.labels[index].id),
-    );
-    const cached =
-      sameCase &&
-      metadata?.replay.find(
-        (r) =>
-          String(r.number) === c.id &&
-          r.headSha === c.headSha &&
-          r.baseSha === c.baseSha,
-      );
-    if (cached) {
-      replay.push(identity(cached));
-      continue;
-    }
-    const cache = join(input, 'triage-cache');
-    for (const owner of await dirs(cache))
-      for (const repo of await dirs(join(cache, owner))) {
-        if (repositoryPattern.test(owner + '/' + repo))
-          repos.add(owner + '/' + repo);
-      }
-    const labelId = c.labels[0]?.id;
-    if (!/^\d+$/.test(labelId) || !/^[1-9]\d*$/.test(c.id))
-      throw Error('Missing historical review identity');
-    let found;
-    for (const repo of repos) {
-      if (!repositoryPattern.test(repo))
-        throw Error('Invalid historical repository');
-      const comment = await lookup(
-        'repos/' + repo + '/pulls/comments/' + labelId,
-      );
-      if (
-        String(comment?.id) !== labelId ||
-        (comment.original_commit_id ?? comment.commit_id) !== c.headSha
-      )
-        continue;
-      const original =
-        /^https:\/\/api\.github\.com\/repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)$/.exec(
-          comment.pull_request_url,
-        );
-      if (!original || original[2] !== c.id) continue;
-      const pr = await lookup('repos/' + original[1] + '/pulls/' + c.id);
-      found = identity({
-        repository: original[1],
-        number: Number(c.id),
-        mergeSha: pr?.merge_commit_sha,
-      });
-      break;
-    }
-    if (!found)
-      throw Error(
-        'Cannot recover the repository for an old replay. Supply its original --history for migration.',
-      );
-    replay.push(found);
-  }
-  return { learning, replay };
-}
-
-export async function loadRoles(dir, target, history, lookup = github) {
+export async function loadRoles(dir, target) {
   const stored = await readJson(rolePath(dir, target));
   if (stored) {
     if (stored.version !== 1 || stored.target !== target.toLowerCase())
@@ -227,57 +125,12 @@ export async function loadRoles(dir, target, history, lookup = github) {
     return reserve(empty(), stored);
   }
   let roles = empty();
-  const watermark = await readJson(
-    join(
-      dir,
-      'watermark-' + digest(JSON.stringify(target)).slice(0, 12) + '.json',
-    ),
-  );
   const runs = await dirs(join(dir, 'runs'));
-  if (watermark?.lastRun && !runs.includes(watermark.lastRun))
-    throw Error(
-      'Restore the saved run named by the watermark before migrating PR roles.',
-    );
   for (const run of runs) {
     const folder = join(dir, 'runs', run),
       plan = await readJson(join(folder, 'source.json'));
-    if (!plan) {
-      if (watermark?.lastRun === run)
-        throw Error('Cannot recover the run referenced by the watermark');
-      continue;
-    }
-    if (plan.prRoles) {
-      if (plan.target.toLowerCase() === target.toLowerCase())
-        roles = reserve(roles, plan.prRoles);
-      continue;
-    }
-    const result = await readJson(join(folder, 'result.json'));
-    if (result && result.target.toLowerCase() !== target.toLowerCase())
-      continue;
-    const held = await readJson(join(folder, 'replay.json'));
-    const recipe = parse(await readFile(join(folder, 'recipe.yaml'), 'utf8'));
-    const shards = recipe.policy.config.shards;
-    // A legacy failed run may have no result/target. Its frozen input digest
-    // included the target along with the exact shard and replay manifests.
-    const matches =
-      digest(JSON.stringify([result?.target ?? target, shards, held])) ===
-      plan.inputDigest;
-    if (!matches) {
-      if (result || watermark?.lastRun === run)
-        throw Error('Historical run input digest changed');
-      continue;
-    }
-    roles = reserve(
-      roles,
-      await legacyRoles(
-        held,
-        shards,
-        target,
-        history,
-        join(dir, 'input'),
-        lookup,
-      ),
-    );
+    if (plan?.prRoles && plan.target.toLowerCase() === target.toLowerCase())
+      roles = reserve(roles, plan.prRoles);
   }
   return roles;
 }

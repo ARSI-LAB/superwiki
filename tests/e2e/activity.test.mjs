@@ -54,7 +54,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     url: `https://github.com/${repo}/pull/${number}`,
     state: 'OPEN',
     headRefName: `submissions/${author}/storefront/item-${number}`,
-    labels: ['superwiki-submission', 'project:storefront', ...flags].map(label),
+    labels: flags.map(label),
     files: [{ path: 'storefront/rule/rules.md' }],
     comments: [receipt('submission', 'review', '需要维护者确认规则适用范围。')],
     updatedAt: new Date().toISOString(),
@@ -68,17 +68,19 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     issue(13, '我发起且曾分派给我', 'demo', 'demo', 'CLOSED'),
     issue(14, '团队其他问题', 'worker', 'another'),
   ];
-  host.pulls.mine = pull(21, '我的分享收到修改请求', 'demo', [], 'CHANGES_REQUESTED');
-  host.pulls.review = pull(22, '团队规则待审', 'worker', ['superwiki-review'], 'REVIEW_REQUIRED');
+  host.issues[1].labels.push(label('needs-human'));
+  host.pulls.mine = pull(21, '我的分享收到修改请求', 'demo', ['needs-human'], 'CHANGES_REQUESTED');
+  host.pulls.review = pull(22, '团队规则待审', 'worker', ['needs-human'], 'REVIEW_REQUIRED');
   host.pulls.unrelated = {
     ...host.pulls.review,
     number: 24,
-    title: '缺少成员路径的分支',
+    title: '另一个项目的修改',
+    files: [{ path: 'another/PROJECT.md' }],
     headRefName: 'submissions/manual',
   };
   host.pulls.edit = {
     ...pull(23, '直接修正 Wiki 首页', 'worker', [], 'REVIEW_REQUIRED'),
-    labels: [],
+    labels: [label('needs-human')],
     comments: [],
     headRefName: 'wiki-edit/storefront/manual',
     isCrossRepository: true,
@@ -203,6 +205,9 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     const freeform = '恢复后需要核对输出：\n\n    示例命令\n\n- 请提供对照记录。\n';
     await body.fill(freeform);
     const dialogHeading = questionDialog.getByRole('heading').first();
+    await questionDialog.evaluate(async (node) => {
+      await Promise.all(node.getAnimations({ subtree: true }).map((a) => a.finished));
+    });
     const dialogPosition = await position(dialogHeading);
     await writeFile(env.GH_STATE, JSON.stringify({ ...host, offline: true }));
     await button('提交团队问题').click();
@@ -219,14 +224,14 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     const created = issues.at(-1);
     assert.deepEqual(created.labels, [label('bounty'), label('project:storefront')]);
     assert.equal(created.title, '[团队提问] 如何验证 #42？');
-    assert.equal(created.body, freeform);
+    assert.equal(created.body.replace(/^<!-- superwiki:question [\da-f-]+ -->\n\n/, ''), freeform);
     assert.equal(
       await receiptDialog.getByRole('button', { name: '在 GitHub 中查看 Issue' }).getAttribute('data-value'),
       created.url,
     );
     const indexedLater = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
     await writeFile(env.GH_STATE, JSON.stringify({ ...indexedLater, unindexedIssue: created.number }));
-    await receiptDialog.getByRole('button', { name: '跟踪这个问题' }).click();
+    await receiptDialog.getByRole('button', { name: '在团队问答中查看' }).click();
     const tracked = page.getByRole('dialog', { name: created.title });
     await tracked.waitFor();
     assert.equal(await button('我发起的').getAttribute('aria-pressed'), 'true');
@@ -241,10 +246,12 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await item('我发起、同事在查证').waitFor();
     assert.equal(await items.count(), 2);
     assert.equal(await item('分派给我的验证').count(), 0);
+    const listTop = (await position(items.first())).y;
     const searchPosition = await position(searchIssues);
     const refreshPosition = await position(button('刷新'));
     await go('分派给我');
     await item('分派给我的验证').waitFor();
+    assert.equal((await position(items.first())).y, listTop);
     assert.deepEqual(await position(searchIssues), searchPosition);
     assert.deepEqual(await position(button('刷新')), refreshPosition);
     assert.equal(await items.count(), 2);
@@ -276,7 +283,24 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     }
     await refreshing.waitFor({ state: 'hidden' });
     assert.equal(await item('我发起、同事在查证').count(), 0);
-    assert.equal(await item('分派给我的验证').count(), 0);
+    assert.equal(await item('分派给我的验证').count(), 1);
+    host.issues[1].labels = host.issues[1].labels.filter((l) => l.name !== 'needs-human');
+    await writeFile(env.GH_STATE, JSON.stringify(host));
+    await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+    await item('分派给我的验证').waitFor({ state: 'hidden' });
+    host.pulls.review.reviewRequests = [{ login: 'demo' }];
+    host.issues[1].comments.push({ author: { login: 'worker' }, body: '还需要 Windows 的日志。' });
+    host.issues[1].labels.push(label('needs-human'));
+    await writeFile(env.GH_STATE, JSON.stringify(host));
+    await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+    await item('团队规则待审').waitFor();
+    await item('分派给我的验证').waitFor();
+    host.issues[1].labels.pop();
+    host.pulls.review.reviewRequests = [];
+    await writeFile(env.GH_STATE, JSON.stringify(host));
+    await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+    await item('团队规则待审').waitFor({ state: 'hidden' });
+
     await go('团队问答');
     await refreshing.waitFor({ state: 'hidden' });
     await item('我发起、同事在查证').click();
@@ -304,7 +328,8 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
       await button('查看仓库全部 PR').getAttribute('data-value'),
       'https://github.com/' + repo + '/pulls',
     );
-    assert.equal(await items.count(), 2);
+    assert.equal(await items.count(), 3);
+    await item('我的分享收到修改请求').waitFor();
     await item('直接修正 Wiki 首页').waitFor();
     await item('团队规则待审').click();
     const reviewActions = page.getByRole('dialog').locator('footer').getByRole('button');

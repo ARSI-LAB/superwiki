@@ -126,7 +126,7 @@ export class SessionProjects {
     if (bindings.size !== 1 || choices.length !== 1)
       throw new SuperWikiError(
         'INVALID_ARGUMENT',
-        '同一代码项目有多个已接入的检出，无法确定成员 Inbox。请在会话原检出接入对应的团队 Wiki。',
+        '同一代码项目有多个已接入的检出，无法确定成员目录。请在会话原检出接入对应的团队 Wiki。',
       );
     const { route } = choices[0]!;
     if (!common && !exact.length) await this.confirmMember(route);
@@ -152,7 +152,7 @@ export class SessionProjects {
     if (!project.memberLogin || (login ?? saved)?.toLowerCase() !== project.memberLogin.toLowerCase())
       throw new SuperWikiError(
         'PROJECT_NOT_JOINED',
-        '跨 fork 查找时无法确认当前成员的 Inbox。请在会话原检出接入自己的团队 Wiki。',
+        '跨 fork 查找时无法确认当前成员目录。请在会话原检出接入自己的团队 Wiki。',
       );
     if (login && saved !== project.memberLogin) await writeJson(file, project.memberLogin);
   }

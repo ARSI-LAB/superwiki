@@ -75,20 +75,6 @@ export function reviewBaseline(git, trustedSha, parent) {
         'diff',
         '--name-only',
         common,
-        parent,
-        '--',
-        'skills/team-pr-review',
-      ]).trim() &&
-      !git(['diff', '--name-only', common, parent, '--', skillRoot]).trim()
-    )
-      throw Error(
-        'Move the pending legacy Skill and its topic routes to the ARSI review Skill layout before measuring it.',
-      );
-    if (
-      git([
-        'diff',
-        '--name-only',
-        common,
         trustedSha,
         '--',
         skillRoot,

@@ -6,13 +6,14 @@ export {
   conflictIssueTitle,
 } from './conflict-issues.js';
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
+export { projectSkillStatus, installProjectSkill } from './member-skill.js';
 export { SuperWikiError } from './errors.js';
-export { hasLabel, submissionBranch, isSubmissionPull } from './github-items.js';
+export { ensureHumanLabel, hasLabel } from './github-items.js';
 export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
-export { isMemberInbox, legacyMemberInbox, memberInbox, projectId, validWikiSegment } from './wiki-format.js';
+export { isMemberFile, memberDirectory, projectId, validWikiSegment } from './wiki-format.js';
 export {
   assetsRoot,
   command,
@@ -33,15 +34,18 @@ export {
   createWiki,
   join,
   projectPrompt,
-  publishedPrompt,
-  memberPromptFromCache,
 } from './workspace.js';
-export { sync, listKnowledge, listTeamKnowledge, getProject } from './knowledge.js';
+export { snapshotImage, sync, listKnowledge, listTeamKnowledge, getProject } from './knowledge.js';
 export { checkWikiPath, readWikiTree, InvalidWikiTree } from './wiki-tree.js';
 export { readWikiFormat, previewWikiFormat, publishWikiFormat } from './wiki-format-edit.js';
 export {
+  exampleDraftBody,
+  draftImportChoices,
+  previewDraftImport,
+  importDraft,
   createAssistantDraft,
   listDrafts,
+  localDraftPreview,
   readDraft,
   saveDraft,
   trashDraft,
@@ -51,7 +55,6 @@ export {
 export { readProjectMemory } from './codex-memory.js';
 export {
   experienceDigest,
-  experienceBranch,
   personalPage,
   conflictPath,
   checkConflict,
@@ -93,7 +96,6 @@ export {
   githubCodeName,
   repositoryDirectories,
   repositoryIndex,
-  readRepositoryIndex,
   type CodeProject,
 } from './code-repositories.js';
 export type { Draft, Preview } from './drafts.js';

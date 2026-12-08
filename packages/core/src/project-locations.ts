@@ -5,18 +5,15 @@ import { git } from './adapters.js';
 import { readJson, writeJson } from './local.js';
 import { CodeRepositories, projectsHome } from './code-repositories.js';
 
-function remoteIds(value: unknown) {
+export function gitRemoteId(value: unknown) {
   if (typeof value !== 'string') return null;
   const url = URL.parse(value.trim().replace(/^(?:[^@/:]+@)?([\w.-]+):([^/\\].*)$/, 'ssh://$1/$2'));
   if (!url?.hostname || !['ssh:', 'https:', 'http:', 'git:'].includes(url.protocol)) return null;
   const path = url.pathname.replace(/\.git\/?$/i, '').replace(/\/$/, '');
   const host = url.host.toLowerCase();
-  const previous = host + (url.hostname === 'github.com' ? path.toLowerCase() : path);
+  const normalized = host + (url.hostname === 'github.com' ? path.toLowerCase() : path);
   const githubSsh = url.protocol === 'ssh:' && ['github.com:22', 'ssh.github.com:443'].includes(host);
-  return { current: githubSsh ? 'github.com' + path.toLowerCase() : previous, previous };
-}
-export function gitRemoteId(value: unknown) {
-  return remoteIds(value)?.current ?? null;
+  return githubSsh ? 'github.com' + path.toLowerCase() : normalized;
 }
 
 const origin = (dir: string) => git(dir, ['config', '--get', 'remote.origin.url']).catch(() => null);
@@ -57,13 +54,8 @@ export async function knownProjectLocations(remote?: string) {
       if (!e.isFile() || !/^[a-f0-9]{64}\.json$/.test(e.name)) continue;
       const dir = await readJson<unknown>(join(folder, e.name));
       if (typeof dir !== 'string' || !isAbsolute(dir)) continue;
-      const ids = remoteIds(await origin(dir));
-      if (
-        ids &&
-        (!remote || ids.current === remote || ids.previous === remote) &&
-        (digest(ids.current) === bucket.name || digest(ids.previous) === bucket.name)
-      )
-        paths.add(dir);
+      const id = await projectRemote(dir);
+      if (id && (!remote || id === remote) && digest(id) === bucket.name) paths.add(dir);
     }
   }
   return [...paths];

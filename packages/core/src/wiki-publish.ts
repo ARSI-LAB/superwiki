@@ -1,5 +1,7 @@
 import { commitGitTree } from './git-tree.js';
 import { currentLogin, defaultHead, git, github, repoSlug, repoURL } from './adapters.js';
+import { ensureHumanLabel } from './github-items.js';
+import { memberDirectory } from './wiki-format.js';
 import { sha } from './local.js';
 import { readWikiTree } from './wiki-tree.js';
 
@@ -132,6 +134,25 @@ export async function publishWikiRevision(
       expectedHead = commit;
       await git(dir, ['push', '--force-with-lease=' + ref + ':', pushUrl, commit + ':' + ref]);
     }
+    const paths = (
+      await git(dir, ['diff', '--no-renames', '--name-only', '-z', revision.base, revision.tree, '--'])
+    )
+      .split('\0')
+      .filter(Boolean);
+    const human =
+      !sameRepo || paths.some((path) => !path.startsWith(memberDirectory(revision.projectId, login) + '/'));
+    // Fork contributors can open a PR even when only a maintainer can apply metadata.
+    const canLabel =
+      human &&
+      (sameRepo ||
+        ['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE'].includes(
+          (
+            JSON.parse(
+              await github(revision.repo, ['repo', 'view', revision.repo, '--json', 'viewerPermission']),
+            ) as { viewerPermission: string }
+          ).viewerPermission,
+        ));
+    if (canLabel) await ensureHumanLabel(revision.repo);
     try {
       url = await github(revision.repo, [
         'pr',
@@ -143,10 +164,8 @@ export async function publishWikiRevision(
         '--title',
         subject,
         '--body',
-        options.description,
-        ...(options.submission
-          ? ['--label', 'superwiki-submission', '--label', 'project:' + revision.projectId]
-          : []),
+        options.description + (human ? '\n\n请维护者认领并审阅此知识变更。' : ''),
+        ...(canLabel ? ['--label', 'needs-human', '--label', 'project:' + revision.projectId] : []),
       ]);
     } catch (error) {
       url = await lookup();

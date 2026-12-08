@@ -43,7 +43,7 @@ export async function withTeamCheckout<T>(
   }
 }
 
-export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
+async function runTask(skill: string, dir: string, task: TeamTask, schema: string) {
   const assets = join(assetsRoot(), 'curator');
   const instructions = await readFile(join(assets, skill, 'SKILL.md'), 'utf8');
   const cli = codexCommand();
@@ -88,7 +88,7 @@ export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
       '-c',
       'shell_environment_policy.include_only=["PATH","HOME","USERPROFILE","LANG","LC_*","TMP*","SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","APPDATA","LOCALAPPDATA","PROGRAMFILES*","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","GH_REPO","GH_CONFIG_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","DBUS_SESSION_BUS_ADDRESS","GH_TOKEN","GITHUB_TOKEN","GH_PROMPT_DISABLED","GIT_CONFIG_GLOBAL","GIT_CONFIG_NOSYSTEM","GIT_ALLOW_PROTOCOL","GIT_TERMINAL_PROMPT"]',
       '--output-schema',
-      join(assets, 'task-result.schema.json'),
+      join(assets, schema),
       '--output-last-message',
       output,
       '-',
@@ -111,5 +111,15 @@ export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
   if (!summary || !['completed', 'tool_error'].includes(result.status))
     throw Error('团队 Agent 返回的任务结果无效。');
   if (result.status === 'tool_error') throw Error('团队 Agent 本轮受阻：' + summary);
-  return summary;
+  return { summary, resolved: result.resolved };
+}
+
+export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
+  return (await runTask(skill, dir, task, 'task-result.schema.json')).summary;
+}
+
+export async function runIssueAgent(dir: string, task: TeamTask) {
+  const { summary, resolved } = await runTask('superwiki-issue', dir, task, 'issue-result.schema.json');
+  if (typeof resolved !== 'boolean') throw Error('团队 Agent 未返回问题解决状态。');
+  return { summary, resolved };
 }

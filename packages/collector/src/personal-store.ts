@@ -112,7 +112,7 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   }
   const basis = experienceDigest(
     [...pages]
-      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null, v.legacy === true])
+      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null])
       .sort(([a], [b]) => String(a).localeCompare(String(b))),
   );
   const base = { ...source, pages, fingerprint: basis };
@@ -285,7 +285,7 @@ export async function consolidate(
     };
     if (ordinary.length === 1 && ordinary[0].after !== null) {
       const c = ordinary[0],
-        file = await local(p, 'members', p.memberLogin!, 'inbox', c.name);
+        file = await local(p, 'member-drafts', p.memberLogin!, c.name);
       const current = await maybeRead(file);
       g.selected = {
         file:
@@ -312,6 +312,7 @@ export async function consolidate(
   if (refresh?.conflict) related.add(refresh);
   for (const g of related) g.obsolete = true;
   for (const g of groups) {
+    g.modifiedAt = new Date().toISOString();
     l.groups[g.id] = g;
     for (const c of g.changes) {
       const original = visible.get(c.name);

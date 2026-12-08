@@ -304,7 +304,7 @@ export async function collect(v) {
   const chosen = pins(v.pins),
     trainPins = pins(v['training-pins']),
     out = v.out ?? '.rsi/cc-memory/input';
-  const roles = await loadRoles(v['state-dir'] ?? dirname(out), train, github);
+  const roles = await loadRoles(v['state-dir'] ?? dirname(out), train);
   if (chosen.length > 3)
     throw new Error('At most three replay PRs may be pinned.');
   const excluded = new Set(v.wikiPrs ?? []);

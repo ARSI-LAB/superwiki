@@ -1,3 +1,4 @@
+import { WikiDiff } from './WikiDiff';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLoaderData, type LoaderFunctionArgs } from 'react-router-dom';
 import { api, base, errorText } from './model';
@@ -245,10 +246,14 @@ export function WikiEditor() {
                   setFilter('');
                   e.currentTarget.blur();
                 }
-                if (e.key === 'Enter' && filter) {
-                  const f = workspace.files.find((f) =>
+                if ((e.key === 'Enter' || e.key === 'ArrowDown') && filter) {
+                  const matches = workspace.files.filter((f) =>
                     f.path.toLowerCase().includes(filter.trim().toLowerCase()),
                   );
+                  const f = matches.length === 1 ? matches[0] : undefined;
+                  if (!f) {
+                    document.querySelector<HTMLButtonElement>('.ide-tree button.file')?.focus();
+                  }
                   if (f) {
                     run(() => select(f.path));
                     setFilter('');
@@ -261,7 +266,9 @@ export function WikiEditor() {
           </label>
           <div className="ide-root">
             <Icon name="folder" />
-            <strong>{base(workspace.repo)}</strong>
+            <strong title={workspace.repo + ' / ' + workspace.projectId}>
+              {base(workspace.repo)} / {workspace.projectId}
+            </strong>
           </div>
           <EditorExplorer
             files={workspace.files}
@@ -298,7 +305,7 @@ export function WikiEditor() {
             onClick={review}
           >
             <Icon name="git" />
-            源代码管理<span>{workspace.changes}</span>
+            查看改动<span>{workspace.changes}</span>
           </button>
           <div
             className="ide-resize"
@@ -379,7 +386,7 @@ export function WikiEditor() {
           <div className="ide-review">
             <div className="ide-crumb">
               <Icon name="git" />
-              源代码管理 <Icon name="right" /> 工作区改动
+              查看改动 <Icon name="right" /> 工作区改动
             </div>
             <div className="ide-review-body">
               <h2>工作区改动</h2>
@@ -388,26 +395,7 @@ export function WikiEditor() {
               </p>
               {diff ? (
                 <>
-                  <pre className="wiki-diff">
-                    {diff.split('\n').map((line, i) => (
-                      <span
-                        key={i}
-                        className={
-                          line.startsWith('diff --git')
-                            ? 'file-head'
-                            : line.startsWith('@@')
-                              ? 'hunk'
-                              : line.startsWith('+')
-                                ? 'added'
-                                : line.startsWith('-')
-                                  ? 'removed'
-                                  : ''
-                        }
-                      >
-                        {line + '\n'}
-                      </span>
-                    ))}
-                  </pre>
+                  <WikiDiff patch={diff} />
                   <form
                     className="ide-pr"
                     onSubmit={(e) => {
@@ -458,7 +446,7 @@ export function WikiEditor() {
                   )}
                 </>
               ) : (
-                <p>工作区与基准版本一致。</p>
+                <p>当前没有待提交的改动。</p>
               )}
             </div>
           </div>
@@ -544,11 +532,17 @@ export function WikiEditor() {
           {workspace.base.slice(0, 8)}
         </span>
         <span className="ide-save-status">
-          <Icon name="check" />
+          {body !== saved.current ? (
+            <span className="share-spinner" aria-hidden="true" />
+          ) : (
+            <Icon name="check" />
+          )}
           {body !== saved.current ? '正在保存…' : '已保存到本地'}
         </span>
         {workspace.receipt && (
-          <button onClick={() => run(() => api.open(workspace.receipt!.url))}>在 GitHub 查看 PR</button>
+          <button onClick={() => run(() => api.open(workspace.receipt!.url))}>
+            在 GitHub 查看 PR <Icon name="external" />
+          </button>
         )}
         <div />
         {path && !reviewOpen && (

@@ -116,7 +116,7 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
       if (response.status() >= 400) problems.push(response.status() + ' ' + response.url());
     });
     try {
-      await page.getByRole('button', { name: /选择本地目录/ }).waitFor();
+      await page.getByRole('button', { name: /选择本地仓库/ }).waitFor();
     } catch (error) {
       const body = await page
         .locator('body')
@@ -136,7 +136,7 @@ test('开发窗口连续重启主进程后仍能渲染首页并调用 IPC', { ti
         { flag: 'a' },
       );
       await page.locator('html[data-workbench-hot="ready"]').waitFor();
-      await page.getByRole('button', { name: /选择本地目录/ }).waitFor();
+      await page.getByRole('button', { name: /选择本地仓库/ }).waitFor();
     }
     // A renderer reload can replace the document while the home IPC request is in flight.
     await page.waitForFunction(async () => (await globalThis.superwiki?.home())?.project === null);

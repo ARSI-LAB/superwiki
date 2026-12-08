@@ -49,10 +49,9 @@ export function validateSkill(tree, { trustedEntry, routedTopics, retainedTopics
   const index = files.get('SKILL.md');
   if (!index || index.split('\n').length - Number(index.endsWith('\n')) > 200) throw new Error('SKILL.md is required and limited to 200 lines');
   const metadata = frontmatter(index);
-  const canonical = metadata?.name === 'skill';
-  if ((!canonical && metadata?.name !== 'team-pr-review') || typeof metadata.description !== 'string' || !metadata.description.trim())
+  if (metadata?.name !== 'skill' || typeof metadata.description !== 'string' || !metadata.description.trim())
     throw new Error('Invalid review skill name or description in SKILL.md frontmatter');
-  if (trustedEntry !== undefined && (!canonical || trustedCore(index) !== trustedCore(trustedEntry)))
+  if (trustedEntry !== undefined && trustedCore(index) !== trustedCore(trustedEntry))
     throw new Error('Candidate must preserve the trusted SKILL.md frontmatter and review protocol');
   const routed = new Set();
   for (const [name, content] of files) {
@@ -61,18 +60,15 @@ export function validateSkill(tree, { trustedEntry, routedTopics, retainedTopics
       const link = decodeURIComponent(match[1].split('#')[0]);
       const destination = posix.join(posix.dirname(name), link);
       if (link.includes('\\') || link.startsWith('/') || !files.has(destination)) throw new Error('Missing or invalid local skill link: ' + match[1]);
-      if (name === 'SKILL.md' && !canonical) routed.add(destination);
     }
   }
-  if (canonical) {
-    for (const topic of [...(routedTopics ?? []), ...knowledgeRoutes(index).flatMap(row => row.topics)]) {
-      routed.add('references/' + topic + '.md');
-    }
-    for (const path of retainedTopics) if (!files.has(path)) throw new Error('Missing incumbent native review topic: ' + path);
+  for (const topic of [...(routedTopics ?? []), ...knowledgeRoutes(index).flatMap(row => row.topics)]) {
+    routed.add('references/' + topic + '.md');
   }
+  for (const path of retainedTopics) if (!files.has(path)) throw new Error('Missing incumbent native review topic: ' + path);
   // Analyzer and selector read accepted artifacts without the application's
   // external route table. The application always checks it at mutation time.
-  if (!canonical || routedTopics !== undefined) {
+  if (routedTopics !== undefined) {
     for (const path of files.keys()) if (path !== 'SKILL.md' && !routed.has(path)) throw new Error('Topic missing from skill routes: ' + path);
   }
   return files;
@@ -102,7 +98,7 @@ export const applicationDefinition = {
   id: 'application.skill',
   contract: applicationContract,
   configSchema: {
-    type: 'object', additionalProperties: false, required: ['directory'],
+    type: 'object', additionalProperties: false, required: ['directory', 'trustedEntryPath'],
     properties: {
       directory: { type: 'string', minLength: 1, 'x-rsi-path': 'local-directory' },
       trustedEntryPath: { type: 'string', minLength: 1, 'x-rsi-path': 'local-file' },
@@ -111,12 +107,9 @@ export const applicationDefinition = {
   },
   async create(config, services) {
     const directory = resolve(services.rootDirectory, config.directory);
-    const path = config.trustedEntryPath ? resolve(services.rootDirectory, config.trustedEntryPath) : join(directory, 'SKILL.md');
+    const path = resolve(services.rootDirectory, config.trustedEntryPath);
     if (!(await lstat(path)).isFile()) throw new Error('Expected a regular trusted skill entry');
     const entry = await readFile(path, 'utf8');
-    // Old experiments used a mutable team-pr-review seed without a trusted
-    // entry field. Canonical recipes always freeze the original protocol.
-    const legacy = !config.trustedEntryPath && frontmatter(entry)?.name === 'team-pr-review';
     const routedTopics = config.routedTopics ?? [];
     const retainedTopics = [];
     for (const topic of routedTopics) {
@@ -128,7 +121,7 @@ export const applicationDefinition = {
         if (error.code !== 'ENOENT') throw error;
       }
     }
-    const validation = {trustedEntry: legacy ? undefined : entry, routedTopics, retainedTopics};
+    const validation = {trustedEntry: entry, routedTopics, retainedTopics};
     const snapshot = async () => {
       if (!(await lstat(directory)).isDirectory()) throw new Error('Skill seed must be a real directory');
       const artifactRef = await services.artifacts.capture(directory);

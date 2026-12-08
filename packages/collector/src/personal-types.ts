@@ -15,19 +15,18 @@ export interface Page {
   name: string;
   body: string;
   remote: string | null;
-  legacy?: boolean;
   localFile?: string;
   group?: string;
 }
 export interface Change {
   name: string;
   before: string | null;
-  legacy?: boolean;
   localBefore?: string;
   after: string | null;
   reason: string;
 }
 export interface Group {
+  modifiedAt?: string;
   id: string;
   keys: string[];
   title: string;

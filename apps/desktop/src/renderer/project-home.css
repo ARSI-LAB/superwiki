@@ -407,7 +407,7 @@
 }
 .home-question-shortcut {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 .home-question-form button {
   width: 36px;
@@ -684,5 +684,31 @@
   }
   .home-question {
     margin-top: 18px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .workflow-tabs,
+  .workflow-content {
+    background: var(--paper);
+  }
+  .workflow-toggle:hover:not([aria-selected='true']) {
+    background: var(--hover);
+  }
+  .workflow-toggle[aria-selected='true'],
+  .workflow-toggle[aria-selected='true'] .workflow-icon {
+    background: var(--active);
+    color: var(--ink);
+  }
+}
+
+.project-home .compact-ask {
+  display: none;
+}
+@media (max-width: 840px) {
+  .project-home .compact-ask {
+    display: inline-flex;
+    float: right;
+    margin-top: 8px;
   }
 }

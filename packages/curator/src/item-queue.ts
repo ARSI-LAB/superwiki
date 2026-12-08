@@ -47,7 +47,11 @@ export function createItemQueue(
     const open = new Set(prs.map((p) => p.number));
     for (const p of prs) {
       terminal.delete(p.number);
-      enqueue('submission', p.number, digest([p.head.sha, p.base.ref, p.updated_at, p.draft, p.labels]));
+      enqueue(
+        'submission',
+        p.number,
+        digest([p.head.sha, p.base.sha, p.base.ref, p.updated_at, p.draft, p.labels]),
+      );
     }
     // Tracked submissions can close or merge outside the open feed, including manual reviews.
     for (const file of journals) {
@@ -109,7 +113,6 @@ export function createItemQueue(
   }
 
   return {
-    enqueue,
     scan,
     drain,
     get pending() {

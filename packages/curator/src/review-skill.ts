@@ -12,7 +12,7 @@ import {
   command,
   currentLogin,
   listTeamKnowledge,
-  isMemberInbox,
+  isMemberFile,
   locked,
   repoSlug,
   projectId as validId,
@@ -179,10 +179,6 @@ export async function rememberReviewProject(project: ReviewScope, action: 'enabl
     return main;
   });
 }
-export async function knownReviewTarget(repo: string, projectId: string) {
-  const saved = await config(location(repo, projectId));
-  return saved.projectDir ? saved.target : undefined;
-}
 async function articles(project: ReviewScope) {
   const { repo, projectId } = await wiki(project);
   const local = typeof project === 'string' ? project : project.projectDir;
@@ -192,7 +188,7 @@ async function articles(project: ReviewScope) {
   if (source.projectId !== projectId || source.repo.toLowerCase() !== repo.toLowerCase())
     throw Error('Wiki 绑定已更改。');
   const { snapshot, entries } = await listTeamKnowledge(source, '', true);
-  return { snapshot, entries: entries.filter((entry) => !isMemberInbox(projectId + '/' + entry.path)) };
+  return { snapshot, entries: entries.filter((entry) => !isMemberFile(projectId + '/' + entry.path)) };
 }
 export async function reviewSkillSources(project: ReviewScope) {
   const { snapshot, entries } = await articles(project);

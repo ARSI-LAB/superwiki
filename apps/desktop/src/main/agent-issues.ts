@@ -56,12 +56,7 @@ export function agentIssues(dir: string, repo: string, projectId: string, turnId
   return {
     create(title: string, body: string) {
       if (!title.trim() || !body.trim()) throw Error('请提供问题标题与正文。');
-      return publish(
-        ['issue', title],
-        body,
-        '/issues?state=all&labels=bounty,project:' + projectId + '&per_page=100',
-        (content) => createBounty(dir, { title, body: content }),
-      );
+      return createBounty(dir, { title, body }, turnId);
     },
     async comment(number: number, body: string) {
       if (!body.trim()) throw Error('回复不能为空。');

@@ -5,7 +5,6 @@ import * as workers from '@superwiki/curator';
 import { defineCommand, type Context } from './command.js';
 
 const settings = [
-  'auto-reply',
   'auto-share',
   'sensitive-check',
   'review-enabled',
@@ -16,7 +15,6 @@ const settings = [
   'bounty-mode',
   'bounty-time',
   'poll-minutes',
-  'port',
 ] as const;
 function choice<const T extends string>(flag: string, value: string | undefined, choices: readonly T[]) {
   if (value === undefined) return;
@@ -32,7 +30,6 @@ function toggle(value: string | undefined, flag: string) {
 }
 function configure({ project, values }: Context, enabled?: boolean) {
   return workers.configureMember(project, enabled, {
-    autoReply: toggle(values['auto-reply'], '--auto-reply'),
     autoShare: toggle(values['auto-share'], '--auto-share'),
     sensitiveCheck: toggle(values['sensitive-check'], '--sensitive-check'),
     reviewEnabled: toggle(values['review-enabled'], '--review-enabled'),
@@ -40,11 +37,9 @@ function configure({ project, values }: Context, enabled?: boolean) {
     frequency: choice('--frequency', values.frequency, ['daily', 'interval']),
     time: values.time,
     bountyTime: values['bounty-time'],
-    bountyMode: choice('--bounty-mode', values['bounty-mode'], ['daily', 'poll', 'webhook']),
+    bountyMode: choice('--bounty-mode', values['bounty-mode'], ['daily', 'poll']),
     reviewMinutes: values['review-minutes'] === undefined ? undefined : Number(values['review-minutes']),
     pollMinutes: values['poll-minutes'] === undefined ? undefined : Number(values['poll-minutes']),
-    port: values.port === undefined ? undefined : Number(values.port),
-    secret: values['bounty-mode'] === 'webhook' ? process.env.SUPERWIKI_MEMBER_WEBHOOK_SECRET : undefined,
   });
 }
 export const assistantCommands = [
@@ -59,7 +54,8 @@ export const assistantCommands = [
     flags: ['withdraw', 'restore'],
     description: '撤回或恢复会话经验来源',
     run: ({ project, argument, values }) => {
-      if (!!values.withdraw === !!values.restore) throw Error('请选择 --withdraw 或 --restore。');
+      if (!!values.withdraw === !!values.restore)
+        throw new core.SuperWikiError('INVALID_ARGUMENT', '请选择 --withdraw 或 --restore。');
       return consolidateProject(project, argument, !!values.withdraw);
     },
   }),
@@ -99,12 +95,16 @@ export const assistantCommands = [
         await workers.requestMemberTask(project, task);
         return { queued: task };
       },
+      format: () =>
+        '已请求' +
+        (task === 'review' ? '整理个人经验' : '检查分派给我的问题') +
+        '。运行 superwiki assistant status 查看进度。',
     }),
   ),
   defineCommand({
     name: 'assistant reply',
-    flags: ['issue', 'revision', 'body-file'],
-    description: '按预览的讨论版本确认回复原 Issue',
+    requiredFlags: ['issue', 'revision', 'body-file'],
+    description: '先用 assistant status 预览讨论版本，再确认回复原 Issue',
     async run({ project, values }) {
       if (!values.issue || !values.revision || !values['body-file'])
         throw new core.SuperWikiError(

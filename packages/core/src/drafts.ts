@@ -14,11 +14,13 @@ import {
 } from './local.js';
 import { submissionStateFile, type Submission } from './submission-state.js';
 import { currentLogin, gitBytes } from './adapters.js';
-import { markdownTitle, memberInbox, validWikiSegment } from './wiki-format.js';
+import { markdownTitle, memberDirectory, validWikiSegment } from './wiki-format.js';
 
 export interface Draft {
+  modifiedAt?: string;
   readOnly?: boolean;
   memberEdit?: boolean;
+  kind?: 'issue';
   id: string;
   file: string;
   body: string;
@@ -46,9 +48,63 @@ export interface Preview extends Draft {
   files?: { path: string; size: number; mode: string; hash: string; text?: string }[];
 }
 
+export const exampleDraftBody = [
+  '# 如何在［具体场景］下［达成目标］',
+  '',
+  '## 适用场景',
+  '当［任务或环境］出现［可识别的现象］时，可以用这个方法。使用前先确认［必要条件］。',
+  '',
+  '## 关键步骤',
+  '1. 检查［日志、配置或文件］。看到［判断依据］后，再继续。',
+  '2. ［写下实际操作，保留复现所需的命令、路径或参数。］',
+  '',
+  '## 验证结果',
+  '我用［测试命令或检查方法］验证，观察到［实际输出、指标变化或可见行为］。',
+  '',
+].join('\n');
+
 const idPattern = /^[a-z\d][a-z\d_-]{0,119}$/i;
 const decode = (bytes: Buffer) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
+
+export async function draftImportChoices(dir: string) {
+  const root = await local(await binding(dir), 'drafts');
+  const entries = await readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  return entries
+    .filter(
+      (f) =>
+        f.isFile() &&
+        !f.name.startsWith('.') &&
+        /\.md$/i.test(f.name) &&
+        !idPattern.test(f.name.slice(0, -3)),
+    )
+    .map(({ name }) => ({ name }));
+}
+export async function previewDraftImport(dir: string, name: string) {
+  const p = await binding(dir);
+  if (!(await draftImportChoices(dir)).some((choice) => choice.name === name))
+    throw Error('找不到这份待导入的 Markdown，请刷新列表。');
+  const root = await local(p, 'drafts');
+  const bytes = await readFile(await checked(root, name));
+  const body = decode(bytes);
+  const id = 'note-' + digest(name).slice(0, 16);
+  const target = await draftPath(p, id + '.md');
+  const existing = await existingStat(target.entry);
+  const same = existing?.isFile() && (await readFile(target.entry)).equals(bytes);
+  const conflict = (!!existing && !same) || !!(await existingStat(await checked(dirname(target.entry), id)));
+  return { body, hash: digest(bytes), id, file: target.file, same: !!same, conflict };
+}
+export async function importDraft(dir: string, name: string, expectedHash: string) {
+  const preview = await previewDraftImport(dir, name);
+  if (preview.hash !== expectedHash) throw Error('源文件已变化，请重新预览。');
+  if (preview.conflict) throw Error('当前项目中已有同名草稿，请先调整源文件名。');
+  if (!preview.same && !(await writeNewFile(preview.file, preview.body)))
+    throw Error('目标文件已变化，请重新预览。');
+  return preview.file;
+}
 
 async function existingStat(path: string) {
   try {
@@ -66,18 +122,18 @@ export async function draftPath(p: Project, input: string) {
       ? resolve(p.projectDir, input)
       : join(drafts, input);
   const dir = dirname(target);
-  const inbox = p.memberLogin ? await local(p, 'members', p.memberLogin, 'inbox') : undefined;
-  const inboxLogin = dir === inbox ? p.memberLogin : undefined;
+  const memberDraft = p.memberLogin ? await local(p, 'member-drafts', p.memberLogin) : undefined;
+  const draftLogin = dir === memberDraft ? p.memberLogin : undefined;
   const name = basename(target);
   const id = name.replace(/\.md$/i, '');
-  if ((dir !== drafts && dir !== inbox) || !idPattern.test(id))
-    throw new Error('请选择 当前项目草稿目录 或当前成员 inbox/ 下的 Markdown 文件或 Skill 目录。');
+  if ((dir !== drafts && dir !== memberDraft) || !idPattern.test(id))
+    throw new Error('请选择 当前项目草稿目录 或当前成员草稿目录 下的 Markdown 文件或 Skill 目录。');
   const file = await checked(dir, name);
   if (id === name && (await existingStat(file))?.isDirectory()) {
-    return { id, inboxLogin, file, entry: await checked(dir, name, 'SKILL.md'), skill: true };
+    return { id, draftLogin, file, entry: await checked(dir, name, 'SKILL.md'), skill: true };
   }
   const entry = await checked(dir, id === name ? name + '.md' : name);
-  return { id, inboxLogin, file: entry, entry, skill: false };
+  return { id, draftLogin, file: entry, entry, skill: false };
 }
 function describe(id: string, file: string, body: string): Draft {
   return { id, file, body, title: markdownTitle(body, id) };
@@ -127,9 +183,9 @@ export async function createAssistantDraft(projectDir: string, id: string, body:
   const target = await draftPath(project, id);
   return writeNewFile(target.entry, body);
 }
-async function* draftSources(p: Project, onlyId?: string) {
+async function* draftSources(p: Project, onlyId?: string, warnings?: string[]) {
   const directories = [await local(p, 'drafts')];
-  if (p.memberLogin) directories.push(await local(p, 'members', p.memberLogin, 'inbox'));
+  if (p.memberLogin) directories.push(await local(p, 'member-drafts', p.memberLogin));
   for (const dir of directories) {
     const files = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return [];
@@ -137,23 +193,49 @@ async function* draftSources(p: Project, onlyId?: string) {
     });
     for (const f of files) {
       const id = f.name.replace(/\.md$/i, '');
+      if (!idPattern.test(id) && (f.name.toLowerCase().endsWith('.md') || f.isDirectory()))
+        warnings?.push(
+          f.name +
+            '：请用英文、数字、短横线或下划线命名，中文标题可放在正文第一行。Markdown 文件也可在待分享页面预览导入。',
+        );
       if (!idPattern.test(id) || (onlyId !== undefined && id !== onlyId)) continue;
       if (f.isDirectory() && id === f.name) {
-        const entry = await checked(dir, id, 'SKILL.md');
-        if (!(await existingStat(entry))?.isFile()) continue;
+        try {
+          const entry = await checked(dir, id, 'SKILL.md');
+          if (!(await existingStat(entry))?.isFile()) {
+            warnings?.push(f.name + '：目录缺少 SKILL.md。');
+            continue;
+          }
+        } catch (error) {
+          if (onlyId !== undefined) throw error;
+          warnings?.push(f.name + '：' + String(error));
+          continue;
+        }
       } else if (!f.isFile() || id === f.name) continue;
-      yield { id, inboxLogin: dir === directories[1] ? p.memberLogin : undefined, file: join(dir, f.name) };
+      yield { id, draftLogin: dir === directories[1] ? p.memberLogin : undefined, file: join(dir, f.name) };
     }
   }
 }
 
-export async function listDrafts(projectDir: string) {
+export async function listDrafts(projectDir: string, warnings?: string[]) {
   const p = await binding(projectDir);
   const drafts: Draft[] = [];
-  for await (const draft of draftSources(p)) {
-    const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
-    if (record?.repo === p.repo && record.number > 0) continue;
-    drafts.push(await boundDraft(p, draft.file));
+  for await (const draft of draftSources(p, undefined, warnings)) {
+    try {
+      const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
+      if (record?.repo === p.repo && record.number > 0) continue;
+      const { entry } = await draftPath(p, draft.file);
+      const bytes = await readFile(entry);
+      const item = describe(draft.id, draft.file, decode(bytes));
+      item.modifiedAt = (await lstat(entry)).mtime.toISOString();
+      drafts.push(item);
+    } catch (error) {
+      const reason =
+        (error as NodeJS.ErrnoException).code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
+          ? '无法解码，请用编辑器另存为 UTF-8。'
+          : '读取失败：' + (error instanceof Error ? error.message : String(error));
+      warnings?.push(basename(draft.file) + '：' + reason);
+    }
   }
   return drafts.sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -229,7 +311,7 @@ export async function readSelection(p: Project, input: string) {
 export async function checkDraftIdentity(p: Project, draft: Preview, login: string) {
   const account = login.toLowerCase();
   for await (const other of draftSources(p, draft.id)) {
-    if (other.file !== draft.file && (!other.inboxLogin || other.inboxLogin === account)) {
+    if (other.file !== draft.file && (!other.draftLogin || other.draftLogin === account)) {
       if ((await realpath(other.file)) === (await realpath(draft.file))) continue;
       throw Error('两份草稿使用同一投稿标识，请先为其中一份改名：' + draft.file + '、' + other.file);
     }
@@ -237,14 +319,14 @@ export async function checkDraftIdentity(p: Project, draft: Preview, login: stri
   // The other source may already have been removed after a successful or interrupted publish.
   if (account === p.memberLogin) {
     const drafts = await local(p, 'drafts');
-    const other = { id: draft.id, inboxLogin: dirname(draft.file) === drafts ? account : undefined };
+    const other = { id: draft.id, draftLogin: dirname(draft.file) === drafts ? account : undefined };
     const intent = await readJson<{ repo: string; login: string }>(
       await submissionStateFile(p, other, 'intent'),
     );
     const record = await readJson<Submission>(await submissionStateFile(p, other, 'receipt'));
     if (
       (intent?.repo === p.repo && intent.login.toLowerCase() === account) ||
-      (record?.repo === p.repo && record.branch.split('/')[1]?.toLowerCase() === account)
+      (record?.repo === p.repo && record.login.toLowerCase() === account)
     )
       throw Error('另一来源的草稿已使用投稿标识 ' + draft.id + '，请先为当前草稿改名。');
   }
@@ -252,7 +334,7 @@ export async function checkDraftIdentity(p: Project, draft: Preview, login: stri
 
 export function submissionDescription(draft: Preview, login: string) {
   if (draft.id.toLowerCase() === 'index') throw Error('index.md 用于成员首页，请给经验换一个文件名。');
-  const path = memberInbox(draft.projectId, login) + '/' + draft.id + (draft.files ? '' : '.md');
+  const path = memberDirectory(draft.projectId, login) + '/' + draft.id + (draft.files ? '' : '.md');
   return {
     login,
     title: draft.title.slice(0, 240),
@@ -266,8 +348,16 @@ export async function preview(projectDir: string, file: string) {
   return boundPreview(project, file);
 }
 
+export async function localDraftPreview(project: Project, file: string) {
+  const { preview } = await readSelection(project, file);
+  if (project.memberLogin) preview.pr = submissionDescription(preview, project.memberLogin);
+  return preview;
+}
+
 async function boundPreview(project: Project, file: string) {
   const { preview } = await readSelection(project, file);
+  if (!preview.files && preview.body.trim().replace(/\r\n/g, '\n') === exampleDraftBody.trim())
+    throw Error('请先填写经验模板中的实际做法与验证结果，再预览分享。');
   const login = await currentLogin().catch(() => project.memberLogin);
   if (login) {
     await checkDraftIdentity(project, preview, login);

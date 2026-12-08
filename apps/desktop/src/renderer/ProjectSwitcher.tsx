@@ -3,7 +3,7 @@ import { createPath, useLocation, useNavigate } from 'react-router-dom';
 import type { ProjectSelection } from '../shared';
 import { Icon } from './Icon';
 import { api, base } from './model';
-import { Button } from './ui';
+import { Button, Modal } from './ui';
 import { useWorkbench } from './workbench';
 
 function ProjectChoices({ dismiss }: { dismiss: () => void }) {
@@ -11,6 +11,7 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [unavailable, setUnavailable] = useState<ProjectSelection | null>(null);
+  const [confirm, setConfirm] = useState(false);
   const names = new Set<string>();
   const duplicateNames = new Set<string>();
   for (const { dirs } of home.teams) {
@@ -25,14 +26,12 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
       {home.teams.map(({ repo, projectId, title, dirs }) => (
         <section key={repo + '/' + projectId} aria-label={repo + ' / ' + title}>
           <div className="choices">
-            {(dirs.length ? dirs : [null]).map((dir) => {
+            {dirs.map((dir) => {
               const current =
-                home.team?.repo === repo &&
-                home.team.projectId === projectId &&
-                (home.project?.dir ?? null) === dir;
+                home.team?.repo === repo && home.team.projectId === projectId && home.project?.dir === dir;
               return (
                 <button
-                  key={dir ?? repo}
+                  key={dir}
                   type="button"
                   className="choice"
                   disabled={busy}
@@ -41,7 +40,7 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
                     // React's autoFocus only requests focus when the button mounts.
                     button?.toggleAttribute('autofocus', current);
                   }}
-                  title={dir ?? undefined}
+                  title={dir}
                   aria-current={current || undefined}
                   onClick={() => {
                     if (current) {
@@ -59,11 +58,13 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
                     });
                   }}
                 >
-                  <Icon name={dir ? 'folder' : 'book'} />
+                  <Icon name="folder" />
                   <span>
                     <strong>{title}</strong>
-                    <small>{dir ? base(dir) + ' · ' + repo : repo}</small>
-                    {dir && duplicateNames.has(base(dir)) && <small>{home.parentLabels[dir]}</small>}
+                    <small>
+                      {base(dir)} · {repo}
+                    </small>
+                    {duplicateNames.has(base(dir)) && <small>{home.parentLabels[dir]}</small>}
                   </span>
                   {current && <Icon name="check" />}
                 </button>
@@ -74,17 +75,51 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
       ))}
       {unavailable && (
         <div className="project-unavailable">
-          <p>无法打开 {unavailable.dir ?? unavailable.repo}</p>
-          <Button
-            action={() =>
-              run(async () => {
-                await api.removeProject(unavailable);
-                window.location.reload();
-              })
-            }
-          >
-            从工作台移除该记录
-          </Button>
+          <p>无法打开项目目录</p>
+          <code>{unavailable.dir}</code>
+          <div className="actions">
+            <Button
+              action={() =>
+                run(async () => {
+                  const dir = await api.chooseDirectory();
+                  if (dir) {
+                    await api.openDirectory(dir, unavailable.repo, unavailable.projectId, unavailable.dir);
+                    window.location.reload();
+                  }
+                })
+              }
+            >
+              重新选择代码文件夹
+            </Button>
+            <Button kind="link" action={() => setConfirm(true)}>
+              从工作台移除该记录
+            </Button>
+          </div>
+          {confirm && (
+            <Modal
+              title="从工作台移除此项目？"
+              close={() => setConfirm(false)}
+              actions={
+                <>
+                  <Button action={() => setConfirm(false)}>取消</Button>
+                  <Button
+                    kind="destructive"
+                    action={() =>
+                      run(async () => {
+                        await api.removeProject(unavailable);
+                        window.location.reload();
+                      })
+                    }
+                  >
+                    确认移除
+                  </Button>
+                </>
+              }
+            >
+              <p>{unavailable.dir}</p>
+              <p>保留本地绑定和草稿。可访问的项目会关闭个人自动化。</p>
+            </Modal>
+          )}
         </div>
       )}
       {location.pathname !== '/welcome' && (
@@ -115,7 +150,7 @@ export function ProjectSwitcher() {
       <button
         type="button"
         className="project-trigger"
-        aria-label="切换项目"
+        aria-label={'切换项目 · ' + name}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls="project-popup"

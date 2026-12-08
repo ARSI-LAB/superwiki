@@ -191,7 +191,6 @@ export async function integrateWorkspace(
     edits.push({
       name,
       before: page?.remote ?? null,
-      legacy: page?.legacy,
       localBefore: page && page.body !== page.remote ? page.body : undefined,
       after,
       reason: summary,

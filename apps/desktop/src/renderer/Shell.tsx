@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router-dom';
+import { Navigate, Outlet, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router-dom';
 import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
 import { DesktopUpdater } from './DesktopUpdater';
+import type { SummaryTask } from './workbench';
 import { api, errorText, labels, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
 import { useChatSession } from './useChatSession';
 import { Icon } from './Icon';
+import { Button } from './ui';
 import { useSelectionMarker } from './useSelectionMarker';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { ShareIndicator } from './ShareIndicator';
@@ -16,9 +18,8 @@ const automationRefreshMs = 2_000;
 
 function useAutomationStatus(home: Workspace) {
   const dir = home.project?.dir;
-  const personal = home.project?.personal;
   const repo = home.team?.repo;
-  const scope = JSON.stringify([dir, personal, repo]);
+  const scope = JSON.stringify([dir, repo]);
   const [snapshot, setSnapshot] = useState<{ scope: string; assistant: string; curator: string }>();
   useEffect(() => {
     if (!dir && !repo) return;
@@ -26,7 +27,7 @@ function useAutomationStatus(home: Workspace) {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       const [assistant, curator] = await Promise.allSettled([
-        dir && personal ? api.assistant() : null,
+        dir ? api.assistant() : null,
         repo ? api.status(repo) : null,
       ]);
       if (!active) return;
@@ -38,16 +39,16 @@ function useAutomationStatus(home: Workspace) {
             : assistant.value?.running
               ? runningLabel
               : assistant.value?.config.enabled
-                ? '等待本机启动'
+                ? '个人自动化等待启动'
                 : assistant.value
-                  ? '本机已关闭'
+                  ? '个人自动化已关闭'
                   : '未设置个人目录',
         curator:
           curator.status === 'rejected'
             ? unavailableLabel
             : curator.value?.running
               ? runningLabel
-              : '本机尚未运行',
+              : '团队自动化尚未运行',
       };
       setSnapshot((previous) =>
         previous?.scope === scope &&
@@ -63,7 +64,7 @@ function useAutomationStatus(home: Workspace) {
       active = false;
       clearTimeout(timer);
     };
-  }, [dir, personal, repo, scope]);
+  }, [dir, repo, scope]);
   return snapshot?.scope === scope ? snapshot : undefined;
 }
 
@@ -76,7 +77,9 @@ export function Shell() {
 }
 
 function WorkbenchShell({ home }: { home: Workspace }) {
-  const chat = useChatSession();
+  const chat = useChatSession(
+    JSON.stringify(['agent-draft', home.team?.repo, home.team?.projectId, home.project?.dir]),
+  );
   const automation = useAutomationStatus(home);
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -91,6 +94,39 @@ function WorkbenchShell({ home }: { home: Workspace }) {
   const save = useRef<(() => Promise<void>) | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [summary, setSummary] = useState<SummaryTask | null>(null);
+  const summaryRunning = useRef(false);
+  async function summarize(id: string) {
+    if (summaryRunning.current) return;
+    summaryRunning.current = true;
+    setSummary({ pending: true, message: '正在总结会话…', targets: [] });
+    try {
+      const r = await api.summarizeSession(id);
+      const targets = [
+        ...r.conflicts.map((c) => ({ file: c.id, label: '处理冲突：' + c.question })),
+        ...r.changeSets.map((c) => ({
+          file: r.draftPath ?? c.id,
+          label: '查看草稿：' + (c.files[0] ?? c.id),
+        })),
+      ];
+      const messages = {
+        unchanged: '这条会话已整理过。',
+        empty: '这条会话中没有提取到可分享的经验。',
+        skipped: r.reason || '这条会话没有产生新草稿。',
+        created: '草稿已生成。',
+        updated: '草稿已更新。',
+      };
+      setSummary({
+        pending: false,
+        message: r.conflicts.length ? '整理完成，有待确认的经验冲突。' : messages[r.status],
+        targets,
+      });
+    } catch (e) {
+      setSummary({ pending: false, message: '总结失败。' + errorText(e), targets: [] });
+    } finally {
+      summaryRunning.current = false;
+    }
+  }
   const [shares, setShares] = useState<ShareStatus[]>([]);
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateStatus | null>(null);
   useEffect(() => {
@@ -115,13 +151,13 @@ function WorkbenchShell({ home }: { home: Workspace }) {
   useEffect(() => api.onShares(setShares), []);
   const [tasks, setTasks] = useState({ count: 0, stale: false });
   useEffect(() => {
-    if (!home.project?.personal) return;
+    if (!home.project?.dir) return;
     const unsubscribe = api.onPersonalActivity(({ items, stale }) => {
       setTasks({ count: items.filter((item) => item.myAction).length, stale });
     });
     void api.refreshActivity('personal').catch(() => {});
     return unsubscribe;
-  }, [home.project?.dir, home.project?.personal]);
+  }, [home.project?.dir]);
   const busy = closing || working || navigation.state !== 'idle';
 
   useEffect(
@@ -173,18 +209,19 @@ function WorkbenchShell({ home }: { home: Workspace }) {
     void run(() => Promise.resolve(navigate(path)));
   };
   const entry = (view: ProjectView, icon: string, count = 0) => {
+    const selected = pathname === '/' + view || (pathname === '/editor' && view === 'knowledge');
     const status = view === 'assistant' || view === 'curator' ? automation?.[view] : undefined;
     return (
       <button
         className="nav-item"
         type="button"
-        ref={pathname === '/' + view ? selectedNav : undefined}
+        ref={selected ? selectedNav : undefined}
         data-act="nav"
         data-value={view}
         title={status ? `${labels[view]}（${status}）` : labels[view]}
         aria-label={labels[view]}
         onClick={() => go('/' + view)}
-        aria-current={pathname === '/' + view ? 'page' : undefined}
+        aria-current={selected ? 'page' : undefined}
         aria-description={
           view === 'tasks' && count
             ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理'
@@ -225,6 +262,9 @@ function WorkbenchShell({ home }: { home: Workspace }) {
     <WorkbenchContext.Provider
       value={{
         chat,
+        summary,
+        summarize,
+        dismissSummary: () => setSummary(null),
         home,
         shares,
         desktopUpdate,
@@ -237,7 +277,9 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         save,
       }}
     >
-      {projectPage ? (
+      {projectPage && !home.project ? (
+        <Navigate to="/welcome" replace />
+      ) : projectPage ? (
         <div className="shell">
           <header
             className={'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')}
@@ -247,58 +289,35 @@ function WorkbenchShell({ home }: { home: Workspace }) {
           <aside>
             {!windows && brand}
             <div className="sidebar-navigation">
-              {home.team && !home.project && (
-                <section className="setup-rail" aria-label="本地项目接入">
-                  <strong>尚未连接本地目录</strong>
-                  <p>连接后可浏览知识、使用 Agent 和分享草稿。</p>
-                  <button
-                    type="button"
-                    className="nav-item"
-                    aria-label="连接本地目录"
-                    title="连接本地代码目录，打开完整工作台"
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => navigate('/welcome', { state: { attach: true, returnTo: pathname } }))
-                    }
-                  >
-                    <Icon name="folder" />
-                    <span>连接目录</span>
-                  </button>
-                </section>
-              )}
-              {home.project && (
-                <>
-                  <nav className="nav-group" aria-label="项目导航">
-                    {entry('home', 'home')}
-                  </nav>
-                  <nav className="nav-group" aria-label="我的工作">
-                    <div className="nav-label" aria-hidden="true">
-                      我的工作
-                    </div>
-                    {entry('assistant', 'activity')}
-                    {entry('tasks', 'tasks', tasks.count)}
-                    {entry('drafts', 'drafts')}
-                    {entry('submissions', 'submissions')}
-                  </nav>
-                </>
-              )}
-              {home.team && (
-                <nav className="nav-group" aria-label="团队知识">
-                  <div className="nav-label" aria-hidden="true">
-                    团队知识
-                  </div>
-                  {home.project && (
-                    <>
-                      {entry('knowledge', 'book')}
-                      {entry('ask', 'conversation')}
-                      {entry('editor', 'file')}
-                      {entry('bounties', 'bounty')}
-                    </>
-                  )}
-                  {entry('reviews', 'reviews')}
-                  {entry('curator', 'git')}
-                </nav>
-              )}
+              <nav className="nav-group" aria-label="项目导航">
+                {entry('home', 'home')}
+              </nav>
+              <nav className="nav-group" aria-label="我的工作">
+                <div className="nav-label" aria-hidden="true">
+                  我的工作
+                </div>
+                {entry('tasks', 'tasks', tasks.count)}
+                {entry('drafts', 'drafts')}
+                {entry('submissions', 'submissions')}
+                {entry('assistant', 'activity')}
+              </nav>
+
+              <nav className="nav-group" aria-label="团队知识">
+                <div className="nav-label" aria-hidden="true">
+                  团队知识
+                </div>
+
+                {entry('knowledge', 'book')}
+                {entry('ask', 'conversation')}
+                {entry('bounties', 'bounty')}
+              </nav>
+              <nav className="nav-group" aria-label="团队维护">
+                <div className="nav-label" aria-hidden="true">
+                  团队维护
+                </div>
+                {entry('reviews', 'reviews')}
+                {entry('curator', 'git')}
+              </nav>
             </div>
             <nav className="settings-nav" aria-label="设置">
               {entry('settings', 'admin')}
@@ -322,6 +341,26 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         <div id="loading" role="status" aria-live="polite" hidden={!busy}>
           正在处理…
         </div>
+        {summary && (
+          <section className="summary-notice" aria-label="会话总结任务" aria-live="polite">
+            <div className="summary-message">
+              {summary.pending && <span className="share-spinner" aria-hidden="true" />}
+              <span>{summary.message}</span>
+            </div>
+            {!summary.pending && (
+              <div className="actions">
+                {summary.targets.map((t) => (
+                  <Button key={t.file} action={() => go('/drafts?file=' + encodeURIComponent(t.file))}>
+                    {t.label}
+                  </Button>
+                ))}
+                <Button kind="link" action={() => setSummary(null)}>
+                  收起总结结果
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
         {projectPage && <ShareIndicator />}
       </div>
     </WorkbenchContext.Provider>

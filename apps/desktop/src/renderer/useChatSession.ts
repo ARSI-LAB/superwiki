@@ -21,9 +21,15 @@ function agentContext(result: ChatResult | undefined, published: Record<string, 
     .join('\n');
 }
 
-export function useChatSession() {
+export function useChatSession(projectKey: string) {
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [draft, setDraft] = useState('');
+  const [draft, updateDraft] = useState(() => localStorage.getItem(projectKey) ?? '');
+  function setDraft(text: string) {
+    updateDraft(text);
+    if (text) localStorage.setItem(projectKey, text);
+    else localStorage.removeItem(projectKey);
+  }
+  const [previous, setPrevious] = useState<{ turns: Turn[]; published: Record<string, string> }>();
   const [published, setPublished] = useState<Record<string, string>>({});
   const readingPosition = useRef({ turnId: '', top: 0 });
   const inFlight = useRef(false);
@@ -64,10 +70,18 @@ export function useChatSession() {
     retry() {
       if (last?.error) void request(turns.slice(0, -1), { id: last.id, question: last.question });
     },
+    canRestore: !!previous && !turns.length,
+    restore() {
+      if (!previous || turns.length) return;
+      setTurns(previous.turns);
+      setPublished(previous.published);
+      setPrevious(undefined);
+    },
     startNew() {
       if (inFlight.current) return;
+      setPrevious({ turns, published });
       setTurns([]);
-      setDraft('');
+      // Keep unsent text when starting a fresh conversation.
       setPublished({});
       readingPosition.current = { turnId: '', top: 0 };
     },

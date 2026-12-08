@@ -27,6 +27,8 @@ CLI 和 Electron 构建通过两个共享包的 `exports` 和 `superwiki-source`
 
 日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
 
+在 Linux 虚拟显示器中运行桌面回归可用 `SUPERWIKI_TEST_BACKGROUND=0 xvfb-run -a pnpm test:desktop`。窗口显示在 Xvfb 内，Playwright 可以直接执行鼠标点击。隐藏窗口时，即使按钮已经可见、可用且位置稳定，点击仍可能长时间等待。
+
 调试单个桌面场景可在 `pnpm build` 后运行 `node --test tests/e2e/wiki-editor.test.mjs`。问答、知识编辑、项目切换和活动列表各自建立独立的临时 Git 仓库、GitHub 替身和 Electron 配置。设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 为已打包应用的可执行文件绝对路径，可以用同一套测试验收桌面包。Windows 上先运行 NSIS 安装程序，再把这个变量指向安装目录的 `SuperWiki.exe`。安装版与 `win-unpacked` 共用应用标识，同时测试这两个副本时，开始菜单快捷方式可能指向临时目录。
 
 在 macOS 上，设置 `SUPERWIKI_TEST_DESKTOP_EXECUTABLE` 指向已打包的 `SuperWiki.app/Contents/MacOS/SuperWiki`，然后运行 `node --test tests/e2e/macos-notifications.mjs`。此测试通过临时项目发送两条真实通知，核对重复刷新后的通知中心记录，并验证逐项完成待办时对应提醒和 Dock 角标同步减少。首次运行时，如果 macOS 询问是否允许 SuperWiki 发送通知，请选择「允许」。
@@ -110,8 +112,6 @@ sudo apt install libnss3 libasound2t64 fonts-noto-cjk
 
 ## 知识整理与问题跟进配置
 
-Curator 默认轮询。桌面「团队知识 → 团队自动化」按仓库在本机保存触发方式、回调地址、端口与签名密钥，CLI 启动时也会读取。未保存配置时，CLI 仍可通过环境变量 `SUPERWIKI_WEBHOOK_PORT` 和 `SUPERWIKI_WEBHOOK_SECRET` 启用 Webhook。
-
-配置公网 HTTPS 入口，将请求转发到 `http://127.0.0.1:<端口>/github`。在仓库 Webhook 设置中填写公网回调地址，选择 `application/json`、相同密钥及 Pull requests、Pull request reviews、Pull request review comments、Issues 和 Issue comments 事件。启动 Curator 后，创建或重投 Webhook 即可在桌面确认本次运行收到的签名投递（含 `ping`）。Webhook 模式启动时补扫一次，随后只响应事件与手动补扫。
+Curator 从已绑定项目读取团队知识库和项目标识。桌面端与 CLI 共用每日或间隔调度配置。
 
 团队分发自建版本时，可在初始化空 Wiki 前设置 `SUPERWIKI_INSTALL_URL`，指向成员可访问的 HTTPS 安装指南。该地址会写入团队仓库首页的接入提示词。

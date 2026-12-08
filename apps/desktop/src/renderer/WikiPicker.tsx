@@ -48,6 +48,10 @@ export function WikiPicker({
           run(async () => select(repo));
         }}
       >
+        <p>
+          请使用团队维护者提供的知识库地址，例如 team/knowledge。本地代码目录（例如
+          storefront）在下一步单独选择。
+        </p>
         <label htmlFor="wiki-repo">GitHub 仓库地址</label>
         <div className="wiki-address-row">
           <input

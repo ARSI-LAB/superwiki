@@ -11,7 +11,6 @@ export const options = {
   issue: { type: 'string', hint: '<编号>' },
   revision: { type: 'string', hint: '<讨论版本>' },
   'body-file': { type: 'string', hint: '<回复正文文件>' },
-  'auto-reply': { type: 'string', hint: 'on|off' },
   'auto-share': { type: 'string', hint: 'on|off' },
   'sensitive-check': { type: 'string', hint: 'on|off' },
   'review-enabled': { type: 'string', hint: 'on|off' },
@@ -21,23 +20,45 @@ export const options = {
   'bounty-enabled': { type: 'string', hint: 'on|off' },
   'bounty-mode': {
     type: 'string',
-    hint: 'daily|poll|webhook（Webhook 密钥从 SUPERWIKI_MEMBER_WEBHOOK_SECRET 读取）',
+    hint: 'daily|poll',
   },
   'bounty-time': { type: 'string', hint: '<本机时间 HH:MM>' },
   'poll-minutes': { type: 'string', hint: '<分钟>' },
-  port: { type: 'string', hint: '<监听端口>' },
   'keep-local-skill': { type: 'boolean', hint: '保留本地修改过的 SuperWiki Skill 文件并继续接入' },
   'project-id': { type: 'string', hint: '<标识> Wiki 中的项目目录名' },
   title: { type: 'string', hint: '<名称> 项目显示名' },
-  repo: { type: 'string', hint: '<owner/repo>  默认使用项目绑定' },
   once: { type: 'boolean', hint: '仅执行一轮' },
 } as const;
 
-export function parse(args: string[]) {
+export function parse(args: string[], commands: Command[]) {
   try {
     return parseArgs({ args, options, allowPositionals: true });
   } catch (cause) {
     if (!(cause instanceof TypeError)) throw cause;
+    const bad = /Unknown option '([^']+)'/.exec(cause.message)?.[1];
+    if (bad) {
+      const word = bad.replace(/^-+/, '');
+      const near = Object.keys(options).find(
+        (key) =>
+          key === word ||
+          [...key].some((_, i) => key.slice(0, i) + key.slice(i + 1) === word) ||
+          [...word].some((_, i) => word.slice(0, i) + word.slice(i + 1) === key) ||
+          (key.length === word.length && [...key].filter((c, i) => word[i] !== c).length === 1),
+      );
+      const { positionals } = parseArgs({ args, options, allowPositionals: true, strict: false });
+      const action = positionals.slice(0, 2).join(' ');
+      const group = commands.some((c) => c.name === action) ? action : positionals[0];
+      throw new SuperWikiError(
+        'INVALID_ARGUMENT',
+        '未知选项 ' +
+          bad +
+          '。' +
+          (near ? '是否想用 --' + near + '？' : '') +
+          '运行 superwiki ' +
+          (group ? group + ' ' : '') +
+          '--help 查看用法。',
+      );
+    }
     throw new SuperWikiError('INVALID_ARGUMENT', cause.message, { cause });
   }
 }
@@ -54,6 +75,7 @@ interface CommandHelp {
   description: string;
   argument?: string;
   flags?: readonly Flag[];
+  requiredFlags?: readonly Flag[];
   globalFlags?: readonly Flag[];
 }
 
@@ -71,6 +93,7 @@ export function defineCommand<Result>({
 }): Command {
   return {
     ...help,
+    flags: [...(help.requiredFlags ?? []), ...(help.flags ?? [])],
     async execute(context) {
       const result = await run(context);
       if (context.values.json) return JSON.stringify(result);

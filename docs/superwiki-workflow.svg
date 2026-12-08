@@ -1034,8 +1034,8 @@ opened. The complete license is preserved in
           <text x="110" y="136.2" class="t-muted" font-size="8" text-anchor="middle">记录已验证的做法</text>
         </g>
 
-        <g id="node-archive" data-node-id="archive" data-node-label="通过 PR 贡献知识" tabindex="0" role="button" aria-label="聚焦通过 PR 贡献知识，团队 Agent 将原稿归档, PR · 贡献经验 › 团队 Wiki · Git 仓库" aria-pressed="false" data-node-kind="database" data-node-sublabel="团队 Agent 将原稿归档" data-node-context="PR · 贡献经验 › 团队 Wiki · Git 仓库">
-          <title>通过 PR 贡献知识 · 团队 Agent 将原稿归档 · PR · 贡献经验 › 团队 Wiki · Git 仓库</title>
+        <g id="node-archive" data-node-id="archive" data-node-label="通过 PR 贡献知识" tabindex="0" role="button" aria-label="聚焦通过 PR 贡献知识，自动合入作者个人目录, PR · 贡献经验 › 团队 Wiki · Git 仓库" aria-pressed="false" data-node-kind="database" data-node-sublabel="自动合入作者个人目录" data-node-context="PR · 贡献经验 › 团队 Wiki · Git 仓库">
+          <title>通过 PR 贡献知识 · 自动合入作者个人目录 · PR · 贡献经验 › 团队 Wiki · Git 仓库</title>
           <rect x="220" y="93" width="104" height="52" rx="8" class="c-mask"/>
           <rect x="220" y="93" width="104" height="52" rx="8" class="c-database" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(226 99) scale(0.6875)">
@@ -1043,7 +1043,7 @@ opened. The complete license is preserved in
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
           <text data-node-label="" x="272" y="126" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">通过 PR 贡献知识</text>
-          <text x="272" y="140.2" class="t-muted" font-size="7.6" text-anchor="middle">团队 Agent 将原稿归档</text>
+          <text x="272" y="140.2" class="t-muted" font-size="7.6" text-anchor="middle">自动合入作者个人目录</text>
         </g>
 
         <g id="node-dream" data-node-id="dream" data-node-label="团队 Agent 整理 Wiki" tabindex="0" role="button" aria-label="聚焦团队 Agent 整理 Wiki，Dreaming 更新正文和索引, PR · 贡献经验 › 团队 Wiki · Git 仓库" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Dreaming 更新正文和索引" data-node-context="PR · 贡献经验 › 团队 Wiki · Git 仓库">
@@ -1096,8 +1096,8 @@ opened. The complete license is preserved in
           <text x="272" y="260.6" class="t-muted" font-size="8" text-anchor="middle">按职责匹配负责人</text>
         </g>
 
-        <g id="node-reply" data-node-id="reply" data-node-label="负责人回复原问题" tabindex="0" role="button" aria-label="聚焦负责人回复原问题，个人 Agent 可起草答复, Issue · 团队求证 › 团队 Wiki · Git 仓库" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="个人 Agent 可起草答复" data-node-context="Issue · 团队求证 › 团队 Wiki · Git 仓库">
-          <title>负责人回复原问题 · 个人 Agent 可起草答复 · Issue · 团队求证 › 团队 Wiki · Git 仓库</title>
+        <g id="node-reply" data-node-id="reply" data-node-label="负责人回复原问题" tabindex="0" role="button" aria-label="聚焦负责人回复原问题，个人 Agent 可直接回复, Issue · 团队求证 › 团队 Wiki · Git 仓库" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="个人 Agent 可直接回复" data-node-context="Issue · 团队求证 › 团队 Wiki · Git 仓库">
+          <title>负责人回复原问题 · 个人 Agent 可直接回复 · Issue · 团队求证 › 团队 Wiki · Git 仓库</title>
           <rect x="374" y="217" width="104" height="52" rx="8" class="c-mask"/>
           <rect x="374" y="217" width="104" height="52" rx="8" class="c-frontend" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(380 223) scale(0.6875)">
@@ -1107,11 +1107,11 @@ opened. The complete license is preserved in
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="426" y="250" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">负责人回复原问题</text>
-          <text x="426" y="264.2" class="t-muted" font-size="7.6" text-anchor="middle">个人 Agent 可起草答复</text>
+          <text x="426" y="264.2" class="t-muted" font-size="7.6" text-anchor="middle">个人 Agent 可直接回复</text>
         </g>
 
-        <g id="node-close" data-node-id="close" data-node-label="确认问题已解决" tabindex="0" role="button" aria-label="聚焦确认问题已解决，提问者或维护者关闭 Issue, Issue · 团队求证 › 回到日常工作" aria-pressed="false" data-node-kind="external" data-node-sublabel="提问者或维护者关闭 Issue" data-node-context="Issue · 团队求证 › 回到日常工作">
-          <title>确认问题已解决 · 提问者或维护者关闭 Issue · Issue · 团队求证 › 回到日常工作</title>
+        <g id="node-close" data-node-id="close" data-node-label="确认问题已解决" tabindex="0" role="button" aria-label="聚焦确认问题已解决，Curator 核实后关闭 Issue, Issue · 团队求证 › 回到日常工作" aria-pressed="false" data-node-kind="external" data-node-sublabel="Curator 核实后关闭 Issue" data-node-context="Issue · 团队求证 › 回到日常工作">
+          <title>确认问题已解决 · Curator 核实后关闭 Issue · Issue · 团队求证 › 回到日常工作</title>
           <rect x="524" y="217" width="124" height="52" rx="8" class="c-mask"/>
           <rect x="524" y="217" width="124" height="52" rx="8" class="c-external" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(530 223) scale(0.6875)">
@@ -1119,7 +1119,7 @@ opened. The complete license is preserved in
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
           <text data-node-label="" x="586" y="249" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">确认问题已解决</text>
-          <text x="586" y="261.3" class="t-muted" font-size="8" text-anchor="middle">提问者或维护者关闭 Issue</text>
+          <text x="586" y="261.3" class="t-muted" font-size="8" text-anchor="middle">Curator 核实后关闭 Issue</text>
         </g>
 
         <!-- Edge labels -->

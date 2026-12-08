@@ -1,6 +1,7 @@
 import { desktopPrompt } from '@superwiki/core/onboarding';
 import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useNavigate } from 'react-router-dom';
+import { ProjectSkill } from './ProjectSkill';
 import { DesktopUpdater } from './DesktopUpdater';
 import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { Icon } from './Icon';
@@ -80,7 +81,6 @@ export function Settings() {
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   useEffect(() => {
     let current = true;
-    if (!home.project?.personal) return;
     api.login().then(
       (value) => {
         if (current) setLogin('@' + value);
@@ -92,19 +92,18 @@ export function Settings() {
     return () => {
       current = false;
     };
-  }, [info, home.project?.personal]);
+  }, [info]);
   const snapshot = info.status === 'fulfilled' ? info.value?.snapshot : null;
-  const team = home.team?.repo || home.project?.repo;
+  const project = home.project!;
+  const team = project.repo;
   const url = 'https://github.com/' + team;
-  const project = home.project;
   function configureConnection() {
     return run(async () =>
       navigate('/welcome', {
         state: {
-          project,
-          repo: project?.repo,
-          projectId: project?.projectId,
-          attach: !project,
+          dir: project.dir,
+          repo: project.repo,
+          projectId: project.projectId,
           returnTo: '/settings',
         },
       }),
@@ -112,16 +111,14 @@ export function Settings() {
   }
   return (
     <div className="project-settings">
-      <Heading title="项目设置" />
+      <Heading title="项目设置" desc="查看这个项目连接的知识库、本地代码目录和 GitHub 账号。" />
       <section className="settings-connection" aria-label="项目连接">
         <header className="settings-repository">
-          <Icon name={project ? 'folder' : 'book'} />
-          <h2>{project ? base(project.dir) : home.team?.title}</h2>
-          {project && (
-            <Button icon="connection" disabled={busy} action={configureConnection}>
-              配置项目连接
-            </Button>
-          )}
+          <Icon name="folder" />
+          <h2>{base(project.dir)}</h2>
+          <Button icon="connection" disabled={busy} action={configureConnection}>
+            配置项目连接
+          </Button>
         </header>
         <dl className="settings-facts">
           <div>
@@ -139,75 +136,57 @@ export function Settings() {
             </dd>
           </div>
           <div>
-            <dt>本地代码目录</dt>
+            <dt>本地项目仓库</dt>
             <dd>
-              {project ? (
-                <code>{project.dir}</code>
-              ) : (
-                <>
-                  <span>尚未连接。选择代码目录后，即可打开项目首页并使用个人工作区。</span>
-                  <Button kind="primary" icon="folder" action={configureConnection}>
-                    加入本地代码项目
-                  </Button>
-                </>
-              )}
+              <code>{project.dir}</code>
             </dd>
           </div>
-          {project && (
-            <div>
-              <dt>知识库中的项目</dt>
-              <dd>{home.team?.title ?? project.projectId}</dd>
-            </div>
-          )}
-          {project && (
-            <>
-              <div>
-                <dt>{project.personal ? 'GitHub 登录账号' : '成员身份'}</dt>
-                <dd>
-                  {project.personal ? (
-                    <span data-login aria-live="polite">
-                      {login}
+          <div>
+            <dt>知识库中的项目</dt>
+            <dd>{home.team?.title ?? project.projectId}</dd>
+          </div>
+          <div>
+            <dt>GitHub 登录账号</dt>
+            <dd>
+              <span data-login aria-live="polite">
+                {login}
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt>知识同步</dt>
+            <dd>
+              <div className="settings-snapshot">
+                {snapshot ? (
+                  <>
+                    <Status tone={snapshot.stale ? 'warning' : 'success'}>
+                      {snapshot.stale ? '离线快照' : '已同步'}
+                    </Status>
+                    <span>
+                      最近同步 <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
                     </span>
-                  ) : (
-                    <>
-                      <span>{info.status === 'rejected' ? '无法读取' : '接入未完成'}</span>
-                      <Button action={configureConnection}>完成成员接入</Button>
-                    </>
-                  )}
-                </dd>
+                    <span>
+                      版本 <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
+                    </span>
+                  </>
+                ) : info.status === 'rejected' ? (
+                  <span className="error" role="alert">
+                    {errorText(info.reason)}
+                  </span>
+                ) : (
+                  '尚未同步'
+                )}
               </div>
-              <div>
-                <dt>知识同步</dt>
-                <dd>
-                  <div className="settings-snapshot">
-                    {snapshot ? (
-                      <>
-                        <Status tone={snapshot.stale ? 'warning' : 'success'}>
-                          {snapshot.stale ? '离线快照' : '已同步'}
-                        </Status>
-                        <span>
-                          最近同步 <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
-                        </span>
-                        <span>
-                          版本 <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
-                        </span>
-                      </>
-                    ) : info.status === 'rejected' ? (
-                      <span className="error" role="alert">
-                        {errorText(info.reason)}
-                      </span>
-                    ) : (
-                      '尚未同步'
-                    )}
-                  </div>
-                  <SyncKnowledgeButton afterSync={() => navigate('/settings')} />
-                </dd>
-              </div>
-            </>
-          )}
+              <SyncKnowledgeButton afterSync={() => navigate('/settings')} />
+            </dd>
+          </div>
         </dl>
       </section>
 
+      <section className="settings-members">
+        <h2>项目 Skill</h2>
+        <ProjectSkill key={project.dir} />
+      </section>
       <div className="local-settings">
         <EnvironmentDiagnostics />
         <DesktopUpdater />
@@ -230,11 +209,9 @@ export function Settings() {
 
       <section className="settings-removal settings-action-row" aria-labelledby="remove-project-heading">
         <div>
-          <h2 id="remove-project-heading">{project ? '移除本地项目' : '移除知识库记录'}</h2>
+          <h2 id="remove-project-heading">移除本地项目</h2>
           <p id="remove-project-hint">
-            {project
-              ? '项目会从工作台列表移除。之后可通过「本地代码目录」重新添加。'
-              : '移除这台电脑上的知识库记录，GitHub 仓库会保留。'}
+            项目会从工作台列表移除。之后可在「连接项目」中选择同一个本地仓库，重新添加。
           </p>
         </div>
         <Button
@@ -248,7 +225,7 @@ export function Settings() {
       </section>
       {confirmRemoval && (
         <Modal
-          title={project ? '从工作台移除此项目？' : '从工作台移除此知识库记录？'}
+          title="从工作台移除此项目？"
           close={() => setConfirmRemoval(false)}
           preventCancel={busy}
           actions={
@@ -273,13 +250,9 @@ export function Settings() {
         >
           <div className="settings-removal-target">
             <strong>{team}</strong>
-            {project && <code>{project.dir}</code>}
+            <code>{project.dir}</code>
           </div>
-          <p>
-            {project
-              ? `本地代码、Wiki 绑定、草稿和已安装的 Skill 都会保留。${project.personal ? '该项目的个人自动化会关闭。' : ''}`
-              : '这条记录将从本机工作台移除，GitHub 仓库会保留。'}
-          </p>
+          <p>本地代码、Wiki 绑定、草稿和已安装的 Skill 都会保留。该项目的个人自动化会关闭。</p>
         </Modal>
       )}
     </div>

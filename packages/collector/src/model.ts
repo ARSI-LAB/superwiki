@@ -183,6 +183,6 @@ export async function extract(
   )
     throw Error('模型返回的经验正文或短名不符合格式，请重试。');
   if ([summary, slug].some((value) => redact(value) !== value))
-    throw Error('经验包含敏感内容，未写入 Inbox。');
+    throw Error('经验包含敏感内容，未写入成员草稿目录。');
   return { summary, slug };
 }

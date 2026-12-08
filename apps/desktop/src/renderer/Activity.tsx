@@ -34,7 +34,7 @@ const pages = {
 function ActivityStatus({ state }: { state: Activity['state'] }) {
   const tone = ['changes-requested', 'review'].includes(state)
     ? 'warning'
-    : ['merged', 'archived', 'organized', 'closed'].includes(state)
+    : ['merged', 'closed'].includes(state)
       ? 'success'
       : 'neutral';
   return <Status tone={tone}>{states[state] || state}</Status>;
@@ -121,7 +121,7 @@ function ActivityDetail({
           </External>
           {item.entryUrl && (
             <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
-              {item.state === 'archived' ? '打开归档材料' : '打开正式条目'}
+              打开合入内容
             </External>
           )}
         </>
@@ -168,11 +168,8 @@ function ActivityPage({
   selectedFilter: ReturnType<typeof useSelectionMarker>;
 }) {
   const { go, home } = useWorkbench();
-  const { search } = useLocation();
   const { filter, source, linkedItem, linkedQuestion, cached } = useLoaderData<typeof activityLoader>();
-  const [openAssigned, setOpenAssigned] = useState(
-    () => filter === 'assigned' && new URLSearchParams(search).get('state') === 'open',
-  );
+  const [openAssigned, setOpenAssigned] = useState(false);
   const [selected, setSelected] = useState(linkedItem);
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
@@ -213,7 +210,8 @@ function ActivityPage({
 
   const items = (activity?.items ?? []).filter((item) => {
     if (view === 'tasks') return !!item.myAction;
-    if (view === 'submissions') return item.kind === 'submission' || item.kind === 'conflict';
+    if (view === 'submissions')
+      return (item.kind === 'submission' || item.kind === 'conflict') && item.authoredByMe !== false;
     if (source !== 'personal') return true;
     return (
       item.kind === 'bounty' &&
@@ -252,12 +250,7 @@ function ActivityPage({
     <>
       <Heading title={labels[view]} desc={desc}>
         {view === 'bounties' ? (
-          <AskTeam
-            kind="primary"
-            checked={checked}
-            initiallyOpen={new URLSearchParams(search).get('compose') === '1'}
-            onSubmitted={() => void refresh(true)}
-          />
+          <AskTeam kind="primary" checked={checked} onSubmitted={() => void refresh(true)} />
         ) : view === 'reviews' ? (
           <div className="actions">
             <External url={repo + '/pulls'}>查看仓库全部 PR</External>
@@ -289,25 +282,27 @@ function ActivityPage({
             onChange={(event) => setQuery(event.target.value)}
           />
           {refreshButton}
-          {filter === 'assigned' && (
-            <div className="activity-open-only">
-              <label className="checkbox-choice">
-                <input
-                  type="checkbox"
-                  checked={openAssigned}
-                  onChange={(e) => setOpenAssigned(e.target.checked)}
-                />
-                <span>仅看开放问题</span>
-              </label>
-            </div>
-          )}
         </div>
       )}
-      <p className={'activity-refresh meta ' + (stale ? 'warning' : '')}>
-        {meta}
-        {meta && refreshing && ' · '}
-        {refreshing && <span role="status">正在刷新列表…</span>}
-      </p>
+      <div className="activity-list-status">
+        <div className={'activity-refresh meta ' + (stale ? 'warning' : '')}>
+          <span style={{ visibility: refreshing ? 'hidden' : undefined }}>{meta}</span>
+          <span role="status">{refreshing && '正在刷新列表…'}</span>
+        </div>
+        {view === 'bounties' && (
+          <label
+            className="checkbox-choice"
+            style={{ visibility: filter === 'assigned' ? undefined : 'hidden' }}
+          >
+            <input
+              type="checkbox"
+              checked={openAssigned}
+              onChange={(e) => setOpenAssigned(e.target.checked)}
+            />
+            <span>仅看开放问题</span>
+          </label>
+        )}
+      </div>
       {error && (
         <p className="error" role="status">
           {error}
@@ -344,7 +339,7 @@ function ActivityPage({
             unavailable
               ? '请检查 GitHub 连接后刷新。'
               : term
-                ? '可以换个关键词，或点「向团队提问」征求证据。'
+                ? '可以换个关键词，或点「向团队提问」，请做过这件事的同事帮忙确认。'
                 : hint
           }
         >
@@ -356,14 +351,39 @@ function ActivityPage({
       ) : null}
       {activity?.limited && (
         <div className="actions">
-          <p className="meta">显示最多 100 条</p>
+          <p className="meta">历史记录最多显示 100 条，另含开放的人工待办</p>
+          {view === 'bounties' && /^#?[1-9]\d*$/.test(query.trim()) && (
+            <Button
+              action={() =>
+                go(
+                  '/bounties?filter=' + encodeURIComponent(filter) + '&item=' + query.trim().replace('#', ''),
+                )
+              }
+            >
+              按编号打开团队问题
+            </Button>
+          )}
           <External
             kind="link"
             url={
               repo +
-              (view === 'reviews'
-                ? '/pulls?q=is%3Apr+is%3Aopen+label%3Asuperwiki-review'
-                : '/issues?q=is%3Aissue+label%3Abounty')
+              (view === 'reviews' || view === 'submissions' ? '/pulls?q=' : '/issues?q=') +
+              encodeURIComponent(
+                [
+                  view === 'reviews' || view === 'submissions' ? 'is:pr' : 'is:issue',
+                  'label:project:' + home.team?.projectId,
+                  view === 'reviews'
+                    ? 'is:open label:needs-human'
+                    : view === 'submissions'
+                      ? 'author:@me'
+                      : 'label:bounty',
+                  filter === 'assigned' ? 'assignee:@me' : filter === 'authored' ? 'author:@me' : '',
+                  filter === 'assigned' && openAssigned ? 'is:open' : '',
+                  query.trim(),
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+              )
             }
           >
             在 GitHub 查看列表

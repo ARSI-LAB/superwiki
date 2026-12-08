@@ -1,6 +1,6 @@
 import { startTransition, useOptimistic, useState } from 'react';
 import { api, when } from './model';
-import { TaskPanel, ScheduleFields, WebhookSettings } from './TaskPanel';
+import { TaskPanel, ScheduleFields } from './TaskPanel';
 import { ReviewSkillRepository } from './ReviewSkillRepository';
 import { Button, External, TriggerModes } from './ui';
 import { useWorkbench } from './workbench';
@@ -26,58 +26,49 @@ export function TeamTaskCard({
   const { repo, config } = status;
   const labels = {
     submission: {
-      title: '归档投稿',
-      task: '归档',
-      detail: '将成员的记忆、手写经验和 Skill 归档到团队 Wiki 的本人成员目录。',
-      run: '立即归档',
+      title: '合入成员 PR',
+      detail: '仅自动合入作者自己成员目录内的改动。',
     },
     bounty: {
       title: '跟进团队提问',
-      task: '提问',
-      detail: '查找已有答案、分派查证并跟进回复，由提问者或维护者确认解决。',
-      run: '立即检查',
+      detail: '查阅回复、分派查证，将可复用结论整理进 Wiki，解决后关闭提问。',
     },
     dreaming: {
-      title: 'Dreaming 整理 Wiki',
-      task: '整理',
+      title: '整理团队知识库',
       detail: '整理整个 Wiki，可结合团队讨论或发起求证。',
-      run: '立即整理',
     },
     reviewSkill: {
-      title: '自我改进检视Skill',
-      task: '检视',
-      detail: '从团队 Wiki 和已合并的代码 PR 自动提炼检视规则。候选通过回放评测后，自动向项目主仓提交 PR。',
-      run: '立即更新',
+      title: '改进代码审查规则',
+      detail:
+        '根据团队经验和已合并的代码 PR 提出新的审查规则。用历史改动验证通过后，会向项目代码仓库提交 PR。',
     },
   }[kind];
   const review = kind === 'submission';
   const skill = kind === 'reviewSkill';
 
-  const [webhookPending, setWebhookPending] = useState(false);
   const schedule = status.schedules[kind];
   const [selectedMode, selectMode] = useOptimistic(schedule.mode);
   const [viaFork, selectViaFork] = useOptimistic(config.reviewSkillViaFork ?? false);
-  const mode = webhookPending ? 'webhook' : selectedMode;
   const history = status.history?.[kind];
   const lastRun = history?.lastRun ?? [history?.lastScan, history?.lastManual].filter(Boolean).sort().at(-1);
   const locked = busy || status.running || Boolean(status.scanningOnce);
+  const [requesting, setRequesting] = useState(false);
   const scan = () =>
     run(async () => {
-      await api.controlCurator(repo, 'scan', kind);
-      update(await api.status(repo));
-      report('已请求' + labels.title);
+      setRequesting(true);
+      try {
+        await api.controlCurator(repo, 'scan', kind);
+        update(await api.status(repo));
+        report('已请求' + labels.title);
+      } finally {
+        setRequesting(false);
+      }
     });
-  const save = (
-    patch: Partial<Schedule>,
-    options: { port?: number; publicUrl?: string; secret?: string; reviewSkillViaFork?: boolean } = {},
-  ) =>
+  const save = (patch: Partial<Schedule>, options: { reviewSkillViaFork?: boolean } = {}) =>
     saveSetting(async () => {
       const current = await api.status(repo);
       await api.configureCurator(repo, {
         mode: current.config.mode,
-        port: current.config.port,
-        publicUrl: current.config.publicUrl,
-        secret: '',
         ...options,
         schedules: { [kind]: { ...current.schedules[kind], ...patch } },
       });
@@ -90,28 +81,26 @@ export function TeamTaskCard({
       icon={kind === 'bounty' ? 'bounty' : 'git'}
       detail={labels.detail}
       switchLabel={
-        kind === 'bounty' ? '自动跟进提问' : kind === 'dreaming' ? '自动整理 Wiki' : '自动' + labels.title
+        kind === 'bounty'
+          ? '自动跟进提问'
+          : kind === 'dreaming'
+            ? '自动整理团队知识库'
+            : '自动' + labels.title
       }
       enabled={status.tasks[kind]}
       disabled={busy || stopping}
       toggle={() => run(async () => update(await api.setCuratorTask(repo, kind, !status.tasks[kind])))}
       actions={
-        <>
-          <Button disabled={busy || stopping || status.scanningOnce || webhookPending} action={scan}>
-            {labels.run}
+        !skill &&
+        kind !== 'dreaming' && (
+          <Button kind="link" action={() => go(review ? '/reviews' : '/bounties')}>
+            {review ? '查看待审阅分享' : '查看团队提问'}
           </Button>
-          {!skill && kind !== 'dreaming' && (
-            <Button kind="link" action={() => go(review ? '/reviews' : '/bounties')}>
-              {review ? '查看待审阅分享' : '查看团队提问'}
-            </Button>
-          )}
-        </>
+        )
       }
     >
       <ScheduleFields
-        webhook={kind !== 'dreaming'}
-        label={labels.task + '触发方式'}
-        mode={mode}
+        mode={selectedMode}
         time={schedule.time}
         minutes={
           schedule.intervalMinutes ??
@@ -119,9 +108,6 @@ export function TeamTaskCard({
         }
         disabled={locked}
         changeMode={(next) => {
-          const needsSecret = next === 'webhook' && !config.hasSecret;
-          setWebhookPending(needsSecret);
-          if (needsSecret) return;
           const saved = save({ mode: next });
           startTransition(async () => {
             selectMode(next);
@@ -130,39 +116,10 @@ export function TeamTaskCard({
         }}
         changeTime={(time) => save({ time })}
         changeMinutes={(value) => save({ intervalMinutes: Number(value) })}
-      >
-        <WebhookSettings
-          port={config.port}
-          publicUrl={config.publicUrl}
-          hasSecret={config.hasSecret}
-          disabled={locked}
-          commit={async (options) => {
-            const saved = await save({ mode: 'webhook' }, options);
-            if (saved) setWebhookPending(false);
-            return saved;
-          }}
-        />
-      </ScheduleFields>
-      {mode === 'webhook' && (
-        <>
-          <p>
-            团队任务共用一个 Webhook 地址和签名密钥。将公网 HTTPS 回调转发至{' '}
-            <code>http://127.0.0.1:{config.port}/github</code>，订阅
-            {skill
-              ? '团队 Wiki 的 Pushes 和项目主仓的 Pull requests'
-              : review
-                ? ' Pull requests、Pull request reviews、Pull request review comments 和 Issue comments'
-                : ' Issues 和 Issue comments'}
-            。
-          </p>
-          <Button
-            kind="link"
-            action={() => run(() => api.open('https://github.com/' + repo + '/settings/hooks'))}
-          >
-            {skill ? '打开 Wiki 的 Webhook 设置' : '打开 GitHub Webhook 设置'}
-          </Button>
-        </>
-      )}
+        runOnce={scan}
+        runDisabled={busy || stopping || Boolean(status.scanningOnce)}
+        runPending={requesting}
+      />
       {skill && (
         <TriggerModes
           label="PR 提交方式"
@@ -197,14 +154,7 @@ export function TeamTaskCard({
           ))}
         </>
       )}
-      {skill && (
-        <ReviewSkillRepository
-          repo={repo}
-          history={lastRun}
-          webhook={mode === 'webhook'}
-          enabled={status.tasks.reviewSkill}
-        />
-      )}
+      {skill && <ReviewSkillRepository repo={repo} history={lastRun} enabled={status.tasks.reviewSkill} />}
       <p>上次运行　{lastRun ? <time dateTime={lastRun}>{when(lastRun)}</time> : '尚无记录'}</p>
     </TaskPanel>
   );

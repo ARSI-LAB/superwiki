@@ -24,8 +24,8 @@ test('工作区按来源增量整理、分批分享，撤回时保留另一个�
   t.after(() => rm(project, { recursive: true, force: true }));
   await exec('git', ['init', '-q'], { cwd: project });
   const state = path.join(project, '.superwiki'),
-    inbox = path.join(state, 'projects/example/wiki/storefront/members', 'anna', 'inbox'),
-    other = path.join(state, 'projects/example/wiki/storefront/members', 'bob', 'inbox');
+    inbox = path.join(state, 'projects/example/wiki/storefront/member-drafts', 'anna'),
+    other = path.join(state, 'projects/example/wiki/storefront/member-drafts', 'bob');
   await mkdir(inbox, { recursive: true });
   await mkdir(other, { recursive: true });
   await writeFile(
@@ -97,7 +97,7 @@ test('同一 Wiki 切换项目时隔离同一会话的材料和改稿，放弃�
       path.join(state, 'config.json'),
       JSON.stringify({ projectId, repo: 'example/wiki', memberLogin: 'anna' }),
     );
-  const inbox = path.join(state, 'projects/example/wiki/storefront/members/anna/inbox');
+  const inbox = path.join(state, 'projects/example/wiki/storefront/member-drafts/anna');
   await mkdir(inbox, { recursive: true });
   const originals = { 'install.md': '# 安装\n启动前检查目录。', 'fault.md': '# 排障\n先查权限。' };
   for (const [name, body] of Object.entries(originals)) await writeFile(path.join(inbox, name), body);
@@ -118,7 +118,7 @@ test('同一 Wiki 切换项目时隔离同一会话的材料和改稿，放弃�
   const second = await collectSession(file);
   assert.equal(service.requests.length, 2);
   assert.deepEqual(service.managerRequests.at(-1).body.documents, []);
-  assert.match(second.draftPath, /backoffice[\\/]members[\\/]anna[\\/]inbox/);
+  assert.match(second.draftPath, /backoffice[\\/]member-drafts[\\/]anna/);
   assert.notEqual(second.changeSets[0].id, first.id);
   await bind('storefront');
   assert.deepEqual(
@@ -254,37 +254,9 @@ test('另一设备新增不同文件名的同义经验后，旧预览不能投�
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].memberEdit, true);
   assert.equal(await git(remote, ['branch', '--list', 'submissions/*']), '');
-
-  const old = 'storefront/members/inbox/anna/archived.md';
-  const profile = 'storefront/members/anna/index.md';
-  await mkdir(path.dirname(path.join(remote, old)), { recursive: true });
-  await writeFile(path.join(remote, old), '# 旧经验');
-  await writeFile(path.join(remote, profile), '# 成员首页');
-  await cmd(remote, 'add', '.');
-  await cmd(remote, 'commit', '-qm', 'legacy archive and member profile');
-  await sync(project);
-  m.managerResponses.push((input) => {
-    assert.ok(input.documents.some((d) => d.name === 'archived.md' && d.text === '# 旧经验'));
-    assert.ok(!input.documents.some((d) => d.name === 'index.md'));
-    return {
-      files: { 'archived.md': '# 修订后的经验' },
-      reason: '修订 `inbox\\archived.md`。历史位置：' + old,
-    };
-  });
-  const followup = await rollout(path.join(tmp, 'followup.jsonl'), project, 'revision');
-  const revision = await collectSession(followup);
-  const move = await previewForPublish(project, revision.changeSets[0].id);
-  assert.ok(move.pr.body.includes('修订 `storefront/members/anna/archived.md`。历史位置：' + old));
-  assert.deepEqual(
-    move.changes.map(({ path, before, after }) => [path, before, after]),
-    [
-      [old, '# 旧经验', null],
-      ['storefront/members/anna/archived.md', null, '# 修订后的经验'],
-    ],
-  );
 });
-test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端出现不同文件名也阻止旧版本自动归档', async (t) => {
-  const { archivePath } = await import('../../packages/curator/dist/repository.js');
+test('成员目录按完整差异合入，互不相干的并发编辑可以合并', async (t) => {
+  const { memberChanges } = await import('../../packages/curator/dist/repository.js');
   const { commitGitTree, writeGitTree, conflictPath } = await import('../../packages/core/dist/index.js');
   const dir = await mkdtemp(path.join(tmpdir(), 'personal-archive-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 6 }));
@@ -306,47 +278,46 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
   const edit = (path, body) => ({ path, body, mode: '100644' }),
     own = 'storefront/members/anna/',
     id = 'pe-' + '1'.repeat(24);
-  async function submission(changes, group = id) {
-    const tree = await writeGitTree(dir, base, changes);
-    const sha = await commitGitTree(dir, { tree, parent: base, title: 'submit', login: 'anna' });
+  async function submission(changes, group = id, parent = base) {
+    const tree = await writeGitTree(dir, parent, changes);
+    const sha = await commitGitTree(dir, { tree, parent, title: 'submit', login: 'anna' });
     return { head: { sha, ref: 'submissions/anna/storefront/' + group + '-' + tree.slice(0, 12) } };
   }
+  const inspect = (pr, ref) => memberChanges(dir, { ...pr, user: { login: 'anna' } }, ref, 'storefront');
   const normal = await submission([edit(own + 'first.md', '# First'), edit(own + 'second.md', '# Second')]);
-  assert.equal(await archivePath(dir, normal, base), own + 'first.md');
-  // A rename may sort after the removed name. The receipt must link to the surviving page.
-  const amended = async (edits, parent) => {
-    const tree = await writeGitTree(dir, parent, edits);
-    const sha = await commitGitTree(dir, { tree, parent, title: '修订个人经验', login: 'anna' });
-    return { head: { sha, ref: 'submissions/anna/storefront/' + id + '-inbox' } };
-  };
-  const rename = await amended(
-    [{ path: own + 'first.md', remove: true }, edit(own + 'z-renamed.md', '# First')],
-    normal.head.sha,
+  assert.equal((await inspect(normal, base)).entry, own + 'first.md');
+  const seeded = normal.head.sha;
+  const renamed = await submission(
+    [{ path: own + 'first.md', remove: true }, edit(own + 'nested/renamed.md', '# First')],
+    id,
+    seeded,
   );
-  assert.equal(await archivePath(dir, rename, normal.head.sha), own + 'z-renamed.md');
-  const oldPath = 'storefront/members/inbox/anna/legacy.md';
-  const oldBase = (await submission([edit(oldPath, '# 旧文')])).head.sha;
-  const migrated = await amended(
-    [{ path: oldPath, remove: true }, edit(own + 'legacy.md', '# 修订')],
-    oldBase,
+  assert.equal((await inspect(renamed, seeded)).entry, own + 'nested/renamed.md');
+  const deletion = await submission([{ path: own + 'first.md', remove: true }], id, seeded);
+  assert.deepEqual(await inspect(deletion, seeded), { entry: undefined });
+  const movedOutside = await submission(
+    [{ path: own + 'first.md', remove: true }, edit('storefront/shared.md', '# First')],
+    id,
+    seeded,
   );
-  assert.equal(await archivePath(dir, migrated, oldBase), own + 'legacy.md');
-  assert.equal(
-    await archivePath(dir, await submission([edit(own + 'index.md', '# 成员首页')]), base),
-    undefined,
+  assert.equal(await inspect(movedOutside, seeded), undefined);
+  const movedInside = await submission(
+    [{ path: 'storefront/shared.md', remove: true }, edit(own + 'again.md', '# First')],
+    id,
+    movedOutside.head.sha,
   );
-  const removal = await amended([{ path: own + 'z-renamed.md', remove: true }], rename.head.sha);
-  assert.equal(await archivePath(dir, removal, rename.head.sha), own + 'z-renamed.md');
-  assert.match(await git(dir, ['show', rename.head.sha + ':' + own + 'z-renamed.md']), /First/);
+  assert.equal(await inspect(movedInside, movedOutside.head.sha), undefined);
+  const revision = await submission([edit(own + 'first.md', '# Revised')], id, seeded);
+  assert.equal(await inspect(revision, movedOutside.head.sha), undefined);
+  const otherProject = await submission([edit('other/members/anna/note.md', '# Other project')]);
+  assert.equal(await inspect(otherProject, base), undefined);
   const intruder = await submission([
     edit(own + 'first.md', '# First'),
     edit('storefront/members/bob/note.md', '# Other'),
   ]);
-  assert.equal(await archivePath(dir, intruder, base), undefined);
-  const otherProject = await amended([edit('backoffice/members/anna/note.md', '# 另一项目')], base);
-  assert.equal(await archivePath(dir, otherProject, base), undefined);
+  assert.equal(await inspect(intruder, base), undefined);
   const other = (await submission([edit(own + 'elsewhere.md', '# First')])).head.sha;
-  assert.equal(await archivePath(dir, normal, other), undefined);
+  assert.ok(await inspect(normal, other));
   const caseId = 'pc-' + '2'.repeat(24),
     route = conflictPath('storefront', 'anna', caseId);
   const body = JSON.stringify({
@@ -359,13 +330,9 @@ test('Curator 只归档分享者本人已核对的 Markdown 变更组，远端�
     options: ['A', 'B'],
     targets: [own + 'first.md'],
   });
-  assert.equal(await archivePath(dir, await submission([edit(route, body)], caseId), base), route);
+  assert.equal(await inspect(await submission([edit(route, body)], caseId), base), undefined);
   assert.equal(
-    await archivePath(
-      dir,
-      await submission([edit(route, body), edit(own + 'first.md', '# Mixed')], caseId),
-      base,
-    ),
+    await inspect(await submission([edit(route, body), edit(own + 'first.md', '# Mixed')], caseId), base),
     undefined,
   );
 });

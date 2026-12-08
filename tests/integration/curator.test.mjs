@@ -5,8 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, cp, chmod, readdir } from 'nod
 import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
-import { processItem, signed } from '../../packages/curator/dist/index.js';
+import { processItem } from '../../packages/curator/dist/index.js';
 
 // This test process only pushes to temporary bare repositories, including through Curator.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -95,7 +94,7 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
         body: '',
         html_url: url,
         state: state.merged ? 'closed' : 'open',
-        labels: ['superwiki-submission', ...labels].map((name) => ({ name })),
+        labels: labels.map((name) => ({ name })),
         assignees: [],
         head: { sha: g(repo, ['rev-parse', 'refs/heads/' + branch]), ref: branch, repo: { full_name: slug } },
         base: { sha: g(repo, ['rev-parse', 'main']), ref: 'main', repo: { full_name: slug } },
@@ -109,6 +108,12 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
     },
     async teamIssues() {
       return [issue];
+    },
+    async pullPaths() {
+      return ['storefront/members/demo/abc.md'];
+    },
+    async pullReview() {
+      return {};
     },
     async reviewFeedback() {
       return [];
@@ -193,7 +198,7 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
         : '请核对日志并回传。';
       if (!issue.assignees.length) await host.assign(number, 'demo');
       if (!comments.some((c) => c.body.endsWith(receipt))) await host.comment(number, reply + '\n' + receipt);
-      return reply;
+      return { summary: reply, resolved: false };
     },
   };
   return {
@@ -229,7 +234,7 @@ test('从同一个分享 PR 合并，在合并后、回执前中断也只留一�
   assert.equal(g(f.repo, ['rev-parse', head + '^{tree}']), g(f.repo, ['rev-parse', 'main^{tree}']));
   assert.equal((await f.host.pull()).head.sha, head);
 });
-test('额外代码变更、分支路径或分享文件类型会进入人工审阅，不触发 Agent 和合并', async (t) => {
+test('混合共享代码的 PR 留给用户合并', async (t) => {
   const f = await fixture(t);
   await writeFile(join(f.work, 'other.txt'), 'extra');
   g(f.work, ['add', 'other.txt']);
@@ -244,7 +249,7 @@ test('没有匹配负责人时显示未分派，已有负责人时保留人工�
   const f = await fixture(t);
   f.agent.bounty = async (_dir, task) => {
     await f.host.comment(task.number, '请验证日志。\n' + task.receipt);
-    return '已询问';
+    return { summary: '已询问', resolved: false };
   };
   const result = await processItem(slug, 'bounty', 6, f.opts);
   assert.equal(result.status, 'unassigned');
@@ -259,7 +264,7 @@ test('没有匹配负责人时显示未分派，已有负责人时保留人工�
   assert.match(claimed.summary, /负责人：@volunteer/);
   assert.deepEqual(f.assignments, []);
 });
-test('回复进度保持可跟进，由提问者或维护者确认关闭', async (t) => {
+test('部分回复保持开放，人工关闭与重开仍可跟进', async (t) => {
   const f = await fixture(t);
   const [a, b] = await Promise.all([
     processItem(slug, 'bounty', 6, f.opts),
@@ -291,20 +296,12 @@ test('回复进度保持可跟进，由提问者或维护者确认关闭', async
   f.issue.state = 'open';
   assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'assigned');
 });
-test('Webhook 用原始 payload 做固定长度签名检查', () => {
-  const body = Buffer.from('{"n":1}');
-  const sig = 'sha256=' + createHmac('sha256', 'key').update(body).digest('hex');
-  assert.equal(signed('key', body, sig), true);
-  assert.equal(signed('key', Buffer.from('{}'), sig), false);
-  assert.equal(signed('key', body, 'sha256='), false);
-  assert.equal(signed('', body, sig), false);
-});
 test('团队 Curator 可选择不分派、分次发表不同证据，重复调用复用同一评论', async (t) => {
   const f = await fixture(t);
   f.agent.bounty = async (_dir, { number, receipt }) => {
     for (const body of ['已验证 v1。', 'v2 需要新的日志。'])
       await f.host.comment(number, body + '\n' + receipt);
-    return '补充了两个版本的验证结果。';
+    return { summary: '补充了两个版本的验证结果。', resolved: false };
   };
   const result = await processItem(slug, 'bounty', 6, f.opts);
   assert.equal(f.comments.length, 2);
@@ -414,7 +411,7 @@ test('团队查证与正式快照拒绝同一棵含保留路径的 Git 树', asy
   const tree = g(f.repo, ['mktree'], '040000 tree ' + wiki + '\tstorefront\n');
   await assert.rejects(readWikiTree(f.repo, tree, 'storefront'), /无效路径/);
 });
-test('提交来自另一仓库时跳过；GitHub 标记 blocked 的同仓提交也不自动合并', async (t) => {
+test('来自另一仓库的项目变更交由人工处理；GitHub 标记 blocked 的同仓提交也不自动合并', async (t) => {
   const f = await fixture(t);
   const pull = f.host.pull;
   f.host.pull = async () => {
@@ -422,22 +419,27 @@ test('提交来自另一仓库时跳过；GitHub 标记 blocked 的同仓提交�
     data.head.repo.full_name = 'second/knowledge';
     return data;
   };
-  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'skipped');
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
   assert.equal(f.state.proposalCount, 0);
-  assert.equal(f.comments.length, 0);
+  assert.equal(f.comments.length, 1);
+  f.labels.splice(0);
   f.host.pull = async () => ({ ...(await pull()), mergeable_state: 'blocked' });
+  f.host.pullReview = async () => ({ statusCheckRollup: [{ status: 'IN_PROGRESS' }] });
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
+  assert.ok(!f.labels.includes('needs-human'));
+  f.host.pullReview = async () => ({});
   const manual = await processItem(slug, 'submission', 5, f.opts);
   assert.equal(manual.status, 'review');
   assert.match(manual.summary, /blocked/);
   assert.equal(f.state.merged, false);
 });
-test('同仓分支的分享者身份与分支命名不匹配时，须维护者核实来源', async (t) => {
+test('其他成员目录的 PR 不自动合入', async (t) => {
   const f = await fixture(t);
   const original = f.host.pull;
   f.host.pull = async () => ({ ...(await original()), user: { login: 'colleague' } });
   const r = await processItem(slug, 'submission', 5, f.opts);
   assert.equal(r.status, 'review');
-  assert.match(r.summary, /作者身份/);
+  assert.equal(f.comments.length, 1);
   assert.equal(f.state.proposalCount, 0);
   assert.equal(f.state.merged, false);
 });
@@ -450,91 +452,13 @@ test('讨论中引用回执格式时保留后续证据，实际回执只显示�
   assert.deepEqual(parseCuratorReceipt(actual), { receipt, summary: quoted });
   assert.equal(parseCuratorReceipt(withCuratorReceipt('回复', { ...receipt, status: 'unknown' })), undefined);
 });
-test('签名 Webhook 把同仓 Issue 和 PR 交给公共处理入口', async () => {
-  const { Readable } = await import('node:stream');
-  const { webhook } = await import('../../packages/curator/dist/index.js');
-  const events = [];
-  let reviewTriggers = 0;
-  const codeRepo = { full_name: 'team/code', default_branch: 'main' };
-  const server = webhook(slug, 'test-key', (kind, n) => events.push([kind, n]), undefined, {
-    target: async () => codeRepo.full_name,
-    trigger: () => reviewTriggers++,
-  });
-  const send = async (event, payload, badSignature = false) => {
-    const body = Buffer.from(JSON.stringify(payload));
-    const req = Readable.from([body]);
-    req.method = 'POST';
-    req.url = '/github';
-    req.headers = {
-      'x-github-event': event,
-      'x-hub-signature-256':
-        'sha256=' +
-        createHmac('sha256', badSignature ? 'other' : 'test-key')
-          .update(body)
-          .digest('hex'),
-    };
-    return await new Promise((resolve) => {
-      let code;
-      server.emit('request', req, {
-        writeHead(n) {
-          code = n;
-          return this;
-        },
-        end() {
-          resolve(code);
-        },
-      });
-    });
-  };
-  const repository = { full_name: slug };
-  assert.equal(await send('issue_comment', { repository, issue: { number: 6 } }), 202);
-  for (const event of ['pull_request', 'pull_request_review', 'pull_request_review_comment'])
-    assert.equal(await send(event, { repository, pull_request: { number: 5 } }), 202);
-  assert.equal(
-    await send('issues', { repository: { full_name: 'elsewhere/other' }, issue: { number: 6 } }),
-    404,
-  );
-  assert.equal(await send('issues', { repository, issue: { number: 6 } }, true), 401);
-  const push = { repository: { ...repository, default_branch: 'main' }, ref: 'refs/heads/main' };
-  const merged = { repository: codeRepo, action: 'closed', pull_request: { number: 8, merged: true } };
-  assert.equal(await send('push', push), 202);
-  assert.equal(await send('pull_request', merged), 202);
-  assert.equal(await send('pull_request', merged, true), 401);
-  await send('push', { ...push, ref: 'refs/heads/topic' });
-  await send('push', { ...push, deleted: true });
-  await send('pull_request', { ...merged, pull_request: { ...merged.pull_request, merged: false } });
-  await send('pull_request', {
-    ...merged,
-    pull_request: { ...merged.pull_request, head: { repo: codeRepo, ref: 'arsi/update-pr-review-skill' } },
-  });
-  const forkPull = {
-    ...merged.pull_request,
-    head: { ref: 'arsi/update-pr-review-skill', repo: { full_name: 'member/renamed' } },
-  };
-  await send('pull_request', {
-    ...merged,
-    pull_request: { ...forkPull, body: '<!-- superwiki:review-skill -->' },
-  });
-  assert.equal(reviewTriggers, 2);
-  await send('pull_request', { ...merged, pull_request: forkPull });
-  assert.equal(reviewTriggers, 3);
-  assert.deepEqual(events, [
-    ['bounty', 6],
-    ['submission', 5],
-    ['submission', 5],
-    ['submission', 5],
-  ]);
-});
 
-test('普通 PR 即使采用分享分支名，也须有分享标签才进入 Curator', async (t) => {
-  const f = await fixture(t);
-  const pull = await f.opts.host.pull(5);
-  f.opts.host.pull = async () => ({ ...pull, labels: [] });
-  const result = await processItem(slug, 'submission', 5, f.opts);
-  assert.equal(result.status, 'skipped');
-  assert.equal(f.state.proposalCount, 0);
-  assert.equal(f.comments.length, 0);
-  assert.equal(f.state.merged, false);
+test('手工分支没有分享标签时，也按实际作者目录合入', async (t) => {
+  const f = await fixture(t, undefined, undefined, 'personal-notes');
+  const pull = f.host.pull;
+  f.host.pull = async () => ({ ...(await pull()), labels: [] });
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'merged');
+  assert.equal(f.state.merged, true);
 });
 
 test('修正后的最终材料可归档；最新 Wiki 的其他修改和完整 Skill 原样保留', async (t) => {
@@ -549,6 +473,7 @@ test('修正后的最终材料可归档；最新 Wiki 的其他修改和完整 S
   g(f.work, ['commit', '-m', '误带文件']);
   g(f.work, ['push', 'origin', 'HEAD:' + f.branch]);
   assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'review');
+  f.labels.splice(0);
   g(f.work, ['rm', 'wrong.txt']);
   await writeFile(join(f.work, root, 'SKILL.md'), '# 已补充');
   g(f.work, ['add', '.']);
@@ -737,7 +662,7 @@ async function isolatedGh(t, f, issues = []) {
     },
   };
 }
-test('团队 Dreaming 通过项目工具写入文件；其他 Issue Agent 沿用独立检出', async (t) => {
+test('正式入口把 Skill 和真实检出交给 CLI，Issue 和 Wiki 的改动直接生效', async (t) => {
   const f = await fixture(t);
   const { read, host } = await isolatedGh(t, f, [{ ...f.issue, comments: [] }]);
   const bin = process.env.GH_CONFIG_DIR;
@@ -758,27 +683,20 @@ if(fs.existsSync(${JSON.stringify(outage)})){
   fs.writeFileSync(output,JSON.stringify({status:'tool_error',summary:'GitHub HTTP 503'}));
   process.exit(0);
 }
+assert.equal(args[args.indexOf('--sandbox')+1],'workspace-write');
+assert.ok(!args.some(a=>a.includes('mcp_servers')||a==='shell_tool'));
 const task=JSON.parse(input.trim().split('\\n').at(-1));
+assert.equal(process.env.GH_REPO,task.repo);
+assert.equal(cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),task.base);
 if(task.number){
-  assert.equal(args[args.indexOf('--sandbox')+1],'workspace-write');
-  assert.equal(process.env.GH_REPO,task.repo);
-  assert.equal(cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),task.base);
   assert.match(input,/name: superwiki-issue/);
   cp.execFileSync('gh',['issue','comment',String(task.number),'--body','已核实。\\n'+task.receipt]);
 }else{
   assert.match(input,/name: superwiki-dreaming/);
-  assert.equal(args[args.indexOf('--sandbox')+1],'read-only');
-  assert.ok(args.includes('shell_tool')); assert.ok(!process.env.GH_TOKEN);
-  const url=JSON.parse(args.find(a=>a.startsWith('mcp_servers.superwiki.url=')).split('=')[1]);
-  const call=async(name,arg)=>{const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+process.env.SUPERWIKI_AGENT_TOKEN},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:arg}})});return (await response.json()).result;};
-  (async()=>{const diff=await call('read_file',{path:'team_experience_diff.md',revision:'',start:'',count:''});assert.ok(diff.content[0].text.includes(task.base));
-  const denied=await call('write_file',{path:'storefront/members/demo/no.md',body:'私有'});assert.ok(denied.isError);
-  const saved=await call('write_file',{path:'storefront/rule/evidence.md',body:'# 已核实\\n[规范](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)'}); assert.ok(!saved.isError);
-  const nav=await call('write_file',{path:'storefront/PROJECT.md',body:'# Wiki\\n[验收](rule/evidence.md)'});assert.ok(!nav.isError);
-  fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'}));})().catch(e=>{console.error(e);process.exitCode=1;});
-  return;
+  fs.writeFileSync('storefront/rule/evidence.md','# 已核实 [依据](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)');
+  fs.writeFileSync('storefront/PROJECT.md','# Wiki [验收](rule/evidence.md)');
 }
-fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'}));
+fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',...(task.number ? {resolved:false} : {})}));
 `,
     { mode: 0o755 },
   );
@@ -803,48 +721,34 @@ fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'})
   assert.equal((await processIssue()).status, 'unassigned');
   assert.equal((await read()).issues[0].comments.length, 1);
   const report = await processWiki();
-  assert.match(
-    g(f.repo, ['show', report.commit + ':storefront/rule/evidence.md']),
-    /已核实[\s\S]+format\.md/,
-  );
+  assert.match(g(f.repo, ['show', report.commit + ':storefront/rule/evidence.md']), /已核实.*format.md/);
 });
-test('求证创建后回执中断，普通页面已发布；重试复用 Issue 并读取同一回复的修订', async (t) => {
+test('直接通过 gh 发起求证后中断，按远端讨论继续', async (t) => {
   const f = await fixture(t);
-  const { read, host, db } = await isolatedGh(t, f);
-  const create = host.createQuestion;
-  host.createQuestion = async (...args) => {
-    await create(...args);
-    throw Error('回执丢失');
+  const { read, host } = await isolatedGh(t, f);
+  let calls = 0;
+  const act = async (dir) => {
+    const gh = (...args) => execFileSync('gh', args, { cwd: dir, encoding: 'utf8' });
+    const issues = JSON.parse(gh('issue', 'list', '--json', 'number,title'));
+    if (!issues.some((i) => i.title === '版本'))
+      gh(
+        'issue',
+        'create',
+        '--label',
+        'bounty',
+        '--label',
+        'project:storefront',
+        '--title',
+        '版本',
+        '--body',
+        '请确认版本',
+      );
+    if (++calls === 1) throw Error('连接中断');
+    return '已发起求证';
   };
-  const ask = async (dir, { base }) => {
-    const source = 'https://github.com/' + slug + '/blob/' + base + '/format.md#L1';
-    await put(dir, 'questions/timeout.md', '# 版本可以补测吗？\n\n[规范](' + source + ')\n请复测同一入口。');
-    await put(dir, 'storefront/memory/observed.md', '# 观察\n[规范](' + source + ')');
-    await put(dir, 'storefront/PROJECT.md', '# Wiki\n[观察](memory/observed.md)');
-    return '已整理';
-  };
-  await assert.rejects(dream(slug, 'storefront', f.stateDir, host, false, ask), /回执丢失/);
-  assert.match(g(f.repo, ['show', 'main:storefront/memory/observed.md']), /规范/);
+  await assert.rejects(dream(slug, 'storefront', f.stateDir, host, false, act), /连接中断/);
+  await dream(slug, 'storefront', f.stateDir, host, false, act);
   assert.equal((await read()).issues.length, 1);
-  host.createQuestion = () => assert.fail('不应再次创建');
-  await dream(slug, 'storefront', f.stateDir, host, false, async (_dir, task) => {
-    assert.deepEqual(task.issues, [61]);
-    return '收到已送达的问题';
-  });
-  const data = await read();
-  data.issues[0].comments.push({ author: { login: 'mei' }, body: '第一版实测' });
-  await writeFile(db, JSON.stringify(data));
-  await dream(slug, 'storefront', f.stateDir, host, false, async (_dir, task) => {
-    assert.deepEqual(task.issues, [61]);
-    return '读取回复';
-  });
-  data.issues[0].comments[0].body = '更正后的实测';
-  await writeFile(db, JSON.stringify(data));
-  await dream(slug, 'storefront', f.stateDir, host, false, async (_dir, task) => {
-    assert.deepEqual(task.issues, [61]);
-    return '读取修订';
-  });
-  await dream(slug, 'storefront', f.stateDir, host, false, () => assert.fail());
 });
 
 test(
@@ -896,8 +800,8 @@ test(
 
 test('Dreaming 中断重试、完整 Skill 附件、格式迁移以及防止损坏旧链接', async (t) => {
   const { dream } = await import('../../packages/curator/dist/dreaming.js');
-  const inbox = 'storefront/members/lin',
-    skillRoot = inbox + '/refund-check',
+  const memberRoot = 'storefront/members/lin',
+    skillRoot = memberRoot + '/refund-check',
     dest = 'storefront/skill/refund-check';
   const src = skillRoot + '/SKILL.md',
     page = 'storefront/workflow/recover.md',
@@ -912,11 +816,11 @@ test('Dreaming 中断重试、完整 Skill 附件、格式迁移以及防止损�
     await writeFile(join(work, page), '# 恢复退款');
     await writeFile(join(work, 'storefront/skill/index.md'), '[恢复](../workflow/recover.md)');
     for (let i = 0; i < 26; i++)
-      await writeFile(join(work, inbox, 'note-' + i + '.md'), '# 退款\n同一次演练。');
+      await writeFile(join(work, memberRoot, 'note-' + i + '.md'), '# 退款\n同一次演练。');
   });
   let runs = 0;
   const decide = async (dir) => {
-    assert.equal((await readdir(join(dir, inbox))).length, 27);
+    assert.equal((await readdir(join(dir, memberRoot))).length, 27);
     await mkdir(dirname(join(dir, dest)), { recursive: true });
     await cp(join(dir, skillRoot), join(dir, dest), { recursive: true });
     // Explicitly stage the source mode, including on filesystems without executable bits.
@@ -1056,7 +960,7 @@ test(
       await mkdir(join(work, 'storefront/members/lin'), { recursive: true });
       await writeFile(
         join(work, 'storefront/members/lin/environment.md'),
-        '# 测试报告复核\n受控验证发现：在 teal-sandbox-711 演练环境中先执行报告重建，再读回结果文件，可以发现归档报告缺失的采样行。',
+        '# Lin 的本机\n联调沙盒名为 teal-sandbox-711。仅适用于 Lin。',
       );
       await writeFile(
         join(work, 'format.md'),
@@ -1067,7 +971,12 @@ test(
     await isolatedGh(t, f);
     const { fileURLToPath } = await import('node:url');
     const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
-    const args = [cli, 'curator', 'dream', '--repo', slug, '--project-id', 'storefront', '--json'];
+    await mkdir(join(f.repo, '.superwiki'), { recursive: true });
+    await writeFile(
+      join(f.repo, '.superwiki/config.json'),
+      JSON.stringify({ repo: slug, projectId: 'storefront', memberLogin: 'demo' }),
+    );
+    const args = [cli, 'curator', 'dream', '--project', f.repo, '--json'];
     const result = JSON.parse(
       execFileSync(process.execPath, args, {
         env: {
@@ -1253,4 +1162,82 @@ test('团队与成员裁决保持独立权限；团队工具按项目和基线�
     );
     return '只读核对';
   });
+});
+
+test('团队提问先发布可复用知识，关单重试复用已发布的结论', async (t) => {
+  const f = await fixture(t);
+  let calls = 0;
+  f.agent.bounty = async (dir) => {
+    calls++;
+    await writeFile(
+      join(dir, 'storefront/rule/evidence.md'),
+      '# 已验证的条件\n[讨论](' + f.issue.html_url + ')',
+    );
+    return { summary: '已根据日志核实。', resolved: true };
+  };
+  let closes = 0;
+  f.host.closeIssue = async () => {
+    assert.match(g(f.repo, ['show', 'main:storefront/rule/evidence.md']), /已验证/);
+    assert.equal(f.comments.length, 1);
+    if (!closes++) throw Error('关闭时连接中断');
+    f.issue.state = 'closed';
+    return f.issue;
+  };
+  await assert.rejects(processItem(slug, 'bounty', 6, f.opts), /关闭时连接中断/);
+  assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'closed');
+  assert.equal(calls, 1);
+  assert.match(f.comments[0].body, /Wiki 更新/);
+});
+
+test('结案判断期间出现新的追问，不发布改动或关闭问题', async (t) => {
+  const f = await fixture(t);
+  const base = g(f.repo, ['rev-parse', 'main']);
+  f.agent.bounty = async (dir) => {
+    await writeFile(join(dir, 'storefront/rule/evidence.md'), '# 旧结论\n[讨论](' + f.issue.html_url + ')');
+    await f.host.comment(6, '补充：另一个版本仍复现。');
+    return { summary: '已解决', resolved: true };
+  };
+  assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'changed');
+  assert.equal(g(f.repo, ['rev-parse', 'main']), base);
+  assert.equal(f.issue.state, 'open');
+});
+
+test('已有答案可直接结案；Wiki 校验失败时保留开放问题', async (t) => {
+  const f = await fixture(t);
+  const base = g(f.repo, ['rev-parse', 'main']);
+  let invalid = true;
+  f.agent.bounty = async (dir) => {
+    if (invalid) await writeFile(join(dir, 'storefront/curator/memory.md'), '改写项目约定');
+    return { summary: '已有条目回答了原问题。', resolved: true };
+  };
+  f.host.closeIssue = async () => {
+    f.issue.state = 'closed';
+    return f.issue;
+  };
+  await assert.rejects(processItem(slug, 'bounty', 6, f.opts), /超出正式知识范围/);
+  assert.equal(f.issue.state, 'open');
+  assert.equal(f.comments.length, 0);
+  invalid = false;
+  assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'closed');
+  assert.equal(f.comments.length, 1);
+  assert.match(f.comments[0].body, /已有条目/);
+  assert.equal(g(f.repo, ['rev-parse', 'main']), base);
+});
+
+test('结案期间转交人工即暂停，回复后仍等待移除标签才重新判断', async (t) => {
+  const f = await fixture(t);
+  let calls = 0;
+  f.agent.bounty = async () => {
+    if (++calls === 1) f.issue.labels.push({ name: 'needs-human' });
+    return { summary: '已核对', resolved: true };
+  };
+  const run = () => processItem(slug, 'bounty', 6, f.opts);
+  assert.equal((await run()).status, 'review');
+  await f.host.comment(6, '收到');
+  assert.equal((await run()).status, 'review');
+  assert.equal(f.issue.state, 'open');
+  assert.equal(calls, 1);
+  f.issue.labels = f.issue.labels.filter((label) => label.name !== 'needs-human');
+  assert.equal((await run()).status, 'closed');
+  assert.equal(calls, 2);
 });

@@ -84,18 +84,72 @@ test(
     await button('添加项目').click();
     await page.getByLabel('项目名称').fill('storefront');
     await button('创建项目').click();
-    await button('仅管理知识库').click();
+    await page.getByText('下一步：选择本地项目仓库').waitFor();
+    if (process.platform === 'darwin') {
+      await page.getByText('本机环境与更新', { exact: true }).click();
+      const size = await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        const previous = window.getContentSize();
+        window.setContentSize(760, 520);
+        return previous;
+      });
+      await page.waitForFunction(() => innerHeight === 520);
+      const scrolled = await page.locator('.welcome').evaluate((form) => {
+        form.scrollTop = form.scrollHeight;
+        return form.scrollTop;
+      });
+      assert.ok(scrolled > 0);
+      assert.equal((await page.locator('.welcome > .chrome').boundingBox()).y, 0);
+      await app.evaluate(
+        ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h),
+        size,
+      );
+    }
+    await app.evaluate(({ dialog }) => {
+      const original = dialog.showOpenDialog;
+      globalThis.restoreDirectoryPicker = () => {
+        dialog.showOpenDialog = original;
+      };
+      dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+    });
+    try {
+      await button('选择本地仓库').click();
+      await ready();
+      assert.equal(await button('连接并同步').isDisabled(), true);
+      await app.evaluate(({ dialog }, dir) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+      }, project);
+      await button('选择本地仓库').click();
+      await ready();
+      await page.getByText(project, { exact: true }).waitFor();
+    } finally {
+      await app.evaluate(() => globalThis.restoreDirectoryPicker());
+    }
+    // An unusable Skill destination must never block connecting or entering the project.
+    const skillDir = path.join(project, '.agents', 'skills', 'superwiki');
+    await mkdir(path.dirname(skillDir), { recursive: true });
+    await writeFile(skillDir, 'occupied');
+    await button('连接并同步').click();
+    await button('安装 Skill').click();
+    await page.locator('.skill-setup [role="alert"]').waitFor();
+    await button('进入项目').click();
+    await button('项目设置').click();
     await page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
     await ready();
     assert.equal(
       await page.getByRole('link', { name: repo }).getAttribute('href'),
       'https://github.com/' + repo,
     );
+    await rm(skillDir);
+    assert.equal((await page.evaluate(() => window.superwiki.projectSkillStatus())).needsInstall, true);
+    await button('安装 Skill').click();
+    await page.getByText('已安装', { exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.superwiki.projectSkillStatus())).needsInstall, false);
     const onboarding = page.getByRole('textbox', { name: '成员接入说明' });
     const configured = await page.evaluate(() => window.superwiki.home());
     assert.equal(await button('配置团队自动化').count(), 0);
     const curatorNav = page
-      .getByRole('navigation', { name: '团队知识' })
+      .getByRole('navigation', { name: '团队维护' })
       .getByRole('button', { name: '团队自动化', exact: true });
     const assistantNav = page
       .getByRole('navigation', { name: '我的工作' })
@@ -104,18 +158,19 @@ test(
       await entry.locator(`.nav-status[data-running="${running}"]`).waitFor();
       assert.equal(await entry.getAttribute('aria-description'), description);
     };
-    await navStatus(curatorNav, false, '本机尚未运行');
+    await navStatus(curatorNav, false, '团队自动化尚未运行');
     await curatorNav.click();
     await page.getByRole('heading', { name: '团队自动化', level: 1 }).waitFor();
     assert.equal(await curatorNav.getAttribute('aria-current'), 'page');
     await page.getByText(/只由一位维护者/).waitFor();
-    await page.getByRole('switch', { name: '自动归档投稿', checked: true }).waitFor();
+    await page.getByRole('switch', { name: '自动合入成员 PR', checked: true }).waitFor();
     await button('项目设置').click();
     await ready();
     const desktopInstructions = await onboarding.inputValue();
     assert.ok(desktopInstructions.includes('https://github.com/FangchengDou/superwiki#安装'));
-    assert.ok(desktopInstructions.includes('本地代码目录'));
-    assert.ok(desktopInstructions.includes(configured.team.prompt));
+    assert.ok(desktopInstructions.includes('选择本地项目仓库'));
+    const cliPrompt = await page.evaluate(() => window.superwiki.memberPrompt());
+    assert.ok(desktopInstructions.includes(cliPrompt));
     assert.equal(await onboarding.isEditable(), false);
     await app.evaluate(({ clipboard }) => {
       clipboard.writeText = (text) => {
@@ -134,10 +189,10 @@ test(
     await desktopTab.press('ArrowRight');
     assert.equal(await cliTab.getAttribute('aria-selected'), 'true');
     assert.ok(await onboardingRegion.getByRole('tabpanel', { name: '仅 CLI' }).isVisible());
-    assert.equal(await onboarding.inputValue(), configured.team.prompt);
-    assert.doesNotMatch(configured.team.prompt, /桌面客户端/);
+    assert.equal(await onboarding.inputValue(), cliPrompt);
+    assert.doesNotMatch(cliPrompt, /桌面客户端/);
     await onboardingRegion.getByRole('button', { name: '复制提示词' }).click();
-    assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), configured.team.prompt);
+    assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), cliPrompt);
     await desktopTab.click();
     assert.equal(await onboarding.inputValue(), desktopInstructions);
     assert.ok(await onboarding.evaluate((element) => element.scrollHeight <= element.clientHeight + 1));
@@ -204,7 +259,7 @@ test(
         await client.evaluate(({ dialog }, dir) => {
           dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
         }, checkout);
-        await memberPage.getByRole('button', { name: /^选择本地目录/ }).click();
+        await memberPage.getByRole('button', { name: /^选择本地仓库/ }).click();
         await memberPage.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
         const desktopProject = await memberPage.evaluate(() => window.superwiki.project());
         assert.equal(desktopProject.projectDir, joined.projectDir);
@@ -222,50 +277,6 @@ test(
       }
     });
     const otherRepo = 'example/second-wiki';
-    await button('加入本地代码项目').click();
-    await page
-      .getByRole('region', { name: '团队知识库', exact: true })
-      .getByText(repo, { exact: true })
-      .waitFor();
-    if (process.platform === 'darwin') {
-      const size = await app.evaluate(({ BrowserWindow }) => {
-        const window = BrowserWindow.getAllWindows()[0];
-        const previous = window.getContentSize();
-        window.setContentSize(760, 520);
-        return previous;
-      });
-      await page.waitForFunction(() => innerHeight === 520);
-      const scrolled = await page.locator('.welcome').evaluate((form) => {
-        form.scrollTop = form.scrollHeight;
-        return form.scrollTop;
-      });
-      assert.ok(scrolled > 0);
-      assert.equal((await page.locator('.welcome > .chrome').boundingBox()).y, 0);
-      await app.evaluate(
-        ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h),
-        size,
-      );
-    }
-    await app.evaluate(({ dialog }) => {
-      const original = dialog.showOpenDialog;
-      globalThis.restoreDirectoryPicker = () => {
-        dialog.showOpenDialog = original;
-      };
-      dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
-    });
-    try {
-      await button('选择本地目录').click();
-      await ready();
-      assert.equal(await button('连接并同步').isDisabled(), true);
-      await app.evaluate(({ dialog }, dir) => {
-        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-      }, project);
-      await button('选择本地目录').click();
-      await ready();
-      await page.getByText(project, { exact: true }).waitFor();
-    } finally {
-      await app.evaluate(() => globalThis.restoreDirectoryPicker());
-    }
     const beforeReader = await readFile(env.GH_STATE, 'utf8');
     const question = {
       number: 81,
@@ -294,7 +305,7 @@ test(
       updatedAt: new Date().toISOString(),
     };
     await writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(beforeReader), issues: [question] }));
-    await button('连接并同步').click();
+    await button('首页').click();
     const homeHeading = page.getByRole('heading', { name: '团队知识库', level: 1 });
     await homeHeading.waitFor();
     await ready();
@@ -315,19 +326,30 @@ test(
     for (const field of ['authoredByMe', 'assignedToMe', 'myAction']) assert.ok(!(field in detail));
     await button('关闭详情').click();
     await writeFile(env.GH_STATE, beforeReader);
-    await navStatus(assistantNav, false, '本机已关闭');
+    await navStatus(assistantNav, false, '个人自动化已关闭');
     await button('个人自动化').click();
     await ready();
-    await page.getByRole('heading', { name: '待确认的提问回复', exact: false }).waitFor();
+    await page.getByRole('heading', { name: '待确认回复', exact: false }).waitFor();
     assert.equal(await page.getByRole('region', { name: '团队自动化', exact: true }).count(), 0);
     assert.equal(await button('管理团队自动化').count(), 0);
     assert.equal(await page.getByRole('region', { name: '同步记忆', exact: true }).count(), 0);
-    const dreamingPanel = page.getByRole('region', { name: '本地 Dreaming', exact: true });
-    const reviewTrigger = dreamingPanel.getByRole('button', { name: '选择会话' });
+    const dreamingPanel = page.getByRole('region', { name: '从 Agent 会话整理经验', exact: true });
+    const reviewTrigger = dreamingPanel.getByRole('button', { name: '整理单个会话' });
+    const previousClipboard = await app.evaluate(() => globalThis.desktopTestClipboard);
     await reviewTrigger.click();
-    await dreamingPanel.getByRole('group', { name: '选择本项目的 Codex 会话' }).waitFor();
-    assert.equal(await dreamingPanel.getByRole('button', { name: '整理所选会话' }).isDisabled(), true);
-    await dreamingPanel.getByRole('button', { name: '取消' }).click();
+    const promptDialog = page.getByRole('dialog', { name: '整理单个会话' });
+    await promptDialog.getByRole('button', { name: '在 Agent 中整理' }).click();
+    const previewText = await promptDialog.getByRole('textbox', { name: '总结会话提示词' }).inputValue();
+    assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), previousClipboard);
+    await promptDialog.getByRole('button', { name: '复制提示词' }).click();
+    await promptDialog.getByRole('button', { name: '已复制提示词' }).waitFor();
+    const dreamPrompt = await app.evaluate(() => globalThis.desktopTestClipboard);
+    assert.equal(dreamPrompt, previewText);
+    await promptDialog.getByRole('button', { name: '关闭' }).click();
+    await promptDialog.waitFor({ state: 'detached' });
+    assert.ok(dreamPrompt.includes(project));
+    assert.match(dreamPrompt, /当前会话/);
+    assert.match(dreamPrompt, /superwiki project status --json.*draftDir/);
     const bountyPanel = page.getByRole('region', { name: '回复团队提问', exact: true });
     const [dreamingBounds, bountyBounds] = await Promise.all([
       dreamingPanel.boundingBox(),
@@ -336,16 +358,14 @@ test(
     assert.ok(dreamingBounds && bountyBounds);
     assert.ok(bountyBounds.x > dreamingBounds.x);
     assert.equal(dreamingBounds.y, bountyBounds.y);
-    const feedback = page.locator('.assistant-feedback');
-    assert.equal(await feedback.innerText(), '');
-    assert.equal(await feedback.evaluate((element) => element.getBoundingClientRect().height), 0);
+    assert.equal(await page.locator('.assistant-feedback').count(), 0);
     const settingsBounds = await page
       .getByRole('heading', { name: '自动化设置', exact: true })
       .locator('xpath=ancestor::div[contains(@class, "assistant-header")]')
       .boundingBox();
     assert.ok(settingsBounds);
     assert.ok(Math.abs(dreamingBounds.y - settingsBounds.y - settingsBounds.height - 24) < 1);
-    const questionTrigger = bountyPanel.getByRole('button', { name: '立即检查', exact: true });
+    const questionTrigger = bountyPanel.getByRole('button', { name: '运行一次', exact: true });
     await writeFile(loginError, 'gh: Bad credentials (HTTP 401)');
     await questionTrigger.click();
     const lastFailure = bountyPanel.getByText('上次运行失败，查看详情');
@@ -357,21 +377,52 @@ test(
     await questionTrigger.click();
     await ready();
     await lastFailure.waitFor({ state: 'detached' });
+    const history = page.getByRole('region', { name: '任务运行历史' });
+    await history.locator('summary').filter({ hasText: '已完成' }).first().waitFor();
+    const failedRun = history
+      .locator('details')
+      .filter({ has: page.locator('summary', { hasText: '失败' }) })
+      .first();
+    await failedRun.locator('summary').click();
+    assert.match(await failedRun.locator('summary').innerText(), /gh|账号|登录/i);
     await bountyPanel.locator('time[datetime]').first().waitFor();
     assert.equal(await button('开启个人自动化').isVisible(), true);
     const dreamingSwitch = dreamingPanel.getByRole('switch', { name: '自动整理经验' });
-    const scanSwitch = bountyPanel.getByRole('switch', { name: '自动跟进提问' });
+    const scanSwitch = bountyPanel.getByRole('switch', { name: '自动回复分给我的问题' });
     const assistantState = () => page.evaluate(() => window.superwiki.assistant());
+    assert.equal(await dreamingSwitch.isChecked(), false);
+    await dreamingPanel.getByRole('button', { name: '运行一次' }).click();
+    await dreamingPanel.locator('time[datetime]').first().waitFor();
+    assert.ok((await assistantState()).progress.reviewManualAt);
     assert.equal(await dreamingSwitch.isChecked(), false);
     assert.equal(await scanSwitch.isChecked(), false);
     assert.equal(await page.getByRole('option', { name: '仅手动' }).count(), 0);
-    const reviewModes = dreamingPanel.getByRole('group', { name: '整理触发方式' });
+    const reviewModes = dreamingPanel.getByRole('group', { name: '运行频率' });
     await reviewModes.getByRole('radio', { name: '每天' }).focus();
+    const grid = page.locator('.assistant-task-grid');
+    const gridTop = await grid.evaluate((el) => el.offsetTop);
+    const savingTop = await grid.evaluateHandle((el) => {
+      const pending = new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (el.parentElement.textContent.includes('正在保存设置…')) {
+            observer.disconnect();
+            resolve(el.offsetTop);
+          }
+        });
+        observer.observe(el.parentElement, { childList: true, characterData: true, subtree: true });
+      });
+      return { pending };
+    });
     await page.keyboard.press('ArrowRight');
-    assert.equal(await reviewModes.getByRole('radio', { name: '定时任务' }).isChecked(), true);
-    await page.getByLabel('整理间隔（分钟）').fill('12');
-    await page.getByLabel('轮询间隔（分钟）').fill('45');
-    await page.getByLabel('轮询间隔（分钟）').press('Enter');
+    assert.equal(await savingTop.evaluate(({ pending }) => pending), gridTop);
+    await savingTop.dispose();
+    await settingsSaved();
+    assert.equal(await grid.evaluate((el) => el.offsetTop), gridTop);
+    assert.equal(await reviewModes.getByRole('radio', { name: '按间隔' }).isChecked(), true);
+    assert.equal(await bountyPanel.getByRole('radio', { name: '按间隔' }).isChecked(), true);
+    await dreamingPanel.getByLabel('间隔（分钟）').fill('12');
+    await bountyPanel.getByLabel('间隔（分钟）').fill('45');
+    await bountyPanel.getByLabel('间隔（分钟）').press('Enter');
     await settingsSaved();
     assert.equal((await assistantState()).config.frequency, 'interval');
     assert.equal((await assistantState()).config.reviewMinutes, 12);
@@ -392,12 +443,12 @@ test(
     assert.deepEqual((await assistantState()).workers, { review: true, scan: true });
     await button('关闭个人自动化').click();
     await ready();
-    await navStatus(assistantNav, false, '本机已关闭');
+    await navStatus(assistantNav, false, '个人自动化已关闭');
     assert.equal(await dreamingSwitch.isChecked(), false);
     assert.equal(await scanSwitch.isChecked(), false);
     await button('开启个人自动化').click();
     await dreamingPanel.getByRole('switch', { name: '自动整理经验', checked: true }).waitFor();
-    await bountyPanel.getByRole('switch', { name: '自动跟进提问', checked: true }).waitFor();
+    await bountyPanel.getByRole('switch', { name: '自动回复分给我的问题', checked: true }).waitFor();
     await dreamingSwitch.click();
     await ready();
     assert.deepEqual((await assistantState()).workers, { review: false, scan: true });
@@ -408,7 +459,7 @@ test(
     assert.equal(stopped.config.enabled, false);
     assert.equal(stopped.config.frequency, 'interval');
     assert.equal(stopped.config.pollMinutes, 45);
-    assert.equal(await reviewModes.getByRole('radio', { name: '定时任务' }).isChecked(), true);
+    assert.equal(await reviewModes.getByRole('radio', { name: '按间隔' }).isChecked(), true);
     await bountyPanel.getByRole('radio', { name: '每天' }).check();
     await bountyPanel.getByLabel('本机时间').fill('09:25');
     await bountyPanel.getByLabel('本机时间').press('Enter');
@@ -421,7 +472,7 @@ test(
     assert.deepEqual((await assistantState()).workers, { review: false, scan: true });
     await scanSwitch.click();
     await ready();
-    await button('预览草稿 PR').click();
+    await button('查看待分享草稿').click();
     await page.getByRole('heading', { name: '待分享', level: 1 }).waitFor();
     await button('首页').click();
     await homeHeading.waitFor();
@@ -456,7 +507,7 @@ test(
           await homeHeading.evaluate((heading) => heading.scrollIntoView({ block: 'start' }));
           const anchors = [
             homeHeading,
-            button('切换项目'),
+            page.getByRole('button', { name: /^切换项目/ }),
             ...(await toggles.all()),
             page.locator('.home-question-form'),
           ];
@@ -562,8 +613,8 @@ test(
     assert.equal(await page.locator('.detail .source').innerText(), 'rule/index.md');
     const oldLink = pinned.replace(wiki.commit, 'a'.repeat(40));
     await citationSearch.fill(oldLink);
-    await page.getByRole('heading', { name: '引用与本地快照的版本不同' }).waitFor();
-    assert.equal(await button('打开引用版本').getAttribute('data-value'), oldLink);
+    await page.getByRole('heading', { name: '引用的版本和你电脑上的版本不同' }).waitFor();
+    assert.equal(await button('查看引用时的原文').getAttribute('data-value'), oldLink);
     await button('清除搜索').click();
     await button('项目设置').click();
     const connection = page.getByRole('region', { name: '项目连接' });
@@ -583,7 +634,7 @@ test(
     assert.equal(await connection.getByText(memberDir, { exact: true }).count(), 0);
     assert.equal(await button('预览个人首页').count(), 0);
     assert.ok((await stat(path.join(memberDir, 'index.md'))).isFile());
-    assert.ok((await stat(path.join(memberDir, 'inbox'))).isDirectory());
+    assert.ok((await stat(path.join(memberDir, '../../member-drafts/demo'))).isDirectory());
     const { snapshot } = await page.evaluate(() => window.superwiki.project());
     assert.equal(await connection.locator('time').getAttribute('datetime'), snapshot.syncedAt);
     assert.equal(await connection.getByTitle(snapshot.commit).textContent(), snapshot.commit.slice(0, 12));
@@ -625,6 +676,12 @@ test(
         BrowserWindow.getAllWindows()[0].setContentSize(width, height);
       }, initialSize);
     }
+    assert.equal(await questionDialog.getByLabel('问题标题').inputValue(), missing);
+    await questionDialog.getByLabel('问题标题').fill('手写的问题');
+    await questionDialog.getByLabel('问题正文').fill(missing + '：我的重现步骤');
+    await page.keyboard.press('Escape');
+    await button('向团队提问').click();
+    assert.equal(await questionDialog.getByLabel('问题标题').inputValue(), '手写的问题');
     const checked = await questionDialog.getByLabel('问题正文').inputValue();
     assert.ok(checked.includes(missing));
     await questionDialog.getByRole('button', { name: '取消' }).click();
@@ -650,31 +707,27 @@ test(
     await t.test('从待分享复制提示词、预览并删除完整 Skill', async () => {
       await button('待分享').click();
       await page.getByRole('heading', { name: '还没有待分享的内容' }).waitFor();
-      await button('让 Agent 整理 session 经验').click();
-      const prompt = page.getByRole('textbox', { name: '整理经验提示词' });
+      await button('整理单个会话').click();
+      await button('在 Agent 中整理').click();
+      const prompt = page.getByRole('textbox', { name: '总结会话提示词' });
       await button('复制提示词').click();
       await button('已复制提示词').waitFor();
       assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), await prompt.inputValue());
-      const skill = path.join(
-        project,
-        '.superwiki',
-        'projects',
-        'example',
-        'team-wiki',
-        'storefront',
-        'drafts',
-        'review-ui',
-      );
+      assert.equal(await prompt.inputValue(), dreamPrompt);
+      const draftDir = await page.evaluate(async () => (await window.superwiki.project()).draftDir);
+      const skill = path.join(draftDir, 'review-ui');
       await mkdir(path.join(skill, 'references'), { recursive: true });
       await writeFile(path.join(skill, 'SKILL.md'), '# Review UI\n');
       await writeFile(path.join(skill, 'references', 'layout.md'), '# Layout checklist\n');
       await writeFile(path.join(skill, 'notes.txt'), '# 普通文本\n');
       await writeFile(path.join(skill, 'sample.bin'), Buffer.from([0, 1, 2]));
-      await button('返回').click();
+      await button('关闭').click();
+      await button('刷新').click();
       await ready();
-      assert.ok(await button('让 Agent 整理 session 经验').isVisible());
+      assert.ok(await button('整理单个会话').isVisible());
       await button('预览分享').click();
       const preview = page.getByRole('dialog', { name: '确认分享草稿' });
+      await page.getByText('查看渲染后的正文', { exact: true }).click();
       await preview.getByRole('heading', { name: 'Review UI' }).waitFor();
       const attachments = preview.getByRole('region', { name: '随附文件' });
       assert.equal(await attachments.getByRole('heading', { name: 'Layout checklist' }).count(), 0);
@@ -697,7 +750,7 @@ test(
 
     await t.test('编辑草稿可预览和删除，取消与外部修改保留本地文件', async () => {
       await button('待分享').click();
-      await button('生成经验模版').click();
+      await button('新建经验草稿').click();
       const editor = page.getByRole('textbox', { name: '草稿正文' });
       await editor.waitFor();
       const body = await editor.inputValue();
@@ -713,9 +766,16 @@ test(
         path.join(project, '.superwiki', 'projects', 'example', 'team-wiki', 'storefront', 'drafts'),
       );
       assert.equal(await readFile(file, 'utf8'), body);
+      await button('预览分享').click();
+      await page
+        .getByText(/请先填写经验模板/)
+        .first()
+        .waitFor();
+      assert.equal(await page.getByRole('button', { name: '确认分享并提交 PR' }).count(), 0);
       const edited = body + '\n试用者补充的观察。\n';
       await editor.fill(edited);
       await button('预览分享').click();
+      await page.getByText('查看渲染后的正文', { exact: true }).click();
       const preview = page.getByRole('article', { name: '草稿预览' });
       await preview.getByRole('heading', { name: '验证结果' }).waitFor();
       await preview.getByText('试用者补充的观察。', { exact: true }).waitFor();
@@ -758,51 +818,34 @@ test(
     assert.equal(await page.getByRole('region', { name: '最近处理' }).count(), 0);
     assert.equal(await button('运行记录').count(), 0);
     const reviewTime = page
-      .getByRole('region', { name: '归档投稿', exact: true })
+      .getByRole('region', { name: '合入成员 PR', exact: true })
       .getByText(/上次运行/)
       .locator('time');
-    const questionRun = page.getByRole('region', { name: '跟进团队提问' }).getByText(/上次运行/);
+    const questionsCard = page.getByRole('region', { name: '跟进团队提问' });
+    const questionRun = questionsCard.getByText(/上次运行/);
     await page
-      .getByRole('region', { name: 'Dreaming 整理 Wiki' })
-      .getByRole('button', { name: '立即整理' })
+      .getByRole('region', { name: '整理团队知识库' })
+      .getByRole('button', { name: '运行一次' })
       .waitFor();
     assert.equal(await reviewTime.getAttribute('datetime'), reviewAt);
     assert.match(await questionRun.innerText(), /尚无记录/);
     const curatorHost = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
     await writeFile(env.GH_STATE, JSON.stringify({ ...curatorHost, viewerPermission: 'WRITE' }));
-    await t.test('在团队自动化中保存 Webhook 配置、验证投递并切回轮询', async (subtest) => {
-      const { createServer } = await import('node:net');
-      const { createHmac } = await import('node:crypto');
-      const probe = createServer();
-      await new Promise((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
-      const { port } = probe.address();
-      await new Promise((resolve) => probe.close(resolve));
-
-      const reviewCard = page.getByRole('region', { name: '归档投稿', exact: true });
+    await t.test('团队自动化保存轮询配置并可在扫描期间停止', async (subtest) => {
+      const reviewCard = page.getByRole('region', { name: '合入成员 PR', exact: true });
       const questions = page.getByRole('region', { name: '跟进团队提问' });
       await questions.getByRole('radio', { name: '每天' }).check();
       await questions.getByLabel('本机时间').fill('23:57');
       await questions.getByLabel('本机时间').press('Enter');
       await settingsSaved();
-      const modes = reviewCard.getByRole('group', { name: '归档触发方式', exact: true });
-      const poll = modes.getByRole('radio', { name: '定时任务' });
-      const webhook = modes.getByRole('radio', { name: 'GitHub Webhook' });
+      const modes = reviewCard.getByRole('group', { name: '运行频率', exact: true });
+      const poll = modes.getByRole('radio', { name: '按间隔' });
       assert.equal(await poll.isChecked(), true);
-      const minutes = reviewCard.getByLabel('轮询间隔（分钟）');
+      const minutes = reviewCard.getByLabel('间隔（分钟）');
       assert.equal(await minutes.inputValue(), '3');
       await minutes.fill('5');
-      await webhook.check();
-      await page.getByLabel('公网 HTTPS 回调地址').fill('https://wiki.example.org/github');
-      await page.getByLabel('本机监听端口').fill(String(port));
-      const secret = 'desktop-test-key';
-      await page.getByLabel('签名密钥').fill(secret);
-      await button('项目设置').click();
-      await page.getByRole('heading', { name: '项目设置', level: 1 }).waitFor();
-      await ready();
-      await curatorNav.click();
-      await ready();
-      assert.equal(await webhook.isChecked(), true);
-      assert.equal(await page.getByLabel('签名密钥').inputValue(), '');
+      await minutes.press('Enter');
+      await settingsSaved();
       const runtime = page
         .locator('.assistant-header')
         .filter({ has: page.getByRole('heading', { name: '自动化设置' }) });
@@ -814,18 +857,20 @@ test(
       async function clickWithPending(button, label) {
         // Hidden Windows windows can complete the transition between two Playwright polls.
         const observed = await runtime.evaluateHandle((region, label) => {
-          const state = { seen: false };
+          const state = { position: null };
           const observer = new MutationObserver(() => {
-            state.seen ||= [...region.querySelectorAll('button:disabled')].some(
+            const pending = [...region.querySelectorAll('button:disabled')].find(
               (item) => item.textContent.trim() === label && item.querySelector('.share-spinner'),
             );
+            if (pending) state.position ??= [pending.offsetLeft, pending.offsetTop, pending.offsetWidth];
           });
           observer.observe(region, { attributes: true, childList: true, subtree: true, characterData: true });
           return { state, observer };
         }, label);
         try {
           await button.click();
-          await page.waitForFunction(({ state }) => state.seen, observed);
+          await page.waitForFunction(({ state }) => state.position !== null, observed);
+          assert.deepEqual(await observed.evaluate(({ state }) => state.position), startPosition);
         } finally {
           await observed.evaluate(({ observer }) => observer.disconnect());
           await observed.dispose();
@@ -846,22 +891,7 @@ test(
       await ready();
       await navStatus(curatorNav, true, '本机运行中');
       curatorPid = (await page.evaluate((repo) => window.superwiki.status(repo), repo)).pid;
-      const body = JSON.stringify({ repository: { full_name: repo } });
-      const response = await fetch('http://127.0.0.1:' + port + '/github', {
-        method: 'POST',
-        body,
-        headers: {
-          'x-github-event': 'ping',
-          'x-github-delivery': 'desktop-ping',
-          'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'),
-        },
-      });
-      assert.equal(response.status, 202);
-      assert.equal(
-        (await page.evaluate((repo) => window.superwiki.status(repo), repo)).delivery.id,
-        'desktop-ping',
-      );
-      await button('立即检查').click();
+      await questionsCard.getByRole('button', { name: '运行一次' }).click();
       await ready();
       assert.equal(await page.getByRole('switch', { name: '自动跟进提问' }).isChecked(), true);
       assert.deepEqual(await controlPosition(stop), startPosition);
@@ -873,21 +903,21 @@ test(
       await curatorNav.click();
       await stopping.waitFor();
       assert.equal(await start.count(), 0);
-      assert.equal(await button('立即检查').isDisabled(), true);
+      assert.equal(await questionsCard.getByRole('button', { name: '运行一次' }).isDisabled(), true);
       await rm(scanGate);
       await start.waitFor();
       assert.equal((await page.evaluate((repo) => window.superwiki.status(repo), repo)).running, false);
       assert.deepEqual(await controlPosition(start), startPosition);
-      await navStatus(curatorNav, false, '本机尚未运行');
+      await navStatus(curatorNav, false, '团队自动化尚未运行');
       await poll.check();
       assert.equal(await minutes.inputValue(), '5');
       await settingsSaved();
     });
-    await page.getByRole('switch', { name: '自动归档投稿' }).click();
+    await page.getByRole('switch', { name: '自动合入成员 PR' }).click();
     await ready();
     const before = await readFile(env.GH_STATE + '.scans', 'utf8');
     const previousReview = await reviewTime.getAttribute('datetime');
-    await button('立即检查').click();
+    await questionsCard.getByRole('button', { name: '运行一次' }).click();
     await ready();
     assert.equal((await page.evaluate((repo) => window.superwiki.status(repo), repo)).running, false);
     await questionRun.locator('time').waitFor();
@@ -900,11 +930,11 @@ test(
     assert.ok(trayItems.includes('个人自动化'));
     await app.evaluate(async () => {
       const menu = globalThis.testAssistantMenu.items.find((i) => i.label?.startsWith('团队自动化')).submenu;
-      const review = menu.items.find((i) => i.label === '自动归档投稿');
+      const review = menu.items.find((i) => i.label === '自动合入成员 PR');
       if (review.checked) throw Error('菜单栏任务开关未同步');
       await review.click();
     });
-    await page.getByRole('switch', { name: '自动归档投稿', checked: true }).waitFor();
+    await page.getByRole('switch', { name: '自动合入成员 PR', checked: true }).waitFor();
     await button('开启团队自动化').click();
     await ready();
     await page.getByText('运行中', { exact: true }).waitFor();
@@ -935,6 +965,7 @@ test(
     const editor = page.getByRole('textbox', { name: '草稿正文' });
     await button('预览分享').click();
     await page.getByRole('dialog').waitFor();
+    await page.getByText('查看渲染后的正文', { exact: true }).click();
     const article = page.getByRole('article', { name: '草稿预览' });
     await article.getByRole('heading', { name: '实验草稿' }).waitFor();
     assert.equal(await article.getByRole('listitem').count(), 2);
@@ -959,9 +990,11 @@ test(
     }
     await button('待分享').click();
     await ready();
+    await button('编辑草稿').click();
     await editor.fill(original + '\n第一份编辑。\n');
     await button('预览分享').click();
     await page.getByRole('dialog').waitFor();
+    await page.getByText('查看渲染后的正文', { exact: true }).click();
     await article.getByText('第一份编辑。', { exact: true }).waitFor();
     assert.equal(await readFile(draft, 'utf8'), original + '\r\n第一份编辑。\r\n');
     const external = '# 另一位编辑者的更新\n\n这是其他进程改过的正文。\n';
@@ -973,19 +1006,21 @@ test(
     assert.deepEqual(JSON.parse(await readFile(env.GH_STATE, 'utf8')).pulls, {});
     await button('返回草稿').click();
     await ready();
+    await button('编辑草稿').click();
     assert.equal(await editor.inputValue(), external);
     // When a writer races the editor, the recover action preserves the typed copy.
     const diskVersion = external + '外部编辑。\n';
     await writeFile(draft, diskVersion);
     const localVersion = external + '尚未保存的输入。\n';
     await editor.fill(localVersion);
-    await button('复制我的编辑并载入磁盘版本').click();
+    await button('复制我的修改，再打开最新内容').click();
     await ready();
     assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), localVersion);
     assert.equal(await editor.inputValue(), diskVersion);
     await t.test('分享在后台继续，成功提示自动消失后可在我的分享查看 PR', async () => {
-      await button('生成经验模版').click();
+      await button('新建经验草稿').click();
       await ready();
+      await page.getByLabel('草稿正文').fill('# 后台分享回归\n切页后成功回执能定位同一份投稿。');
       await button('预览分享').click();
       const knowledgeSearch = page.getByRole('searchbox', { name: '搜索团队知识' });
       let searchPosition;
@@ -1043,6 +1078,7 @@ test(
       await button('重试').waitFor();
       await button('待分享').click();
       await ready();
+      await button('编辑草稿').click();
       assert.equal(await editor.inputValue(), diskVersion);
     });
     const last = diskVersion + '关闭前最后一次编辑。\n';
@@ -1093,7 +1129,7 @@ test(
       await session.page.getByRole('button', { name: '知识库', exact: true }).click();
       assert.equal(await session.page.locator('.detail .source').innerText(), 'PROJECT.md');
       const home = await session.page.evaluate(() => window.superwiki.home());
-      assert.deepEqual(home.project, { dir: project, repo, projectId: 'storefront', personal: true });
+      assert.deepEqual(home.project, { dir: project, repo, projectId: 'storefront' });
       assert.deepEqual(home.team, configured.team);
       assert.equal(await readFile(draft, 'utf8'), last);
       await session.app.close();
@@ -1108,7 +1144,7 @@ test(
       await page.locator('#loading').waitFor({ state: 'hidden' });
       assert.equal(await page.getByRole('navigation', { name: '我的工作' }).count(), 1);
       const curator = page
-        .getByRole('navigation', { name: '团队知识' })
+        .getByRole('navigation', { name: '团队维护' })
         .getByRole('button', { name: '团队自动化', exact: true });
       await navStatus(curator, true, '本机运行中');
       await curator.press('Enter');
@@ -1119,8 +1155,8 @@ test(
         page.evaluate((repo) => window.superwiki.start(repo), otherRepo),
         /已绑定/,
       );
-      await page.getByRole('switch', { name: '自动归档投稿' }).click();
-      await page.getByRole('switch', { name: '自动归档投稿', checked: false }).waitFor();
+      await page.getByRole('switch', { name: '自动合入成员 PR' }).click();
+      await page.getByRole('switch', { name: '自动合入成员 PR', checked: false }).waitFor();
       const selection = await page.evaluate((repo) => window.superwiki.status(repo), repo);
       assert.deepEqual(selection.tasks, {
         submission: false,

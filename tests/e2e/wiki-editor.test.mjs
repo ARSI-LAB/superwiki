@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 test('知识文件树可折叠、按正文检索并沿链接打开另一目录的同名文件', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture);
   const { temp, git, gitdir } = fixture;
-  const { page } = await fixture.openProfile(fixture.data);
+  const { page, app } = await fixture.openProfile(fixture.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
   await button('知识库').click();
@@ -18,8 +18,18 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   const coast = '观测/海岸/notes.md';
   const inland = '观测/内陆/notes.md';
   for (const [file, body] of [
-    [coast, '# 站点笔记\n\n潮位观测记录。\n\n[内陆对照](../内陆/notes.md)\n'],
-    [inland, '# 站点笔记\n\n河谷观测记录。\n'],
+    [
+      coast,
+      '# 站点笔记\n\n潮位观测记录。\n\n![现场截图](sample.png)\n\n[外部手册](https://example.org/reference)\n\n[失效原文](missing.md)\n\n[内陆对照](../内陆/notes.md#河谷-1)\n',
+    ],
+    [
+      '观测/海岸/sample.png',
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    ],
+    [inland, '# 站点笔记\n\n河谷观测记录。\n\n## 河谷\n\n## 河谷\n'],
     ['members/observer.md', '# 观测成员\n\n负责海况核验。\n\n[现场经验](../观测/海岸/notes.md)\n'],
   ]) {
     const target = path.join(editor, 'storefront', file);
@@ -60,13 +70,21 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   assert.equal(await file(coast).isVisible(), false);
 
   const search = page.getByRole('searchbox');
-  await search.fill('潮位观测');
+  await search.fill('观测 潮位');
   assert.equal(await folder('观测').getAttribute('aria-expanded'), 'true');
   assert.equal(await folder('观测/海岸').getAttribute('aria-expanded'), 'true');
   assert.equal(await file(coast).isVisible(), true);
   assert.equal(await folder('观测/内陆').isVisible(), false);
 
+  await page.waitForFunction(() => document.querySelector('img[alt="现场截图"]')?.naturalWidth === 1);
+  await article.getByRole('link', { name: '外部手册' }).click();
+  await button('复制地址').click();
+  await page.getByText(/外部资料地址已复制/).waitFor();
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), 'https://example.org/reference');
+  await article.getByRole('link', { name: '失效原文' }).click();
+  await page.getByText(/当前快照中没有可阅读的页面：.*missing.md/).waitFor();
   await article.getByRole('link', { name: '内陆对照' }).click();
+  await page.waitForFunction(() => document.activeElement?.id === 'wiki-section-河谷-1');
   assert.equal(await search.inputValue(), '');
   assert.equal(await folder('观测/内陆').getAttribute('aria-expanded'), 'true');
   assert.match(await file(inland).getAttribute('aria-current'), /^(true|page)$/);
@@ -80,6 +98,19 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   await article.getByRole('link', { name: '现场经验' }).click();
   await page.getByRole('heading', { name: '知识库', level: 1 }).waitFor();
   assert.match(await article.innerText(), /潮位观测记录/);
+  await rename(gitdir, gitdir + '.offline');
+  try {
+    await button('刷新知识').click();
+    await page.getByText('查看同步失败原因').click();
+    assert.ok(
+      (await page.locator('details').filter({ hasText: '查看同步失败原因' }).innerText()).includes('git'),
+    );
+    assert.match(await article.innerText(), /潮位观测记录/);
+  } finally {
+    await rename(gitdir + '.offline', gitdir);
+  }
+  await button('刷新知识').click();
+  await page.getByText('查看同步失败原因').waitFor({ state: 'detached' });
 });
 test('从文章直接编辑两份文件，保存、预览差异并创建普通 PR', async (t) => {
   const fixture = await desktopFixture(t);
@@ -93,7 +124,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   const originalHost = await readFile(env.GH_STATE, 'utf8');
   const base = (await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim();
   const name = await page.locator('.detail .source').innerText();
-  await button('编辑此页').click();
+  await button('编辑知识库').click();
   const surface = page.locator('.monaco-editor .view-lines');
   const replaceText = async (value) => {
     await surface.click({ position: { x: 8, y: 8 } });
@@ -102,7 +133,11 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   };
   const updated =
     (await git('--git-dir', gitdir, 'show', base + ':storefront/' + name)).stdout + '\n补充交接记录。\n';
+  const saveStatus = page.locator('.ide-save-status');
+  const savedWidth = (await saveStatus.boundingBox()).width;
   await replaceText(updated);
+  await saveStatus.filter({ hasText: '正在保存…' }).waitFor();
+  assert.equal((await saveStatus.boundingBox()).width, savedWidth);
   await button('新建文件').click();
   await page.getByLabel('仓库相对路径').fill('storefront/workflow/editor/编辑验收.md');
   await button('保存文件路径').click();
@@ -168,14 +203,28 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   await button('返回正式知识').click();
   await ready();
   assert.doesNotMatch(await page.locator('article').innerText(), /补充交接记录/);
-  await button('编辑此页').click();
+  await button('编辑知识库').click();
   await ready();
   await surface
     .getByText(/补充交接记录/)
     .first()
     .waitFor();
   await button('查看改动').click();
+  await page.emulateMedia({ colorScheme: 'dark' });
   const diff = await page.locator('.wiki-diff').innerText();
+  for (const kind of ['added', 'removed']) {
+    const color = await page
+      .locator('.wiki-diff .' + kind)
+      .first()
+      .evaluate((line) => getComputedStyle(line).backgroundColor);
+    assert.ok(
+      color
+        .match(/\d+/g)
+        .slice(0, 3)
+        .every((c) => Number(c) < 128),
+      '深色差异行背景：' + color,
+    );
+  }
   assert.ok(diff.includes('storefront/' + name));
   assert.ok(diff.includes('storefront/rule/交接验收.md'));
   assert.ok(!diff.includes('storefront/workflow/editor/编辑验收.md'));
@@ -208,7 +257,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   const host = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
   const [branch, pr] = Object.entries(host.pulls)[0];
   assert.match(branch, /^wiki-edit\//);
-  assert.deepEqual(pr.labels, []);
+  assert.deepEqual(pr.labels, [{ name: 'needs-human' }, { name: 'project:storefront' }]);
   assert.equal((await git('--git-dir', gitdir, 'rev-parse', branch)).stdout.trim(), pushed);
   assert.equal((await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim(), base);
   assert.equal((await git('--git-dir', gitdir, 'show', branch + ':storefront/' + name)).stdout, updated);

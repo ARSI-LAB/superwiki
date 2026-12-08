@@ -1,4 +1,4 @@
-import { hasLabel, submissionBranch, isSubmissionPull, github, currentLogin } from '@superwiki/core';
+import { ensureHumanLabel, hasLabel, github, currentLogin, validWikiSegment } from '@superwiki/core';
 import type { AssignmentEvent } from './state.js';
 
 export interface Comment {
@@ -27,6 +27,8 @@ export interface Pull extends Issue {
   base: { sha: string; ref: string; repo: { full_name: string } };
   merged: boolean;
   merge_commit_sha: string | null;
+  requested_reviewers?: unknown[];
+  requested_teams?: unknown[];
   draft: boolean;
   mergeable_state?: string;
 }
@@ -43,28 +45,32 @@ export interface Host {
   meta(): Promise<Meta>;
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
+  label(n: number, label: string): Promise<unknown>;
+  pullPaths(n: number): Promise<string[]>;
+
+  pullReview(
+    n: number,
+  ): Promise<{ reviewDecision?: string; statusCheckRollup?: { status?: string; state?: string }[] }>;
+  closeIssue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   openBounties(): Promise<Issue[]>;
   teamIssues(): Promise<Issue[]>;
-  createQuestion(title: string, body: string): Promise<Issue>;
   openSubmissions(): Promise<Pull[]>;
   comment(n: number, body: string): Promise<Comment>;
-  label(n: number, label: string): Promise<unknown>;
   merge(n: number, sha: string, method: string): Promise<{ merged: boolean; sha: string; message: string }>;
 }
 export function isBounty(issue: Issue, projectId: string) {
   return !issue.pull_request && hasLabel(issue, 'bounty') && hasLabel(issue, 'project:' + projectId);
 }
-export function isSubmission(p: Pull, repo: string, projectId: string) {
+export function memberPull(p: Pull, repo: string) {
   return (
-    submissionBranch(p.head.ref)?.projectId === projectId &&
-    isSubmissionPull(
-      p,
-      p.head.ref,
-      p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
-        p.base.repo.full_name.toLowerCase() === repo.toLowerCase(),
-    )
+    !!p.user &&
+    /^[a-z\d][a-z\d-]*$/i.test(p.user.login) &&
+    validWikiSegment(p.user.login) &&
+    ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(p.author_association) &&
+    p.head.repo?.full_name.toLowerCase() === repo.toLowerCase() &&
+    p.base.repo.full_name.toLowerCase() === repo.toLowerCase()
   );
 }
 export async function maintainsWiki(repo: string, login: string) {
@@ -102,7 +108,21 @@ export function makeHost(repo: string, projectId: string): Host {
     meta: () => get<Meta>(''),
     pull: (n) => get<Pull>('/pulls/' + n),
     issue: (n) => get<Issue>('/issues/' + n),
+    closeIssue: (n) => mutate<Issue>('PATCH', '/issues/' + n, { state: 'closed', state_reason: 'completed' }),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
+    label: async (n, label) => {
+      await ensureHumanLabel(repo);
+      return mutate('POST', '/issues/' + n + '/labels', { labels: [label] });
+    },
+    pullPaths: async (n) =>
+      (
+        await list<{ filename: string; previous_filename?: string }>('/pulls/' + n + '/files?per_page=100')
+      ).flatMap((file) =>
+        file.previous_filename ? [file.filename, file.previous_filename] : [file.filename],
+      ),
+
+    pullReview: async (n) =>
+      JSON.parse(await github(repo, ['pr', 'view', String(n), '--json', 'reviewDecision,statusCheckRollup'])),
     assignmentEvents: async (n) => {
       const events = await list<{
         id: number;
@@ -118,18 +138,9 @@ export function makeHost(repo: string, projectId: string): Host {
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
     openBounties: () => bounties('open'),
-    teamIssues: async () =>
-      (
-        await list<Issue>(
-          '/issues?per_page=100&state=all&labels=' + encodeURIComponent('project:' + projectId),
-        )
-      ).filter((i) => !i.pull_request && hasLabel(i, 'project:' + projectId)),
-    createQuestion: (title, body) =>
-      mutate<Issue>('POST', '/issues', { title, body, labels: ['bounty', 'project:' + projectId] }),
-    openSubmissions: async () =>
-      (await list<Pull>('/pulls?state=open&per_page=100')).filter((p) => isSubmission(p, repo, projectId)),
+    teamIssues: () => bounties('all'),
+    openSubmissions: () => list<Pull>('/pulls?state=open&per_page=100'),
     comment: (n, body) => mutate<Comment>('POST', '/issues/' + n + '/comments', { body }),
-    label: (n, label) => mutate('POST', '/issues/' + n + '/labels', { labels: [label] }),
     merge: (n, sha, method) => mutate('PUT', '/pulls/' + n + '/merge', { sha, merge_method: method }),
   };
 }

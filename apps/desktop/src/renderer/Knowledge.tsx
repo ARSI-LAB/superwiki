@@ -1,8 +1,13 @@
-import { knowledgeSource, wikiCitation, type SnapshotRevision } from '@superwiki/core/wiki-links';
+import {
+  searchKnowledge,
+  knowledgeSource,
+  wikiCitation,
+  type SnapshotRevision,
+} from '@superwiki/core/wiki-links';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useLoaderData, useNavigate, useRevalidator, useSearchParams } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
-import { Button, SyncKnowledgeButton, CopyPrompt, Empty, External, Heading, Status } from './ui';
+import { Modal, Button, SyncKnowledgeButton, CopyPrompt, Empty, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
@@ -42,17 +47,60 @@ function ArticleBody({
   snapshot: SnapshotRevision;
   follow(href: string): void;
 }) {
-  const { go } = useWorkbench();
   const body = useRef<HTMLDivElement>(null);
   const parsed = useMemo(() => {
-    const doc = new DOMParser().parseFromString(markdown(article.body), 'text/html');
+    const doc = new DOMParser().parseFromString(markdown(article.body, true), 'text/html');
     const leading = doc.body.firstElementChild;
     const title = leading?.tagName === 'H2' && leading.textContent.trim() ? leading.innerHTML : null;
+
+    const ids = new Set<string>();
+    for (const heading of doc.body.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')) {
+      const base = heading.textContent
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}_\s-]/gu, '')
+        .replace(/\s+/g, '-');
+      let id = base;
+      for (let i = 1; ids.has(id); i++) id = base + '-' + i;
+      ids.add(id);
+      heading.id = 'wiki-section-' + id;
+      heading.tabIndex = -1;
+    }
+    const titleId = leading?.id;
     if (title) leading?.remove();
     const outline = Array.from(doc.body.querySelectorAll<HTMLElement>(':scope > h2, :scope > h3'));
-    for (const item of outline) item.tabIndex = -1;
-    return { title, html: doc.body.innerHTML, outline: outline.map((item) => item.textContent) };
+    return { titleId, title, html: doc.body.innerHTML, outline: outline.map((item) => item.textContent) };
   }, [article.body]);
+  useEffect(() => {
+    let current = true;
+    for (const link of body.current?.querySelectorAll<HTMLAnchorElement>('a[data-image]') ?? []) {
+      const resource = URL.parse(
+        link.getAttribute('href') || '',
+        'https://snapshot.invalid/' + article.path.split('/').map(encodeURIComponent).join('/'),
+      );
+      if (resource?.origin !== 'https://snapshot.invalid') continue;
+      let path: string;
+      try {
+        path = decodeURIComponent(resource.pathname.slice(1));
+      } catch {
+        continue;
+      }
+      link.href = knowledgeSource(snapshot, { title: '', path }).url;
+      void api
+        .snapshotImage(snapshot.commit, path)
+        .then((src) => {
+          if (!src || !current) return;
+          const img = document.createElement('img');
+          img.alt = link.textContent ?? path;
+          img.src = src;
+          link.replaceChildren(img);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      current = false;
+    };
+  }, [article.path, parsed, snapshot]);
   const url = knowledgeSource(snapshot, article).url;
   function link(event: MouseEvent) {
     const anchor = (event.target as Element).closest('a');
@@ -64,7 +112,13 @@ function ArticleBody({
   return (
     <article className="markdown knowledge-article" data-opened={opened || undefined}>
       {parsed.title ? (
-        <h2 className="knowledge-title" onClick={link} dangerouslySetInnerHTML={{ __html: parsed.title }} />
+        <h2
+          id={parsed.titleId}
+          tabIndex={-1}
+          className="knowledge-title"
+          onClick={link}
+          dangerouslySetInnerHTML={{ __html: parsed.title }}
+        />
       ) : (
         <h2 className="knowledge-title">{base(article.path)}</h2>
       )}
@@ -73,11 +127,6 @@ function ArticleBody({
         <span className="snapshot-meta">
           快照 <code>{snapshot.commit.slice(0, 8)}</code>
         </span>
-        <Button
-          action={() => go('/editor?file=' + encodeURIComponent(snapshot.projectId + '/' + article.path))}
-        >
-          编辑此页
-        </Button>
         <External url={url} kind="link">
           查看来源
         </External>
@@ -109,24 +158,21 @@ function ArticleBody({
 }
 export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
-  const { run, reader, home } = useWorkbench();
+  const { run, reader, home, report, go } = useWorkbench();
   const navigate = useNavigate();
   const { revalidate } = useRevalidator();
   const [params] = useSearchParams();
   const guide = params.get('guide');
   const checkSource = guide === 'source';
-  const rules = guide === 'rules';
   const [joinedProject] = useState(() => sessionStorage.getItem('joinedProject'));
   const [lookupDismissed, dismissLookup] = useState(false);
   const justJoined = !guide && !lookupDismissed && !!home.project && joinedProject === home.project.dir;
-  const showLookup = guide === 'lookup';
   useEffect(() => {
     sessionStorage.removeItem('joinedProject');
   }, []);
-  const [query, setQuery] = useState(
-    rules && !entries.some((e) => e.path === 'rule/index.md') ? 'rule/' : '',
-  );
-  const [selected, select] = useState(rules ? 'rule/index.md' : reader.current.article);
+  const [query, setQuery] = useState('');
+  const [unreadable, setUnreadable] = useState<{ path: string; url: string } | null>(null);
+  const [selected, select] = useState(reader.current.article);
   const [resultPath, setResultPath] = useState('');
   const [openedPath, setOpenedPath] = useState('');
   const [expanded, setExpanded] = useState(reader.current.expanded);
@@ -141,19 +187,12 @@ export function Knowledge() {
     if (otherVersion) return [];
     if (citationPath) return entries.filter((e) => e.path === citationPath);
     if (!term) return entries;
-    const score = (e: Article) =>
-      e.title.toLocaleLowerCase() === term
-        ? 3
-        : e.title.toLocaleLowerCase().includes(term)
-          ? 2
-          : Number(e.path.toLocaleLowerCase().includes(term));
-    return entries
-      .filter((e) => [e.title, e.path, e.body].some((v) => v.toLocaleLowerCase().includes(term)))
-      .sort((a, b) => score(b) - score(a));
+    return searchKnowledge(entries, term);
   }, [entries, term, citationPath, otherVersion]);
   const active = matches.find((e) => e.path === (term ? resultPath : selected)) ?? matches[0];
   const tree = useMemo(() => buildTree(matches), [matches]);
   function pick(path: string) {
+    setUnreadable(null);
     setOpenedPath(path);
     reader.current.article = path;
     select(path);
@@ -168,23 +207,50 @@ export function Knowledge() {
       href,
       'https://snapshot.invalid/' + active.path.split('/').map(encodeURIComponent).join('/'),
     );
-    if (url?.origin !== 'https://snapshot.invalid') return;
+    if (!url) {
+      report('无效链接：' + href);
+      return;
+    }
+    if (url.origin !== 'https://snapshot.invalid') {
+      if (['https:', 'http:'].includes(url.protocol)) setExternal(url.href);
+      else report('不支持此链接：' + href);
+      return;
+    }
     let path: string;
     try {
       path = decodeURIComponent(url.pathname.slice(1));
     } catch {
       return;
     }
-    if (!entries.some((e) => e.path === path)) return;
+    if (!entries.some((e) => e.path === path)) {
+      setUnreadable({ path, url: knowledgeSource(snapshot, { path, title: path }).url });
+      return;
+    }
     const next = new Map(expanded);
     for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) next.set(path.slice(0, i), true);
     reader.current.expanded = next;
     setExpanded(next);
     setQuery('');
     pick(path);
-    requestAnimationFrame(() =>
-      treeElement.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' }),
-    );
+    if (url.hash) {
+      let id: string;
+      try {
+        id = decodeURIComponent(url.hash.slice(1)).toLowerCase();
+      } catch {
+        report('无效章节链接：' + href);
+        return;
+      }
+      requestAnimationFrame(() => {
+        const heading = document.getElementById('wiki-section-' + id);
+        if (heading) {
+          heading.scrollIntoView({ block: 'start' });
+          heading.focus({ preventScroll: true });
+        } else report('没有找到章节：' + id);
+      });
+    } else
+      requestAnimationFrame(() =>
+        treeElement.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' }),
+      );
   }
   function branch(folder: Folder, prefix: string, hidden = false) {
     return (
@@ -253,11 +319,47 @@ export function Knowledge() {
       </ul>
     );
   }
+  const [external, setExternal] = useState('');
   const syncLabel = snapshot.stale ? '离线快照' : '已同步';
   const syncBadge = <Status tone={snapshot.stale ? 'warning' : 'success'}>{syncLabel}</Status>;
   const syncTime = <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>;
   return (
     <>
+      {external && (
+        <Modal
+          title="打开外部资料"
+          close={() => setExternal('')}
+          actions={
+            <>
+              <Button action={() => setExternal('')}>取消</Button>
+              <Button
+                action={() =>
+                  run(async () => {
+                    await api.copyDraftText(external);
+                    setExternal('');
+                    report('外部资料地址已复制');
+                  })
+                }
+              >
+                复制地址
+              </Button>
+              <Button
+                kind="primary"
+                action={() =>
+                  run(async () => {
+                    await api.openArticleLink(external);
+                    setExternal('');
+                  })
+                }
+              >
+                用浏览器打开
+              </Button>
+            </>
+          }
+        >
+          <p>{external}</p>
+        </Modal>
+      )}
       <div className="knowledge-header">
         <Heading title="知识库">
           <label className="workbench-search knowledge-search">
@@ -294,6 +396,17 @@ export function Knowledge() {
             <div id="knowledge-sync-time" popover="auto">
               上次同步　{syncTime}
             </div>
+            <Button
+              action={() =>
+                go(
+                  active
+                    ? '/editor?file=' + encodeURIComponent(snapshot.projectId + '/' + active.path)
+                    : '/editor',
+                )
+              }
+            >
+              编辑知识库
+            </Button>
             <Button icon="folder" action={() => run(() => api.openKnowledgeFolder())}>
               {navigator.platform.startsWith('Mac')
                 ? '在访达中查看'
@@ -305,9 +418,23 @@ export function Knowledge() {
           </div>
         </Heading>
       </div>
-      {(justJoined || showLookup) && (
+      {unreadable && (
+        <div role="status">
+          当前快照中没有可阅读的页面：{unreadable.path}{' '}
+          <External url={unreadable.url}>在来源仓库查看</External>
+          <Button action={() => setUnreadable(null)}>关闭提示</Button>
+        </div>
+      )}
+      {snapshot.stale && snapshot.syncError && (
+        <details>
+          <summary>查看同步失败原因</summary>
+          <p>{snapshot.syncError}</p>
+          <p>连接恢复后，点页面上方的「刷新知识」重试。</p>
+        </details>
+      )}
+      {justJoined && (
         <section className="first-lookup" aria-label="首次查阅团队经验">
-          <h2>{justJoined ? '已加入 ' + snapshot.repo : '让 Agent 查团队经验'}</h2>
+          <h2>已加入 {snapshot.repo}</h2>
           <p>
             在 <strong>{base(home.project?.dir ?? '')}</strong> 的 Agent
             会话里描述你的任务，再粘贴下面的提示词。
@@ -327,11 +454,6 @@ export function Knowledge() {
           </div>
         </section>
       )}
-      {guide === 'correction' && (
-        <p className="source-guide">
-          搜索条目或粘贴原文链接，核对适用条件和实测结果。确认需要更正后，点「编辑此页」修改并预览差异。
-        </p>
-      )}
       {checkSource && (
         <p className="source-guide">
           把 Agent 回复中的条目链接粘贴到上方搜索框，核对适用条件和版本。也可以按标题或关键词搜索。
@@ -347,6 +469,33 @@ export function Knowledge() {
             {branch(tree, '')}
           </nav>
           <section className="detail knowledge-detail" aria-label="阅读区" tabIndex={0}>
+            {active.path === 'members/index.md' && (
+              <nav aria-label="项目成员">
+                {[...(buildTree(entries).folders.get('members')?.folders ?? [])]
+                  .sort(([a], [b]) => order.compare(a, b))
+                  .map(([login]) => {
+                    const prefix = 'members/' + login + '/';
+                    const entry =
+                      entries.find((e) => e.path === prefix + 'index.md') ??
+                      entries.find((e) => e.path.startsWith(prefix));
+                    return (
+                      entry && (
+                        <Button key={login} action={() => follow('./' + entry.path.slice('members/'.length))}>
+                          {'@' + login}
+                        </Button>
+                      )
+                    );
+                  })}
+              </nav>
+            )}
+            {/^(rule|workflow|skill|memory)\/index\.md$/.test(active.path) &&
+              /^# [^\n]+$/.test(active.body.trim()) && (
+                <section>
+                  <p>这个栏目还没有团队条目。</p>
+                  <AskTeam />
+                  <Button action={() => go('/drafts')}>贡献第一份经验</Button>
+                </section>
+              )}
             <ArticleBody
               key={active.path}
               opened={openedPath === active.path}
@@ -359,22 +508,31 @@ export function Knowledge() {
       ) : citation ? (
         <Empty
           icon="book"
-          title={otherVersion ? '引用与本地快照的版本不同' : '本地快照中没有这个引用条目'}
+          title={otherVersion ? '引用的版本和你电脑上的版本不同' : '你电脑上的知识库里没有这篇内容'}
           hint="打开 Agent 引用的 GitHub 原文，可以核对当时的内容。"
         >
           <Button action={() => setQuery('')}>清除搜索</Button>
           <External url={citation.url} kind="primary">
-            打开引用版本
+            查看引用时的原文
           </External>
         </Empty>
       ) : (
         <Empty
           icon={term ? 'search' : 'book'}
-          title={term ? '没有匹配的条目' : '还没有知识条目'}
-          hint="你可以向团队提问，说明遇到的问题和已查过的资料。"
+          title={term ? '没有匹配的条目' : '这个项目还没有知识条目'}
+          hint={
+            term
+              ? '换个关键词试试，也可以请同事帮忙。'
+              : '可以从一份经验草稿开始，写下你在项目里验证过的做法。'
+          }
         >
-          {term && <Button action={() => setQuery('')}>清除搜索</Button>}
+          {term ? (
+            <Button action={() => setQuery('')}>清除搜索</Button>
+          ) : (
+            <Button action={() => go('/drafts')}>去写第一份草稿</Button>
+          )}
           <AskTeam
+            question={query.trim()}
             checked={term ? '已在团队知识库搜索「' + query.trim() + '」，未找到匹配条目。' : ''}
             kind="primary"
           />

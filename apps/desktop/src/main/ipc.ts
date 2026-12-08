@@ -8,7 +8,6 @@ const workspaceChanges = new Set<Channel>([
   'create',
   'initialize',
   'addWikiProject',
-  'manageWiki',
   'join',
   'openDirectory',
   'switchProject',

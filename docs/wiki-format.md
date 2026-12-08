@@ -66,7 +66,7 @@ superwiki project join acme/team-wiki --project-id storefront
 superwiki project status --json
 ```
 
-仓库为空、缺少根目录 `format.md`，或空知识库缺少成员模板时，可以在桌面连接页点「初始化知识库」，或运行 `superwiki wiki init`。初始化会在默认分支补齐全库公共文件，保留已有的 README、项目内容和提交历史。文件与目录同名等路径冲突会显示具体位置，可处理后重试。初始化完成后，知识库可以保持零个项目。准备好时，在桌面点「添加项目」或运行 `superwiki wiki add-project`。每次添加都会在默认分支创建项目骨架，并创建对应的 GitHub 提问表单和项目标签。在 GitHub 新建 Issue 时选择「团队提问 · storefront」，表单会自动带上 `bounty` 和 `project:storefront`。手工添加项目时可复制现有项目的目录结构，修改首页，创建对应的项目标签，并复制提问表单、改为该项目的名称和标签。桌面接入时选择本地目录、团队 Wiki 和项目。重复执行 join 可以切换同一 Wiki 内的项目。
+仓库为空、缺少根目录 `format.md`，或空知识库缺少成员模板时，可以在桌面连接页点「初始化知识库」，或运行 `superwiki wiki init`。初始化在默认分支创建普通提交，覆盖旧单项目 Wiki 布局以及与当前模板冲突的路径，保留其他文件和 Git 历史。初始化完成后，知识库可以保持零个项目。准备好时，在桌面点「添加项目」或运行 `superwiki wiki add-project`。每次添加都会在默认分支创建项目骨架，并创建对应的 GitHub 提问表单和项目标签。在 GitHub 新建 Issue 时选择「团队提问 · storefront」，表单会自动带上 `bounty` 和 `project:storefront`。手工添加项目时可复制现有项目的目录结构，修改首页，创建对应的项目标签，并复制提问表单、改为该项目的名称和标签。桌面接入时选择本地目录、团队 Wiki 和项目。再次执行 join 可以切换 Wiki 或项目。成功同步所选项目后，新的绑定覆盖原绑定。
 
 手工建库时，在仓库根目录放置 `format.md` 和 `templates/member/index.md`。后者是首次接入成员的个人首页模板，`{{login}}` 会替换成其 GitHub 登录名。每个项目都需要自己的 `PROJECT.md`。项目改名时修改其中的一级标题即可，目录改名会改变项目标识，原绑定需要重新选择。
 
@@ -84,7 +84,7 @@ superwiki project status --json
 
 Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwiki draft preview refund-timeout`。预览显示目标仓库、完整路径和内容。确认后执行 `superwiki draft publish refund-timeout`，PR 的目标文件是 `storefront/members/alice/refund-timeout.md`。Skill 使用同样的命令预览和发布整个目录。成员个人首页通过 `superwiki member share-profile` 单独提交。要修订已归档的经验，通过个人经验管理器预览并投稿。
 
-旧 Wiki 的 `<项目 ID>/members/inbox/<成员登录名>/` 仍可读取。个人经验管理器修订其中的 Markdown 时，在同一个投稿 PR 中迁到成员目录，预览会列出两处路径。团队 Dreaming 保留成员投稿原件。成员可以通过个人经验管理器为自己已归档的 Markdown 经验提交修订或撤回 PR。一次投稿可同时编辑、改名或删除本项目内的多份本人经验。开放的投稿经成员重新预览后可继续修订。成员确认分享的争议和 Dreaming 发现的团队争议都在项目 Issue 中讨论。授权人在 Issue 留言后，Curator 把正文改动提交 PR 供审核。合并后关闭 Issue，正文附决定链接。旧 Wiki 的未结束裁决仍可从原路径续办。合并后，原版本仍可通过固定提交查阅。整理者可以将同一份观察分别引用到成员环境说明和团队退款流程，以默认分支的固定提交链接标注来源。手写补充稿也可以引用原稿。两种本地投稿来源（草稿目录和成员个人目录的 inbox）在同一项目、同一账号下共用草稿标识。不同项目可使用相同标识。
+成员管理本人目录，可新增、编辑、移动、删除 Markdown、Skill 及附件。程序按 PR 作者和全部路径判断是否自动合并。共享文件或其他成员目录的改动由仓库成员审阅合并。团队 Dreaming 可引用固定提交中的成员资料，发布时禁止改写成员目录。个人经验管理器在隔离工作区生成 Markdown 差异。成员重新预览一份开放投稿的改稿后，程序核对远端版本并更新原 PR。 成员与团队争议在项目 Issue 中讨论，授权后通过关联 PR 修订正文。
 
 ## 代码仓库与领域经验
 
@@ -95,7 +95,7 @@ Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwi
 <!-- superwiki-project: github.com:1441603853 . -->
 ```
 
-Dreaming 首次收录带有已核实仓库来源的知识时补充登记。成员 fork 默认归属源仓；团队独立维护的下游可登记自身 ID。旧 Wiki 的 repos/index.md 和仓库专用入口仍可读取，同一 ID 优先采用 PROJECT.md 的登记。
+Dreaming 首次收录带有已核实仓库来源的知识时补充登记。成员 fork 默认归属源仓；团队独立维护的下游可登记自身 ID。代码仓库归属在 PROJECT.md 中登记。
 
 ## 阅读和自动化
 

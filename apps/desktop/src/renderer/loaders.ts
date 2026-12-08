@@ -3,15 +3,14 @@ import type { ActivitySource } from '../shared';
 import { api, errorText } from './model';
 
 export async function draftsLoader({ request }: LoaderFunctionArgs) {
-  const drafts = await api.drafts();
+  const [{ drafts, warnings }, imports] = await Promise.all([api.draftListing(), api.draftImportChoices()]);
   const selected = new URL(request.url).searchParams.get('file');
-  const draft = drafts.find((item) => item.file === selected) ?? drafts[0] ?? null;
-  return { drafts, draft };
+  const draft = drafts.find((item) => item.file === selected || item.id === selected) ?? drafts[0] ?? null;
+  return { drafts, warnings, imports, draft: draft && !draft.readOnly ? await api.draft(draft.file) : draft };
 }
 
 export async function settingsLoader() {
-  const home = await api.home();
-  const [info, prompt] = await Promise.allSettled([home.project ? api.project() : null, api.memberPrompt()]);
+  const [info, prompt] = await Promise.allSettled([api.project(), api.memberPrompt()]);
   return { info, prompt };
 }
 

@@ -3,10 +3,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { binding, locked, writeJson } from '@superwiki/core';
 import { digest, readJson } from './runtime-files.js';
-import { dailySlot, validateWebhook } from './config.js';
+import { dailySlot } from './config.js';
 
 export interface MemberOptions {
-  autoReply: boolean;
   autoShare: boolean;
   sensitiveCheck: boolean;
   reviewEnabled: boolean;
@@ -15,13 +14,10 @@ export interface MemberOptions {
   time: string;
   reviewMinutes: number;
   bountyTime: string;
-  bountyMode: 'daily' | 'poll' | 'webhook';
+  bountyMode: 'daily' | 'poll';
   pollMinutes: number;
-  port: number;
-  secret?: string;
 }
 export const memberDefaults: MemberOptions = {
-  autoReply: false,
   autoShare: false,
   sensitiveCheck: true,
   reviewEnabled: true,
@@ -32,7 +28,6 @@ export const memberDefaults: MemberOptions = {
   bountyMode: 'poll',
   bountyTime: '18:00',
   pollMinutes: 30,
-  port: 8788,
 };
 export interface MemberConfig extends MemberOptions {
   enabled: boolean;
@@ -51,7 +46,26 @@ export interface Reply {
   autoSend?: boolean;
   login: string;
 }
+export interface RunDiscussion {
+  kind: 'Issue' | 'PR';
+  outcome?: string;
+  number: number;
+  url: string;
+  title: string;
+}
+export type ReportMemberStep = (message: string, discussion?: RunDiscussion) => Promise<void>;
+export interface MemberRun {
+  task: MemberTask;
+  workerToken: string;
+  manual: boolean;
+  startedAt: string;
+  finishedAt?: string;
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | 'partial';
+  message: string;
+  discussions: RunDiscussion[];
+}
 export interface MemberProgress {
+  runs?: MemberRun[];
   autoScanStartedAt?: string;
   lastRun?: string;
   lastScan?: string;
@@ -59,13 +73,12 @@ export interface MemberProgress {
   error?: string;
   result?: string;
   nextRun?: string;
-  lastDelivery?: string;
 }
 export async function memberPaths(cwd: string) {
   const project = await binding(cwd);
   if (!project.memberLogin)
     throw Error(
-      '使用个人自动化前，请在项目设置中选择「完成成员接入」，或执行 superwiki project join ' +
+      '使用个人自动化前，请在连接页完成成员接入，或执行 superwiki project join ' +
         project.repo +
         ' --project-id ' +
         project.projectId +
@@ -96,36 +109,13 @@ export async function memberPaths(cwd: string) {
 }
 export type MemberPaths = Awaited<ReturnType<typeof memberPaths>>;
 export async function configAt(p: MemberPaths): Promise<MemberConfig> {
-  type OlderOptions = 'reviewMinutes' | 'bountyTime' | 'reviewEnabled' | 'bountyEnabled';
-  type StoredConfig = Omit<MemberConfig, 'frequency' | 'bountyMode' | OlderOptions> &
-    Partial<Pick<MemberConfig, OlderOptions>> & {
-      frequency: MemberOptions['frequency'] | 'weekdays' | 'manual';
-      bountyMode: MemberOptions['bountyMode'] | 'off';
-    };
-  const stored = await readJson<StoredConfig>(p.config);
+  const stored = await readJson<MemberConfig>(p.config);
   if (stored) {
-    const reviewEnabled =
-      stored.frequency === 'manual' ? false : (stored.reviewEnabled ?? memberDefaults.reviewEnabled);
-    const bountyEnabled =
-      stored.bountyMode === 'off' ? false : (stored.bountyEnabled ?? memberDefaults.bountyEnabled);
-    return optionsFor(
-      {
-        ...memberDefaults,
-        enabled: stored.enabled && (reviewEnabled || bountyEnabled),
-        login: stored.login,
-        enabledAt: stored.enabledAt,
-        bountyEnabledAt: stored.bountyEnabledAt,
-        lastEnabledAt: stored.lastEnabledAt,
-      },
-      {
-        ...stored,
-        frequency:
-          stored.frequency === 'weekdays' || stored.frequency === 'manual' ? 'daily' : stored.frequency,
-        reviewEnabled,
-        bountyMode: stored.bountyMode === 'off' ? 'poll' : stored.bountyMode,
-        bountyEnabled,
-      },
-    );
+    try {
+      return optionsFor(stored, {});
+    } catch {
+      // Start with automation disabled when the saved options cannot be used.
+    }
   }
   return {
     ...memberDefaults,
@@ -137,7 +127,6 @@ export async function configAt(p: MemberPaths): Promise<MemberConfig> {
 export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): MemberConfig {
   const next = { ...old };
   for (const k of [
-    'autoReply',
     'autoShare',
     'sensitiveCheck',
     'reviewEnabled',
@@ -148,33 +137,25 @@ export function optionsFor(old: MemberConfig, patch: Partial<MemberOptions>): Me
     'bountyMode',
     'bountyTime',
     'pollMinutes',
-    'port',
   ] as const) {
     if (patch[k] !== undefined) Object.assign(next, { [k]: patch[k] });
   }
-  if (
-    typeof next.autoReply !== 'boolean' ||
-    typeof next.autoShare !== 'boolean' ||
-    typeof next.sensitiveCheck !== 'boolean'
-  )
+  if (typeof next.autoShare !== 'boolean' || typeof next.sensitiveCheck !== 'boolean')
     throw Error('请选择自动分享及敏感信息检查方式。');
   if (tasks.some((task) => typeof next[enabledOption[task]] !== 'boolean'))
     throw Error('请选择要启用的助手任务。');
-  if (patch.secret) next.secret = patch.secret;
   if (!['daily', 'interval'].includes(next.frequency) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(next.time))
     throw Error('请选择触发方式并填写本机时间 HH:MM。');
   if (!Number.isInteger(next.reviewMinutes) || next.reviewMinutes < 1 || next.reviewMinutes > 10080)
     throw Error('任务间隔为 1 到 10080 分钟。');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(next.bountyTime)) throw Error('请填写提问检查的本机时间 HH:MM。');
   if (
-    !['poll', 'webhook', 'daily'].includes(next.bountyMode) ||
+    !['poll', 'daily'].includes(next.bountyMode) ||
     !Number.isInteger(next.pollMinutes) ||
     next.pollMinutes < 1 ||
     next.pollMinutes > 10080
   )
     throw Error('请选择提问触发方式，轮询间隔为 1 到 10080 分钟。');
-  if (next.bountyEnabled && next.bountyMode === 'webhook')
-    validateWebhook({ mode: 'webhook', port: next.port, secret: next.secret ?? '', publicUrl: '' });
   return next;
 }
 

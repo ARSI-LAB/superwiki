@@ -6,7 +6,6 @@ import { evidenceAt } from './dream-evidence.js';
 import { markdownLinks } from './dream-edits.js';
 import { actionPath, formalPath } from './dream-paths.js';
 import { digest } from './state.js';
-import type { Host } from './github.js';
 
 export interface DreamQuestion {
   id: string;
@@ -122,7 +121,7 @@ export async function readDreamActions(
   const questions: DreamQuestion[] = [],
     cases: ExperienceConflict[] = [];
   const active = evidenceAt(dir, repo, project, base);
-  for (const kind of ['questions', 'conflicts']) {
+  for (const kind of ['conflicts']) {
     const entries = await readdir(join(dir, kind), { withFileTypes: true }).catch(
       (e: NodeJS.ErrnoException) => {
         if (e.code !== 'ENOENT') throw e;
@@ -144,22 +143,4 @@ export async function readDreamActions(
     }
   }
   return { questions, cases };
-}
-
-export async function deliverQuestions(
-  host: Pick<Host, 'teamIssues' | 'createQuestion'>,
-  project: string,
-  questions: DreamQuestion[],
-) {
-  if (!questions.length) return [];
-  const existing = await host.teamIssues();
-  const receipts: string[] = [];
-  for (const q of questions) {
-    const marker = '<!-- superwiki:dream-question ' + project + ' ' + q.id + ' -->';
-    const found = existing.find((i) => i.body?.includes(marker) || i.title === q.title);
-    const issue = found ?? (await host.createQuestion(q.title, q.body + '\n\n' + marker));
-    if (!found) existing.push(issue);
-    receipts.push(issue.html_url);
-  }
-  return receipts;
 }

@@ -30,7 +30,7 @@ const workflows = [
     to: '/drafts',
     agentHint: '复制到刚刚验证过这个做法的 Agent 对话里。',
     prompt:
-      '用 SuperWiki 帮我把刚才验证过的做法整理成一条待分享的经验。写清适用条件、做法和实测结果。帮我分享给团队，发来 PR 链接。',
+      '用 SuperWiki 把刚验证的做法写成待分享草稿，说明适用条件、步骤和实测结果。告诉我草稿标题，我会在「待分享」预览并提交。',
   },
   {
     title: '向同事提问',
@@ -71,7 +71,7 @@ function WorkflowDetail({ flow }: { flow: (typeof workflows)[number] }) {
         </button>
       </div>
       <div className="workflow-prompts">
-        <h3>在 Agent 中使用</h3>
+        <h3>复制到你的编程助手</h3>
         <p className="workflow-agent-hint">{flow.agentHint}</p>
         <blockquote>{flow.prompt}</blockquote>
         <CopyPrompt text={flow.prompt} kind="secondary" />
@@ -104,6 +104,13 @@ export function ProjectHome() {
           </div>
         </div>
       </header>
+      <button
+        type="button"
+        className="compact-ask link"
+        onClick={() => document.querySelector<HTMLTextAreaElement>('.home-question textarea')?.focus()}
+      >
+        问项目助手
+      </button>
       <h2 className="home-quick-title">快速开始</h2>
       <div className="home-workflows">
         <div className="workflow-tabs" role="tablist" aria-label="快速开始">

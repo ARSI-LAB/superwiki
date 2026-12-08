@@ -7,7 +7,6 @@ import { defaultModel, defaultEffort } from '../../codex.mjs';
 import { evaluationScope } from '../../evaluator-plugin/accounting.mjs';
 import { findingLimitPolicy, scoringProtocol } from '../../evaluator-plugin/benchmark.mjs';
 import { readReviewInput } from '../../evaluator-plugin/review-input.mjs';
-import { reviewProtocol } from '../../review-layout.mjs';
 import {
   loadCases,
   readSkill,
@@ -20,15 +19,14 @@ const patchPath = fileURLToPath(
   new URL('../../evaluator-plugin/patch.yaml', import.meta.url),
 );
 const properties = Object.fromEntries(
-  ['manifestPath', 'repositoryPath', 'reviewContextPath', 'systemPromptPath', 'cacheDirectory'].map(
+  ['manifestPath', 'repositoryPath', 'reviewContextPath', 'cacheDirectory'].map(
     (k) => [k, { type: 'string', minLength: 1 }],
   ),
 );
 const configSchema = {
   type: 'object',
   properties,
-  required: ['manifestPath', 'repositoryPath'],
-  oneOf: [{required:['reviewContextPath']}, {required:['systemPromptPath']}],
+  required: ['manifestPath', 'repositoryPath', 'reviewContextPath'],
   additionalProperties: false,
 };
 async function identity() {
@@ -80,7 +78,6 @@ async function executeSdk(config, ctx, ids, skillDirectory) {
           chargeTracked: true,
           repositoryPath: config.repositoryPath,
           reviewContextPath: config.reviewContextPath,
-          systemPromptPath: config.systemPromptPath,
           skillDirectory,
         },
       },
@@ -123,7 +120,6 @@ async function create(config) {
           'Exactly the three configured replay PRs must be evaluated',
         );
       const review = await readReviewInput(config);
-      const useSkill = review.protocol === reviewProtocol;
       const execution = {
         scoringProtocol,
         findingLimitPolicy,
@@ -134,7 +130,7 @@ async function create(config) {
       };
       const conditions = {
         ...execution, cohortDigest: cohort.digest, reviewProtocol: review.protocol,
-        ...(useSkill ? {reviewContextDigest: sha256(review.raw)} : {promptDigest: sha256(review.raw)}),
+        reviewContextDigest: sha256(review.raw),
       };
       const comparisonKey = sha256(JSON.stringify(conditions));
       return ctx.withInstance(
@@ -148,11 +144,11 @@ async function create(config) {
             // Freeze inputs under this private call directory before the SDK initializes.
             await mkdir(ctx.directory, { recursive: true });
             const manifestPath = join(ctx.directory, 'held-out.json');
-            const frozen = join(ctx.directory, useSkill ? 'review-context.json' : 'review-prompt.md');
+            const frozen = join(ctx.directory, 'review-context.json');
             await writeFile(manifestPath, cohort.raw, { mode: 0o600 });
             await writeFile(frozen, review.raw, { mode: 0o600 });
             return executeSdk(
-              { ...config, manifestPath, [useSkill ? 'reviewContextPath' : 'systemPromptPath']: frozen },
+              { ...config, manifestPath, reviewContextPath: frozen },
               ctx,
               missingIds,
               instance.directory,

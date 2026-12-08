@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile, cp, rename, utimes } from 'node:fs/promises';
+import path from 'node:path';
+import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
+
+test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，深色窗口可放大阅读', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const skill = path.join(f.project, '.agents/skills/superwiki/SKILL.md');
+  const original = await readFile(skill, 'utf8'),
+    custom = original + '\n我的本地附注\n';
+  await writeFile(skill, custom);
+  const drafts = path.join(f.project, '.superwiki/projects/example/team-wiki/storefront/drafts');
+  await writeFile(path.join(drafts, 'bad.md'), Buffer.from([0xff, 0xfe, 65, 0]));
+  await writeFile(path.join(drafts, '中文.md'), '# 中文');
+  await writeFile(path.join(drafts, 'older.md'), '# 更早的草稿');
+  await utimes(path.join(drafts, 'older.md'), new Date(0), new Date(0));
+  await writeFile(path.join(drafts, 'newer.md'), '# 最近的草稿');
+  const { page, app } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('项目设置').click();
+  await button('更新 Skill').waitFor();
+  await page.getByText('已保留 1 个本地修改的文件 · 查看差异').click();
+  await page.getByText('SKILL.md', { exact: true }).click();
+  await page
+    .locator('.wiki-diff')
+    .filter({ hasText: /我的本地附注/ })
+    .waitFor();
+  const before = await page.evaluate(() => window.superwiki.projectSkillStatus());
+  await button('更新 Skill').click();
+  await page.getByText('已安装', { exact: true }).waitFor();
+  assert.equal(await button('更新 Skill').count(), 0);
+  assert.equal(await readFile(skill, 'utf8'), original);
+  assert.equal(
+    await readFile(
+      path.join(f.project, '.superwiki/state/skill-backups', before.comparisons[0].hash, 'SKILL.md'),
+      'utf8',
+    ),
+    custom,
+  );
+  await button('待分享').click();
+  await page.getByText(/bad.md.*UTF-8/).waitFor();
+  await page.getByText(/中文.md.*命名/).waitFor();
+  await page.locator('[data-act="draft"][aria-current=true]').filter({ hasText: '最近的草稿' }).waitFor();
+  await page.getByLabel('搜索草稿').fill('更早');
+  assert.equal(await page.locator('[data-act="draft"]').count(), 1);
+  await page.locator('[data-act="draft"]').click();
+  await button('编辑草稿').click();
+  await page.getByLabel('草稿正文').fill('# 可继续编辑');
+  await page.locator('#save-status[data-saved=true]').waitFor();
+  await button('知识库').click();
+  for (const section of ['rule', 'workflow', 'memory', 'skill']) {
+    const file = section + '/index.md';
+    await page.getByRole('searchbox', { name: '搜索团队知识' }).fill(file);
+    await page.locator('[data-act=article][data-value="' + file + '"]').click();
+    await page.getByText('这个栏目还没有团队条目。').waitFor();
+    await button('贡献第一份经验').waitFor();
+    await button('编辑知识库').waitFor();
+  }
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 520));
+  const zoomKey = (keyCode) =>
+    app.evaluate(({ BrowserWindow }, key) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.focus();
+      for (const type of ['keyDown', 'keyUp'])
+        win.webContents.sendInputEvent({
+          type,
+          keyCode: key,
+          modifiers: [process.platform === 'darwin' ? 'meta' : 'control'],
+        });
+    }, keyCode);
+  const zoom = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+  const initialZoom = await zoom();
+  await zoomKey('=');
+  for (let i = 0; i < 30 && (await zoom()) <= initialZoom; i++)
+    await new Promise((done) => setTimeout(done, 50));
+  assert.ok((await zoom()) > initialZoom, '原生快捷键应放大页面');
+  await button('编辑知识库').scrollIntoViewIfNeeded();
+  await button('编辑知识库').click();
+  await page.locator('.ide').waitFor();
+  await zoomKey('0');
+  assert.equal(await zoom(), 1);
+});
+
+test('目录搬迁时可取消移除并重新定位到原来的绑定', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const old = path.join(f.temp, 'old'),
+    moved = path.join(f.temp, 'moved');
+  await cp(f.project, old, { recursive: true });
+  await rename(old, moved);
+  const configFile = path.join(f.data, 'project-workspaces.json');
+  const settings = JSON.parse(await readFile(configFile, 'utf8'));
+  settings.teams[0].dirs.push(old);
+  await writeFile(configFile, JSON.stringify(settings));
+  const { page, app } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('button', { name: /^切换项目/ }).click();
+  await page.getByTitle(old, { exact: true }).click();
+  await button('从工作台移除该记录').click();
+  const modal = page.getByRole('dialog', { name: '从工作台移除此项目？' });
+  await modal.getByText(old, { exact: true }).waitFor();
+  await modal.getByRole('button', { name: '取消' }).click();
+  if (!(await button('重新选择代码文件夹').isVisible()))
+    await page.getByRole('button', { name: /^切换项目/ }).click();
+  assert.ok((await page.evaluate(() => window.superwiki.home())).teams[0].dirs.includes(old));
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, moved);
+  await Promise.all([page.waitForEvent('load'), button('重新选择代码文件夹').click()]);
+  await page.waitForFunction(async (dir) => (await window.superwiki.home()).project?.dir === dir, moved);
+  const home = await page.evaluate(() => window.superwiki.home());
+  assert.deepEqual(home.teams[0].dirs, [f.project, moved]);
+});
+
+test('个人历史和团队历史保留项目范围，按编号可打开更早的问题', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const host = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
+  host.issues = Array.from({ length: 101 }, (_, i) => ({
+    number: 101 - i,
+    title: '历史项目问题 ' + (101 - i),
+    body: '来源项目的历史',
+    state: 'CLOSED',
+    author: { login: 'demo' },
+    labels: [{ name: 'bounty' }, { name: 'project:storefront' }],
+    assignees: [],
+    comments: [],
+    updatedAt: new Date(1e12 - i * 1000).toISOString(),
+    url: 'https://github.com/' + f.repo + '/issues/' + (101 - i),
+  }));
+  host.issues.push({
+    ...host.issues[0],
+    number: 200,
+    title: '其他项目问题',
+    labels: [{ name: 'bounty' }, { name: 'project:other' }],
+  });
+  await writeFile(f.env.GH_STATE, JSON.stringify(host));
+  const { page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('团队问答').click();
+  const history = button('在 GitHub 查看列表');
+  await history.waitFor();
+  assert.match(decodeURIComponent(await history.getAttribute('data-value')), /label:project:storefront/);
+  await button('我发起的').click();
+  await page.getByRole('searchbox', { name: '搜索团队问题' }).fill('#1');
+  await page.waitForFunction(() =>
+    decodeURIComponent(
+      document.querySelector('button[data-value*="issues?q="]')?.dataset.value ?? '',
+    ).includes('author:@me'),
+  );
+  assert.equal(await page.getByText('其他项目问题', { exact: true }).count(), 0);
+  await button('按编号打开团队问题').click();
+  await page.getByRole('dialog', { name: '历史项目问题 1', exact: true }).waitFor();
+});

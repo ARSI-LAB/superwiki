@@ -153,10 +153,6 @@ async function recoverOrCreate(
           title,
           '--body',
           body,
-          '--label',
-          'superwiki-submission',
-          '--label',
-          'project:' + v.projectId,
         ])
       ).trim();
       const number = Number(/\/pull\/(\d+)\/?$/.exec(url)?.[1]);
@@ -221,7 +217,7 @@ export async function publish(
     if (!receipt.pr) throw new Error('预览时没有确认分享账号，请重新预览分享目录。');
     if (receipt.pr.login.toLowerCase() !== login.toLowerCase())
       throw new Error('当前 GitHub 账号与预览目录不符，请重新预览。');
-    if (path.inboxLogin && login.toLowerCase() !== path.inboxLogin)
+    if (path.draftLogin && login.toLowerCase() !== path.draftLogin)
       throw new Error('请使用此个人目录对应的 GitHub 账号分享。');
     if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase()))
       throw new Error('请使用最初发布草稿的 GitHub 账号续办。');
@@ -230,6 +226,7 @@ export async function publish(
     await writeJson(intentFile, { repo: project.repo, login, branch });
     const pr = await recoverOrCreate(selection, branch, login, progress);
     const result = {
+      login,
       repo: v.repo,
       id: v.id,
       hash: v.hash,

@@ -1,11 +1,8 @@
 import { draftTools } from '../../packages/curator/dist/project-tools.js';
 import { callAgentTool } from './fixtures/agent-tools.mjs';
-import { postWebhook } from './fixtures/webhook-client.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { createServer } from 'node:net';
 import {
   appendFile,
   mkdtemp,
@@ -48,56 +45,15 @@ test('整理时间使用本地日历，周末也按每天指定时间触发', ()
   assert.equal(next.getDate(), 28);
   assert.equal(reviewSlot({ ...memberDefaults, reviewEnabled: false }, now), undefined);
   assert.throws(() => optionsFor(memberDefaults, { time: '24:10' }));
-  assert.throws(() => optionsFor(memberDefaults, { bountyMode: 'webhook', secret: '' }));
 });
 
-test('个人自动化读取旧版频率并保留关闭的任务', async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), 'superwiki-legacy-'));
+test('无效的个人自动化配置恢复为关闭状态', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'superwiki-config-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const config = path.join(root, 'config.json');
-  const old = {
-    enabled: false,
-    login: 'demo',
-    enabledAt: '2026-11-28T00:00:00Z',
-    reviewEnabled: true,
-    bountyEnabled: true,
-    frequency: 'weekdays',
-    time: '17:45',
-    bountyMode: 'poll',
-    pollMinutes: 15,
-    port: 8788,
-  };
-  await writeFile(config, JSON.stringify(old));
-  assert.deepEqual(await configAt({ config }), {
-    ...memberDefaults,
-    ...old,
-    autoShare: false,
-    sensitiveCheck: true,
-    frequency: 'daily',
-    reviewMinutes: 30,
-    bountyTime: '18:00',
-    bountyEnabledAt: undefined,
-    lastEnabledAt: undefined,
-  });
-  const beforeSwitches = { ...old };
-  delete beforeSwitches.reviewEnabled;
-  delete beforeSwitches.bountyEnabled;
-  await writeFile(config, JSON.stringify(beforeSwitches));
-  const defaults = await configAt({ config });
-  assert.equal(defaults.reviewEnabled, true);
-  assert.equal(defaults.bountyEnabled, true);
-  assert.equal(defaults.enabled, false);
-  await writeFile(config, JSON.stringify({ ...beforeSwitches, frequency: 'manual', bountyMode: 'off' }));
-  const migrated = await configAt({ config });
-  assert.equal(migrated.reviewEnabled, false);
-  assert.equal(migrated.bountyEnabled, false);
-  await writeFile(
-    config,
-    JSON.stringify({ ...old, enabled: true, reviewEnabled: false, bountyEnabled: false, syncEnabled: true }),
-  );
-  const retired = await configAt({ config });
-  assert.equal(retired.enabled, false);
-  assert.ok(!('syncEnabled' in retired));
+  await writeFile(config, JSON.stringify({ ...memberDefaults, enabled: true, frequency: 'unknown' }));
+  const result = await configAt({ config, project: { memberLogin: 'demo' } });
+  assert.deepEqual(result, { ...memberDefaults, enabled: false, login: 'demo', enabledAt: result.enabledAt });
 });
 
 test('分钟间隔从开启时间起算，跳过休眠期间错过的重复触发', () => {
@@ -118,7 +74,7 @@ test('分钟间隔从开启时间起算，跳过休眠期间错过的重复触�
   assert.equal(reviewSlot(interval, afterSleep), new Date(now.getTime() + 28 * 60_000).toISOString());
 });
 
-test('后台助手整理、分享预览、轮询和签名事件、版本检查及确认回复', { timeout: 100_000 }, async (t) => {
+test('后台助手整理、分享预览、定时和手动检查、版本检查及确认回复', { timeout: 100_000 }, async (t) => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'superwiki-assistant-')));
   const project = path.join(temp, 'project');
   const bin = path.join(temp, 'bin');
@@ -139,7 +95,6 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_ALLOW_PROTOCOL: 'file',
     CALLS: path.join(temp, 'calls'),
-    SUPERWIKI_MEMBER_WEBHOOK_SECRET: 'local-test-secret',
   };
   const run = (cmd, args) => exec(cmd, args, { env, cwd: project });
   const call = async (...args) => JSON.parse((await run(process.execPath, [cli, ...args, '--json'])).stdout);
@@ -156,6 +111,12 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     } while (Date.now() < end);
     assert.fail('助手状态 ' + JSON.stringify(state));
   };
+  async function scan() {
+    const before = (await status()).progress.lastScan;
+    await call('assistant', 'scan');
+    // 回复可在扫描中途出现；lastScan 在工作器完成整轮扫描后才更新。
+    return until((s) => !s.taskBusy.scan && s.progress.lastScan > (before ?? ''));
+  }
   await Promise.all([mkdir(project), mkdir(bin)]);
   t.after(async () => {
     await call('assistant', 'disable').catch(() => {});
@@ -181,6 +142,7 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     if(bounty) {
       const {detail}=JSON.parse(prompt.trim().split('\\n').at(-1));
       if (detail.comments.at(-1)?.body==='已经解决') {}
+      else if(detail.comments.at(-1)?.body==='需要现场验证') await call('request_human',{reason:'请在 Windows 现场补充日志。'});
       else if(detail.comments.some(c=>c.body==='请自动回复')) await call('send_reply',{body:'已核实当前版本。'});
       else await call('prepare_reply',{body:'回放检查通过，请核对版本。'});
     }
@@ -258,7 +220,7 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   await wait(1100);
   assert.equal((await status()).progress.lastScan, caughtUp.progress.lastScan);
   await call('assistant', 'configure', '--bounty-mode', 'poll', '--poll-minutes', '60');
-  const polled = await until((s) => s.replies.length === 1);
+  const polled = await until((s) => !s.taskBusy.scan && s.progress.lastScan > caughtUp.progress.lastScan);
   assert.deepEqual(polled.workers, { review: false, scan: true });
   const first = polled.replies[0];
   assert.equal(polled.progress.scanManualAt, undefined);
@@ -273,57 +235,22 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   const originalReview = await workerToken('review');
   await call('assistant', 'configure', '--bounty-enabled', 'off');
   assert.equal(await workerToken('review'), originalReview);
-  await call('assistant', 'scan');
-  await until((s) => s.progress.scanManualAt && !s.taskBusy.scan);
+  const manualScan = await scan();
+  assert.ok(manualScan.progress.scanManualAt);
+  const manualHistory = manualScan.runs.find((run) => run.task === 'scan');
+  assert.equal(manualHistory.status, 'completed');
+  assert.equal(manualHistory.manual, true);
+  assert.ok(
+    manualHistory.discussions.some((item) => item.kind === 'Issue' && item.url.endsWith('/issues/7')),
+  );
   assert.equal((await status()).progress.reviewManualAt, undefined);
   assert.deepEqual((await status()).workers, { review: true, scan: false });
-  const listener = createServer();
-  await new Promise((ok, fail) => listener.once('error', fail).listen(0, '127.0.0.1', ok));
-  const port = listener.address().port;
-  await assert.rejects(
-    call(
-      'assistant',
-      'configure',
-      '--bounty-enabled',
-      'on',
-      '--bounty-mode',
-      'webhook',
-      '--port',
-      String(port),
-    ),
-    /EADDRINUSE/,
-  );
+  await call('assistant', 'configure', '--bounty-enabled', 'on');
   assert.equal(await workerToken('review'), originalReview);
-  assert.equal((await status()).config.bountyEnabled, false);
-  await new Promise((ok) => listener.close(ok));
-  await call(
-    'assistant',
-    'configure',
-    '--bounty-enabled',
-    'on',
-    '--bounty-mode',
-    'webhook',
-    '--port',
-    String(port),
-  );
-  assert.equal(await workerToken('review'), originalReview);
-  const webhookToken = await workerToken('scan');
+  await until((s) => !s.taskBusy.scan && s.progress.lastScan > manualScan.progress.lastScan);
+  const scanToken = await workerToken('scan');
   await call('assistant', 'configure', '--review-enabled', 'off');
-  assert.equal(await workerToken('scan'), webhookToken);
-  assert.deepEqual((await status()).workers, { review: false, scan: true });
-  const delivery = (secret, name = repo) => {
-    const body = JSON.stringify({ repository: { full_name: name }, issue: { number: 7 } });
-    return postWebhook(
-      port,
-      {
-        'x-github-event': 'issue_comment',
-        'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'),
-      },
-      body,
-    );
-  };
-  assert.equal(await delivery('wrong'), 401);
-  assert.equal(await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET, 'other/wiki'), 404);
+  assert.equal(await workerToken('scan'), scanToken);
   const state = await store();
   state.issues[0].comments.push({ author: { login: 'alice' }, body: '补充：请验证当前版本' });
   await save(state);
@@ -332,9 +259,10 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   const reply = (version) =>
     call('assistant', 'reply', '--issue', '7', '--revision', version, '--body-file', bodyFile);
   await assert.rejects(reply(first.version), /讨论已变化|重新预览/);
-  assert.equal(await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET), 202);
-  const second = (await until((s) => s.replies[0]?.version !== first.version && s.replies.length)).replies[0];
-  assert.equal(await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET), 202);
+  const [second] = (await scan()).replies;
+  assert.ok(second);
+  assert.notEqual(second.version, first.version);
+  await scan();
   const beforeReply = await store();
   await save({ ...beforeReply, login: 'another-account' });
   await assert.rejects(reply(second.version), /账号/);
@@ -348,7 +276,6 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   assert.equal((await status()).config.enabled, false);
   assert.deepEqual((await status()).workers, { review: false, scan: false });
   await assert.rejects(call('assistant', 'enable'), /至少一项任务/);
-  await assert.rejects(delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET));
   await call('assistant', 'disable');
   assert.equal((await status()).running, false);
   assert.equal((await store()).issues[0].comments.length, 2);
@@ -358,6 +285,8 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   await save({ ...stored, login: 'other-account' });
   await call('assistant', 'scan');
   const failedScan = await until((s) => !s.taskBusy.scan && /账号/.test(s.progress.errors.scan));
+  assert.equal(failedScan.runs[0].status, 'failed');
+  assert.match(failedScan.runs[0].message, /账号/);
   assert.ok(failedScan.progress.scanManualAt > beforeOnce.progress.scanManualAt);
   assert.equal(failedScan.progress.lastScan, beforeOnce.progress.lastScan);
   assert.equal(failedScan.progress.reviewManualAt, beforeOnce.progress.reviewManualAt);
@@ -427,6 +356,11 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
     autoProgress.autoScanStartedAt,
   );
   assert.equal(Object.keys((await store()).pulls).length, 2);
+  const sharedRun = (await status()).runs[0];
+  assert.equal(sharedRun.discussions.length, 2);
+  assert.ok(
+    sharedRun.discussions.every((item) => item.kind === 'PR' && item.url.endsWith('/pull/' + item.number)),
+  );
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   await call('assistant', 'configure', '--sensitive-check', 'off');
   await call('assistant', 'review');
@@ -455,13 +389,16 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   });
   assert.equal(await readFile(newDraft.file, 'utf8'), '# 成员补充，再次验证通过');
 
-  async function scan() {
-    const before = (await status()).progress.scanManualAt;
-    await call('assistant', 'scan');
-    const done = await until((s) => !s.taskBusy.scan && s.progress.scanManualAt !== before);
-    assert.ok(!done.progress.errors.scan, done.progress.errors.scan);
-  }
-  await call('assistant', 'configure', '--auto-reply', 'on');
+  await call(
+    'assistant',
+    'enable',
+    '--bounty-enabled',
+    'on',
+    '--bounty-mode',
+    'daily',
+    '--bounty-time',
+    '23:59',
+  );
   const followup = await store();
   followup.issues[0].comments.push(
     { author: { login: 'demo' }, body: '收到，明天验证' },
@@ -473,7 +410,17 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   assert.match(replied.at(-1).body, /已核实当前版本。/);
   await scan();
   assert.equal((await store()).issues[0].comments.length, replied.length);
+  const handoff = await store();
+  handoff.issues[0].comments.push({ author: { login: 'alice' }, body: '需要现场验证' });
+  await save(handoff);
+  await scan();
+  const held = (await store()).issues[0];
+  assert.ok(held.labels.some((l) => l.name === 'needs-human'));
+  assert.match(held.comments.at(-1).body, /Windows 现场/);
+  await scan();
+  assert.equal((await store()).issues[0].comments.length, held.comments.length);
   const resolved = await store();
+  resolved.issues[0].labels = resolved.issues[0].labels.filter((l) => l.name !== 'needs-human');
   resolved.issues[0].comments.push({ author: { login: 'alice' }, body: '已经解决' });
   await save(resolved);
   await scan();

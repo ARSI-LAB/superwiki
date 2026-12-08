@@ -18,7 +18,7 @@ export const officialInstallGuide = 'https://github.com/FangchengDou/superwiki#�
 
 export function desktopPrompt(cliPrompt: string) {
   return `${cliPrompt}
-Windows 和 macOS 请从上述安装指南取得与团队 Wiki 配套的桌面客户端，接入后在「本地代码目录」选择同一目录。WSL 2 请按 SuperWiki 源码仓库 docs/development.md 的说明通过 WSLg 启动桌面端，并在同一发行版中打开项目。`;
+Windows 和 macOS 请从上述安装指南取得与团队 Wiki 配套的桌面客户端，接入后在「选择本地项目仓库」这一步选择同一个 Git 仓库。WSL 2 请按 SuperWiki 源码仓库 docs/development.md 的说明通过 WSLg 启动桌面端，并在同一发行版中打开项目。`;
 }
 
 export function onboardingOptions(cliPrompt: string) {

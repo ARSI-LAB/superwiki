@@ -1,3 +1,4 @@
+import type { draftListing, recentProjectSessions, summarizeProjectSession } from '@superwiki/collector';
 import type * as core from '@superwiki/core';
 import type {
   configureMember,
@@ -11,6 +12,14 @@ import type {
 } from '@superwiki/curator';
 
 export type PublishedPreview = Awaited<ReturnType<typeof core.preview>>;
+export interface DraftFileDiff {
+  path: string;
+  status: '新增' | '修改' | '删除';
+  patch: string;
+  reason?: string;
+  localBefore?: string;
+  mode?: string;
+}
 export interface ShareStatus {
   token: string;
   file: string;
@@ -27,16 +36,15 @@ export const activityRefreshMs = 60_000;
 export interface ProjectSelection {
   projectId: string;
   repo: string;
-  dir: string | null;
+  dir: string;
 }
 export interface Workspace {
-  pendingSetup?: { repo: string; projectId?: string; dir: string | null };
   wikis: string[];
   unavailableProject?: { dir: string; repo: string; projectId: string; title: string };
   parentLabels: Record<string, string>;
   teams: { repo: string; projectId: string; title: string; dirs: string[] }[];
-  project: { dir: string; repo: string; projectId: string; personal?: boolean } | null;
-  team: { repo: string; projectId: string; title: string; prompt?: string } | null;
+  project: { dir: string; repo: string; projectId: string } | null;
+  team: { repo: string; projectId: string; title: string } | null;
 }
 export interface ToolDiagnostic {
   tool: 'git' | 'gh' | 'codex';
@@ -86,6 +94,7 @@ export interface DesktopApi {
   revealDesktopUpdate(): Promise<void>;
   installDesktopUpdate(): Promise<void>;
   diagnostics(): Promise<ToolDiagnostic[]>;
+  stopAgentTurn(id: string): Promise<void>;
   agentTurn(
     turnId: string,
     question: string,
@@ -94,37 +103,37 @@ export interface DesktopApi {
   home(): Promise<Workspace>;
   login(): Promise<string>;
   chooseDirectory(): Promise<string | null>;
-  create(
-    owner: string,
-    name: string,
-    visibility: 'private' | 'public',
-    dir?: string,
-  ): Promise<{ repo: string }>;
-  initialize(repo: string, dir?: string): Promise<{ repo: string }>;
+  create(owner: string, name: string, visibility: 'private' | 'public'): Promise<{ repo: string }>;
+  initialize(repo: string): Promise<{ repo: string }>;
   inspectWikiRepository(repo: string): ReturnType<typeof core.inspectWikiRepository>;
-  manageWiki(repo: string, projectId: string): Promise<void>;
-  addWikiProject(repo: string, title: string, dir?: string): ReturnType<typeof core.addWikiProject>;
-  join(
-    projectDir: string,
-    repo: string,
-    projectId: string,
-    keepLocalSkill?: boolean,
-  ): ReturnType<typeof core.join>;
+  addWikiProject(repo: string, title: string): ReturnType<typeof core.addWikiProject>;
+  join(projectDir: string, repo: string, projectId: string): ReturnType<typeof core.join>;
+  projectSkillStatus(): ReturnType<typeof core.projectSkillStatus>;
+  installProjectSkill(
+    replacements?: { name: string; hash: string }[],
+  ): ReturnType<typeof core.installProjectSkill>;
   inspectDirectory(dir: string): ReturnType<typeof core.inspectDirectory>;
-  openDirectory(dir: string, repo: string, projectId: string): Promise<void>;
+  openDirectory(dir: string, repo: string, projectId: string, previousDir?: string): Promise<void>;
   switchProject(selection: ProjectSelection): Promise<void>;
   removeProject(selection?: ProjectSelection): Promise<void>;
   project(): Promise<ProjectInfo>;
+  draftImportChoices(): ReturnType<typeof core.draftImportChoices>;
+  previewDraftImport(name: string): ReturnType<typeof core.previewDraftImport>;
+  importDraft(name: string, hash: string): ReturnType<typeof core.importDraft>;
+  openArticleLink(url: string): Promise<void>;
+  draftListing(): ReturnType<typeof draftListing>;
   drafts(): ReturnType<typeof core.listDrafts>;
   createExampleDraft(): Promise<string>;
   publishAgentEdit(token: string): Promise<{ url: string }>;
   draft(file: string): ReturnType<typeof core.readDraft>;
   save(file: string, body: string, previous: string): Promise<void>;
   trashDraft(file: string, previous: string): Promise<void>;
-  preview(file: string): Promise<PublishedPreview & { token: string }>;
+  draftDiff(file: string): Promise<DraftFileDiff[]>;
+  preview(file: string): Promise<PublishedPreview & { token: string; diff: DraftFileDiff[] }>;
   startShare(token: string): Promise<void>;
   onShares(listener: (shares: ShareStatus[]) => void): () => void;
   dismissShare(token: string): Promise<void>;
+  snapshotImage(commit: string, path: string): Promise<string | null>;
   openKnowledgeFolder(): Promise<void>;
   sync(): ReturnType<typeof core.sync>;
   knowledge(query?: string): ReturnType<typeof core.listKnowledge>;
@@ -157,8 +166,8 @@ export interface DesktopApi {
     control: Parameters<typeof configureMember>[1],
     options: Partial<MemberOptions>,
   ): ReturnType<typeof memberStatus>;
-  listDreamSessions(): Promise<{ id: string; branch: string; updated: string }[]>;
-  dreamSessions(ids: string[]): Promise<number>;
+  recentSessions(limit?: number): ReturnType<typeof recentProjectSessions>;
+  summarizeSession(id: string): ReturnType<typeof summarizeProjectSession>;
   requestAssistant(task: Parameters<typeof requestMemberTask>[1]): Promise<void>;
   assistantReply(
     number: number,

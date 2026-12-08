@@ -131,9 +131,12 @@ async function* files(dir: string, recursive: boolean, signal?: AbortSignal): As
     else if (entry.isFile() && /\.jsonl(?:\.zst)?$/i.test(entry.name)) yield path;
   }
 }
+export function traceHome() {
+  return process.env.SUPERWIKI_CODEX_TRACE_HOME || process.env.CODEX_HOME || join(homedir(), '.codex');
+}
 export async function* codexFiles(signal?: AbortSignal) {
-  const home = process.env.SUPERWIKI_CODEX_TRACE_HOME || process.env.CODEX_HOME || join(homedir(), '.codex');
-  for (const folder of ['sessions', 'archived_sessions']) yield* files(join(home, folder), true, signal);
+  for (const folder of ['sessions', 'archived_sessions'])
+    yield* files(join(traceHome(), folder), true, signal);
 }
 
 async function history(file: SessionFile, signal?: AbortSignal) {

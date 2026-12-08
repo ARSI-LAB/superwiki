@@ -4,7 +4,6 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { withProjectSelection, findBinding, locked, writeJson } from '@superwiki/core';
 import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
-import { webhook } from './webhook.js';
 import { collectRecentSessions } from '@superwiki/collector';
 import { sharePending, scanBounties } from './member-tasks.js';
 import { dailySlot } from './config.js';
@@ -20,6 +19,8 @@ import {
   tasks,
   type MemberTask as Task,
   type MemberPaths,
+  type MemberRun,
+  type ReportMemberStep,
   type MemberConfig,
 } from './member-state.js';
 
@@ -73,33 +74,44 @@ async function runOwnedMember(
   process.once('SIGTERM', stopWorker);
   process.once('SIGINT', stopWorker);
   let bountyLease: WorkerLease | undefined;
-  let server: ReturnType<typeof webhook> | undefined;
   const persist = () => writeJson(worker.progress, progress);
+  const runs = (progress.runs ??= []);
+  for (const previous of runs) {
+    if (previous.status === 'running') previous.status = 'interrupted';
+  }
+  let run: MemberRun | undefined;
+  const report: ReportMemberStep = async (message, discussion) => {
+    if (!run) return;
+    run.message = progress.activity = message;
+    if (discussion) {
+      const existing = run.discussions.find((item) => item.url === discussion.url);
+      if (existing) Object.assign(existing, discussion);
+      else run.discussions.push(discussion);
+    }
+    await persist();
+  };
+  async function begin(manual: boolean, now: Date, message: string) {
+    run = {
+      task,
+      workerToken: lease.token,
+      manual,
+      startedAt: now.toISOString(),
+      status: 'running',
+      message,
+      discussions: [],
+    };
+    runs.unshift(run);
+    runs.splice(100);
+    await report(message);
+  }
   let saved = '';
-  let fullScan = config.bountyMode === 'poll' || config.bountyMode === 'webhook';
+  let fullScan = config.bountyMode === 'poll';
   let retryAt = 0;
-  const pending = new Set<number>();
   try {
     if (!once && task === 'scan') {
       bountyLease = await acquire(p.bountyLock);
       if (!bountyLease)
         throw Error('本机已有另一个检出在自动跟进分派给你的团队提问。请先关闭另一检出的「自动跟进提问」。');
-    }
-    if (!once && task === 'scan' && config.bountyMode === 'webhook') {
-      server = webhook(
-        p.project.repo,
-        config.secret!,
-        (kind, number) => {
-          if (kind === 'bounty') pending.add(number);
-        },
-        async (delivery) => {
-          progress.lastDelivery = delivery.at;
-        },
-      );
-      await new Promise<void>((ok, fail) => {
-        server!.once('error', fail);
-        server!.listen(config.port, '127.0.0.1', ok);
-      });
     }
     await writeJson(worker.ready, lease.token);
     while (!controller.signal.aborted) {
@@ -112,8 +124,7 @@ async function runOwnedMember(
           progress.nextRun = once ? undefined : reviewSlot(config, now, true);
           const due = slot && slot > (progress.autoScanStartedAt ?? '') && slot >= config.enabledAt;
           if (manual || (due && now.getTime() >= retryAt)) {
-            progress.activity = '正在整理项目经验';
-            await persist();
+            await begin(manual, now, '正在整理项目经验');
             await rm(requestFile, { force: true });
             await verifyBinding();
             const since = new Date(
@@ -128,8 +139,12 @@ async function runOwnedMember(
               : sessions.some((s) => s.status === 'empty')
                 ? '没有新的可分享经验'
                 : '会话资料无变化，已跳过整理';
-            const sharing = await sharePending(p, controller.signal);
-            if (sharing) progress.result += ' · ' + sharing;
+            const sharing = await sharePending(p, controller.signal, report);
+            if (sharing) progress.result += ' · ' + sharing.message;
+            if (run) {
+              run.message = progress.result;
+              if (sharing?.failed) run.status = 'partial';
+            }
             progress.lastRun = now.toISOString();
             if (!manual) progress.autoScanStartedAt = now.toISOString();
             progress.error = undefined;
@@ -141,25 +156,33 @@ async function runOwnedMember(
           const slot = config.bountyMode === 'daily' && dailySlot(config.bountyTime, now);
           const dailyDue =
             slot && slot >= (config.bountyEnabledAt ?? config.enabledAt) && slot > (progress.lastScan ?? '');
-          if (manual || ((fullScan || dailyDue || polling || pending.size) && now.getTime() >= retryAt)) {
-            const numbers = manual || fullScan || dailyDue || polling ? undefined : [...pending];
-            pending.clear();
-            progress.activity = '正在检查分派给我的团队提问';
-            await persist();
+          if (manual || ((fullScan || dailyDue || polling) && now.getTime() >= retryAt)) {
+            await begin(manual, now, '正在检查分派给我的团队提问');
             await rm(requestFile, { force: true });
             await verifyBinding();
-            await scanBounties(p, numbers, controller.signal);
+            const checked = await scanBounties(p, controller.signal, report);
+            if (run) run.message = checked ? '已检查 ' + checked + ' 个团队提问' : '没有分派给我的团队提问';
             progress.lastScan = now.toISOString();
             progress.error = undefined;
             fullScan = false;
           }
         }
       } catch (e) {
+        if (run && !controller.signal.aborted) {
+          run.status = 'failed';
+          run.message = String(e);
+        }
         if (!controller.signal.aborted) {
           progress.error = String(e);
           retryAt = Date.now() + (task === 'review' ? 5 : 1) * 60_000;
           if (task === 'scan' && config.bountyMode !== 'daily') fullScan = true;
         }
+      }
+      if (run) {
+        if (controller.signal.aborted) run.status = 'interrupted';
+        else if (run.status === 'running') run.status = 'completed';
+        run.finishedAt = new Date().toISOString();
+        run = undefined;
       }
       progress.activity = undefined;
       const data = digest(progress);
@@ -177,10 +200,6 @@ async function runOwnedMember(
     clearInterval(monitor);
     process.off('SIGTERM', stopWorker);
     process.off('SIGINT', stopWorker);
-    if (server?.listening) {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server!.close(() => resolve()));
-    }
     progress.activity = undefined;
     try {
       await persist();

@@ -11,7 +11,9 @@ import {
 } from '@superwiki/core';
 export { redact as redactExperienceText } from './privacy.js';
 export {
+  localDraftPreview,
   listDrafts,
+  draftListing,
   readDraft,
   saveDraft,
   trashDraft,
@@ -26,6 +28,18 @@ export { consolidateProject } from './personal-store.js';
 import { renderSession } from './render.js';
 import { codexFiles, readSessionFile, type SessionFile } from './sessions.js';
 import { SessionProjects, type SessionProject } from './session-project.js';
+
+export { recentProjectSessions } from './session-index.js';
+import { indexedRollout } from './session-index.js';
+
+export async function summarizeProjectSession(projectDir: string, id: string) {
+  const project = await binding(projectDir);
+  const file = await readSessionFile(await indexedRollout(id));
+  const route = await new SessionProjects(undefined, project).forProject(file.meta);
+  if (file.meta.threadId !== id || !route) throw Error('所选会话与当前项目不符，请重新打开列表。');
+  const ready = await prepare(route, file);
+  return (await complete([ready]))[0]!;
+}
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 interface Progress {

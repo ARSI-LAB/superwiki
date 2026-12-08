@@ -4,7 +4,8 @@ const [command, action, ...args] = process.argv.slice(2),
   file = process.env.GH_STATE,
   state = JSON.parse(readFileSync(file));
 const emit = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
-if (command === 'issue' && action === 'close') {
+if (command === 'label' && action === 'list') emit([{ name: 'needs-human' }]);
+else if (command === 'issue' && action === 'close') {
   state.issue.state = 'closed';
   emit('ok');
 } else if (command === 'pr' && action === 'list') {

@@ -3,8 +3,8 @@ import { local, readJson, type Project } from './local.js';
 
 export interface Submission {
   kind?: 'issue';
-  memberLogin?: string;
   repo: string;
+  login: string;
   id: string;
   number: number;
   url: string;
@@ -20,13 +20,13 @@ const files = {
   receipt: ['state/submissions', '.json'],
 } as const;
 
-// Personal inbox and project drafts can have the same ID; existing checkouts store them separately.
+// Separate account-scoped draft receipts from project-wide draft receipts.
 export function submissionStateFile(
   project: Project,
-  draft: { id: string; inboxLogin?: string },
+  draft: { id: string; draftLogin?: string },
   kind: keyof typeof files,
 ) {
-  const key = draft.inboxLogin ? 'inbox.' + draft.inboxLogin + '.' + draft.id : draft.id;
+  const key = draft.draftLogin ? 'member.' + draft.draftLogin + '.' + draft.id : draft.id;
   const [directory, suffix] = files[kind];
   return local(project, directory, key + suffix);
 }
@@ -40,12 +40,9 @@ export async function readSubmissions(p: Project): Promise<Submission[]> {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
   const records: Submission[] = [];
-  for (const name of names.filter((n) => /^(?:inbox\.[a-z\d-]+\.)?[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
+  for (const name of names.filter((n) => /^(?:member\.[a-z\d-]+\.)?[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
     const record = await readJson<Submission>(await local(p, 'state/submissions', name));
-    if (record?.repo === p.repo) {
-      if (record.kind === 'issue') record.memberLogin = /^inbox\.([a-z\d-]+)\./i.exec(name)?.[1];
-      records.push(record);
-    }
+    if (record?.repo === p.repo) records.push(record);
   }
   return records;
 }

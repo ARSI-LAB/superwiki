@@ -60,7 +60,7 @@ export function DesktopUpdater({ banner = false }: { banner?: boolean }) {
     );
   }
   return (
-    <section className="local-setting" aria-label="应用更新">
+    <section className="local-setting desktop-update" aria-label="应用更新">
       <header className="local-setting-header">
         <div className="local-setting-title">
           <h2>应用更新</h2>

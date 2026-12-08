@@ -57,6 +57,22 @@ export function createWorkbenchWindow() {
         if (waitingForSave && quitAfterSave) window?.close();
       });
     }
+    const contents = window.webContents;
+    contents.on('before-input-event', (event, key) => {
+      if (
+        key.type !== 'keyDown' ||
+        !(key.control || key.meta) ||
+        key.alt ||
+        !['+', '=', '-', '0'].includes(key.key)
+      )
+        return;
+      event.preventDefault();
+      contents.setZoomFactor(
+        key.key === '0'
+          ? 1
+          : Math.min(1.6, Math.max(0.8, contents.getZoomFactor() + (key.key === '-' ? -0.1 : 0.1))),
+      );
+    });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event, url) => {
       if (url !== pageUrl) event.preventDefault();

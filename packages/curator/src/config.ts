@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { readJson, storeJson } from './runtime-files.js';
 
-export type Mode = 'poll' | 'webhook';
+export type Mode = 'poll';
 export interface Schedule {
   mode: Mode | 'daily';
   time: string;
@@ -14,24 +14,19 @@ export interface Config {
   schedules?: Partial<Record<Task, Schedule>>;
   mode: Mode;
   intervalMinutes?: number;
-  port: number;
-  publicUrl: string;
-  secret: string;
 }
-export type PublicConfig = Omit<Config, 'secret'> & { hasSecret: boolean };
-
 export async function readConfig(file: string): Promise<Config> {
-  const saved = await readJson<Config & { reviewEntries?: unknown }>(file);
-  if (saved) {
-    // Drop the retired selection when the next configuration change is saved.
-    delete saved.reviewEntries;
-    return saved;
+  const saved = await readJson<Config>(file);
+  const schedules: Config['schedules'] = {};
+  for (const kind of kinds) {
+    const schedule = saved?.schedules?.[kind];
+    if (schedule) schedules[kind] = { ...schedule, mode: schedule.mode === 'daily' ? 'daily' : 'poll' };
   }
   return {
-    mode: process.env.SUPERWIKI_WEBHOOK_PORT ? 'webhook' : 'poll',
-    port: Number(process.env.SUPERWIKI_WEBHOOK_PORT ?? 8787),
-    publicUrl: '',
-    secret: process.env.SUPERWIKI_WEBHOOK_SECRET ?? '',
+    mode: 'poll',
+    intervalMinutes: saved?.intervalMinutes,
+    schedules,
+    reviewSkillViaFork: saved?.reviewSkillViaFork ?? false,
   };
 }
 
@@ -47,40 +42,9 @@ export function scheduleFor(
   );
 }
 
-export function publicConfig({
-  mode,
-  intervalMinutes,
-  port,
-  publicUrl,
-  secret,
-  schedules,
-  reviewSkillViaFork = false,
-}: Config): PublicConfig {
-  return {
-    mode,
-    schedules,
-    reviewSkillViaFork,
-    intervalMinutes,
-    port,
-    publicUrl,
-    hasSecret: Boolean(secret),
-  };
-}
-
-export function validateWebhook(config: Config) {
-  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535)
-    throw Error('监听端口须为 1 到 65535 的整数');
-  if (!config.secret.trim()) throw Error('请填写 GitHub Webhook 签名密钥');
-  if (config.publicUrl) {
-    const url = URL.parse(config.publicUrl);
-    if (url?.protocol !== 'https:' || url.username || url.password || url.hash)
-      throw Error('请填写有效的公网 HTTPS 回调地址');
-  }
-}
-
 export async function saveConfig(file: string, input: Config) {
   const current = await readConfig(file);
-  if (input.mode !== 'poll' && input.mode !== 'webhook') throw Error('触发方式无效');
+  if (input.mode !== 'poll') throw Error('触发方式无效');
   if (
     input.mode === 'poll' &&
     input.intervalMinutes !== undefined &&
@@ -93,8 +57,7 @@ export async function saveConfig(file: string, input: Config) {
       if (
         (key !== 'submission' && key !== 'bounty' && key !== 'reviewSkill' && key !== 'dreaming') ||
         !schedule ||
-        (key === 'dreaming' && schedule.mode === 'webhook') ||
-        !['daily', 'poll', 'webhook'].includes(schedule.mode) ||
+        !['daily', 'poll'].includes(schedule.mode) ||
         !/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.time) ||
         (schedule.intervalMinutes !== undefined &&
           (!Number.isInteger(schedule.intervalMinutes) ||
@@ -113,28 +76,10 @@ export async function saveConfig(file: string, input: Config) {
       if (typeof input.reviewSkillViaFork !== 'boolean') throw Error('检视 PR 提交方式无效');
       config.reviewSkillViaFork = input.reviewSkillViaFork;
     }
-    if (Object.values(input.schedules).some((schedule) => schedule.mode === 'webhook')) {
-      Object.assign(config, {
-        port: input.port,
-        publicUrl: input.publicUrl.trim(),
-        secret: input.secret || current.secret,
-      });
-      validateWebhook(config);
-    }
     await storeJson(file, config);
     return;
   }
-  const config =
-    input.mode === 'poll'
-      ? { ...current, mode: input.mode, intervalMinutes: input.intervalMinutes ?? current.intervalMinutes }
-      : {
-          ...current,
-          mode: input.mode,
-          port: input.port,
-          publicUrl: input.publicUrl.trim(),
-          secret: input.secret || current.secret,
-        };
-  if (config.mode === 'webhook') validateWebhook(config);
+  const config = { ...current, intervalMinutes: input.intervalMinutes ?? current.intervalMinutes };
   await storeJson(file, config);
 }
 

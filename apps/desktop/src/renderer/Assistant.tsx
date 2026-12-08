@@ -1,10 +1,11 @@
+import { SessionDraftPrompt } from './SessionDraftPrompt';
 import { startTransition, useEffect, useOptimistic, useState } from 'react';
 import { useLoaderData, useRevalidator, useRouteError } from 'react-router-dom';
 import { api, when, errorText, labels } from './model';
 import { Button, External, Heading, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
-import { TaskPanel, ScheduleFields, WebhookSettings } from './TaskPanel';
+import { TaskPanel, ScheduleFields } from './TaskPanel';
 import { useSettingsSave } from './useSettingsSave';
 
 type Snapshot = Awaited<ReturnType<typeof api.assistant>>;
@@ -53,8 +54,13 @@ function ReplyEditor({ reply, refresh }: { reply: Reply; refresh(): Promise<void
       <div className="assistant-reply-body">
         <External url={reply.url}>查看原讨论</External>
         <label>
-          回复预览
-          <textarea value={body} onChange={(e) => edit(e.target.value)} rows={8} />
+          回复内容
+          <textarea
+            id={`assistant-reply-${reply.number}`}
+            value={body}
+            onChange={(e) => edit(e.target.value)}
+            rows={8}
+          />
         </label>
         <div className="actions">
           <Button kind="primary" disabled={busy || !body.trim()} action={() => act('send')}>
@@ -75,13 +81,83 @@ function ReplyEditor({ reply, refresh }: { reply: Reply; refresh(): Promise<void
   );
 }
 
+const runStates = {
+  running: '运行中',
+  completed: '已完成',
+  failed: '失败',
+  interrupted: '已中断',
+  partial: '部分失败',
+};
+
+function runSummary(run: Snapshot['runs'][number]) {
+  if (run.task !== 'scan' || run.status !== 'completed') return run.message;
+  const counts = new Map<string, number>();
+  for (const { outcome } of run.discussions) {
+    if (outcome) counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+  }
+  if (run.discussions.length === 1 && run.discussions[0].outcome)
+    return `#${run.discussions[0].number} · ${run.discussions[0].outcome}`;
+  return Array.from(counts, ([outcome, count]) => `${outcome} ${count} 项`).join(' · ') || run.message;
+}
+
+function RunHistory({ runs, replies }: Pick<Snapshot, 'runs' | 'replies'>) {
+  const [limit, setLimit] = useState(8);
+  const { go } = useWorkbench();
+  return (
+    <section className="assistant-inbox" aria-labelledby="assistant-history-title">
+      <header>
+        <h2 id="assistant-history-title">任务运行历史</h2>
+      </header>
+      {!runs.length && <p>暂无任务运行历史。</p>}
+      {runs.slice(0, limit).map((run) => (
+        <details className="assistant-run" key={run.task + run.startedAt}>
+          <summary>
+            <strong>{run.task === 'review' ? '从 Agent 会话整理经验' : '回复团队提问'}</strong>
+            <span>{runStates[run.status]}</span>
+            <span className="assistant-run-result">{runSummary(run)}</span>
+          </summary>
+          <p>
+            {run.manual ? '手动启动' : '定时启动'} ·{' '}
+            <time dateTime={run.startedAt}>{when(run.startedAt)}</time>
+          </p>
+          {run.finishedAt && <p>结束时间　{when(run.finishedAt)}</p>}
+          {run.task === 'review' && run.status !== 'running' && (
+            <Button kind="link" action={() => go('/drafts')}>
+              查看待分享
+            </Button>
+          )}
+          {run.discussions.length > 0 && (
+            <ul>
+              {run.discussions.map((item) => (
+                <li key={item.url}>
+                  <External url={item.url} kind="link">
+                    {item.kind} #{item.number} {item.title}
+                  </External>{' '}
+                  {item.outcome}
+                  {item.kind === 'Issue' && replies.some((reply) => reply.url === item.url) && (
+                    <Button
+                      kind="link"
+                      action={() => document.getElementById(`assistant-reply-${item.number}`)?.focus()}
+                    >
+                      编辑当前待确认回复
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      ))}
+      {runs.length > limit && <Button action={() => setLimit(limit + 12)}>查看更多记录</Button>}
+    </section>
+  );
+}
+
 export function Assistant() {
   const initial = useLoaderData() as Snapshot;
   const [state, setState] = useState(initial);
   type Options = Parameters<typeof api.configureAssistant>[1];
-  const [webhookPending, setWebhookPending] = useState(false);
-  const [sessions, setSessions] = useState<Awaited<ReturnType<typeof api.listDreamSessions>> | null>(null);
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [showPrompt, setShowPrompt] = useState(false);
   const [loadError, setLoadError] = useState('');
   const { home, busy, run, go, report } = useWorkbench();
   const { saveSetting, saveError, saving } = useSettingsSave();
@@ -116,10 +192,10 @@ export function Assistant() {
     ...value,
     ...patch,
   }));
-  const bountyMode = webhookPending ? 'webhook' : selected.bountyMode;
+  const bountyMode = selected.bountyMode;
   const reviewOn = config.enabled && config.reviewEnabled;
   const bountyOn = config.enabled && config.bountyEnabled;
-  const canStart = !webhookPending && (config.reviewEnabled || config.bountyEnabled);
+  const canStart = config.reviewEnabled || config.bountyEnabled;
   const [toggleLabel, setToggleLabel] = useState('');
   const toggle = () =>
     run(async () => {
@@ -134,7 +210,7 @@ export function Assistant() {
     });
   const saveOptions = (options: Options) =>
     saveSetting(async () => setState(await api.configureAssistant(undefined, options)));
-  const changeOptions = (options: Omit<Options, 'secret'>) => {
+  const changeOptions = (options: Options) => {
     const saved = saveOptions(options);
     startTransition(async () => {
       selectOptions(options);
@@ -144,7 +220,7 @@ export function Assistant() {
   const toggleTask = (task: 'review' | 'scan', enabled: boolean) =>
     run(async () => {
       setState(await api.configureAssistant({ task, enabled }, {}));
-      report((enabled ? '已开启' : '已关闭') + (task === 'review' ? '自动整理经验' : '自动跟进提问'));
+      report((enabled ? '已开启' : '已关闭') + (task === 'review' ? '自动整理经验' : '自动回复分给我的问题'));
     });
   const task = (kind: Parameters<typeof api.requestAssistant>[0]) =>
     run(async () => {
@@ -166,7 +242,16 @@ export function Assistant() {
       <div className="assistant-header">
         <div>
           <h2>自动化设置</h2>
-          <p className="assistant-project">整理项目经验并跟进分派给你的提问。</p>
+          <div className="assistant-save-status">
+            <p className="assistant-project" style={{ visibility: saving ? 'hidden' : undefined }}>
+              {!config.enabled && !canStart
+                ? '打开下方任一自动化开关，即可启动对应任务。'
+                : '整理项目经验并跟进分派给你的提问。'}
+            </p>
+            <p className="assistant-project" role="status">
+              {saving && '正在保存设置…'}
+            </p>
+          </div>
           <p className="assistant-project">
             上次开启　
             {config.lastEnabledAt ? (
@@ -182,40 +267,26 @@ export function Assistant() {
           </Status>
           <Button
             pending={!!toggleLabel}
+            pendingLabel={toggleLabel || (config.enabled ? '正在停止…' : '正在启动…')}
             kind={config.enabled ? 'destructive' : 'primary'}
             disabled={busy || (!config.enabled && !canStart)}
             action={toggle}
           >
-            {toggleLabel || (config.enabled ? '关闭个人自动化' : '开启个人自动化')}
+            {config.enabled ? '关闭个人自动化' : '开启个人自动化'}
           </Button>
         </div>
-        <div className="assistant-feedback">
-          {saveError || loadError ? (
+        {(saveError || loadError) && (
+          <div className="assistant-feedback">
             <p role="alert" className="message error">
               {saveError || loadError}
             </p>
-          ) : (
-            <p className="assistant-notice" role="status">
-              {saving ? (
-                '正在保存设置…'
-              ) : progress.activity ? (
-                <>
-                  <Icon name="activity" />
-                  {progress.activity}
-                </>
-              ) : (
-                !config.enabled &&
-                !canStart &&
-                (webhookPending ? '请填写 Webhook 密钥。' : '打开下方任一自动化开关，即可启动对应任务。')
-              )}
-            </p>
-          )}
-        </div>
+          </div>
+        )}
       </div>
       <div className="assistant-task-grid">
         <TaskPanel
           id="review"
-          title="本地 Dreaming"
+          title="从 Agent 会话整理经验"
           icon="book"
           enabled={reviewOn}
           switchLabel="自动整理经验"
@@ -223,65 +294,17 @@ export function Assistant() {
           disabled={busy}
           lastManualAt={progress.reviewManualAt ?? null}
           error={progress.errors.review}
-          detail="从本项目新增或续写的 Codex 会话提取经验，草稿会出现在「待分享」。"
+          detail="开启后，按设定时间从本项目新增或续写的 Codex 会话中提取经验，生成的草稿可在「待分享」查看。"
           actions={
             <>
-              <Button
-                kind="secondary"
-                pending={state.taskBusy.review}
-                disabled={busy}
-                action={() =>
-                  run(async () => {
-                    setSessions(await api.listDreamSessions());
-                    setChosen([]);
-                  })
-                }
-              >
-                选择会话
-              </Button>
-              {sessions && (
-                <fieldset>
-                  <legend>选择本项目的 Codex 会话</legend>
-                  {sessions.length === 0 && <p>当前项目暂无可整理的会话。</p>}
-                  {sessions.map((s) => (
-                    <label key={s.id} style={{ display: 'block' }}>
-                      <input
-                        type="checkbox"
-                        checked={chosen.includes(s.id)}
-                        onChange={(e) =>
-                          setChosen(e.target.checked ? [...chosen, s.id] : chosen.filter((id) => id !== s.id))
-                        }
-                      />{' '}
-                      {when(s.updated)} · {s.branch} · {s.id}
-                    </label>
-                  ))}
-                  <Button
-                    disabled={busy || !chosen.length}
-                    action={() =>
-                      run(async () => {
-                        const count = await api.dreamSessions(chosen);
-                        setSessions(null);
-                        report('已整理 ' + chosen.length + ' 个会话，新增或更新 ' + count + ' 份草稿');
-                      })
-                    }
-                  >
-                    整理所选会话
-                  </Button>
-                  <Button disabled={busy} action={() => setSessions(null)}>
-                    取消
-                  </Button>
-                </fieldset>
-              )}
+              <Button action={() => setShowPrompt(true)}>整理单个会话</Button>
               <Button kind="link" action={() => go('/drafts')}>
-                预览草稿 PR
+                查看待分享草稿
               </Button>
             </>
           }
         >
           <ScheduleFields
-            label="整理触发方式"
-            intervalLabel="整理间隔（分钟）"
-            webhook={false}
             disabled={busy}
             mode={selected.frequency === 'interval' ? 'poll' : 'daily'}
             minutes={config.reviewMinutes || ''}
@@ -289,6 +312,8 @@ export function Assistant() {
             changeMode={(mode) => changeOptions({ frequency: mode === 'daily' ? 'daily' : 'interval' })}
             changeTime={(time) => saveOptions({ time })}
             changeMinutes={(value) => saveOptions({ reviewMinutes: Number(value) })}
+            runOnce={() => task('review')}
+            runPending={state.taskBusy.review}
           />
           <div className="assistant-auto-share">
             <label className="checkbox-choice">
@@ -299,11 +324,11 @@ export function Assistant() {
                 aria-describedby="auto-share-description"
                 onChange={(e) => changeOptions({ autoShare: e.target.checked })}
               />
-              <span>整理后自动分享草稿</span>
+              <span>整理后自动提交全部待分享内容</span>
             </label>
             <p id="auto-share-description">
-              手动或定时整理后，将全部待分享草稿和 Skill 提交到 {home.project?.repo} /{' '}
-              {home.project?.projectId}，包括已有草稿。
+              每次整理结束后，已有和本次新增的待分享草稿、Skill 都会提交到 {home.project?.repo} /{' '}
+              {home.project?.projectId}。
             </p>
             {selected.autoShare && (
               <label className="assistant-share-check">
@@ -328,72 +353,33 @@ export function Assistant() {
           title="回复团队提问"
           icon="bounty"
           enabled={bountyOn}
-          switchLabel="自动跟进提问"
+          switchLabel="自动回复分给我的问题"
           toggle={() => toggleTask('scan', !bountyOn)}
-          disabled={busy || (webhookPending && !bountyOn)}
+          disabled={busy}
           lastManualAt={progress.scanManualAt ?? null}
           error={progress.errors.scan}
-          detail="检查分派给你的团队提问，核对依据并准备回复。"
-          actions={
-            <Button
-              kind="secondary"
-              pending={state.taskBusy.scan}
-              disabled={busy || webhookPending}
-              action={() => task('scan')}
-            >
-              {state.taskBusy.scan ? '检查中…' : '立即检查'}
-            </Button>
-          }
+          detail="开启后，Agent 可以用你的账号在 GitHub 上直接回答分给你的问题，也可以向提问人追问。"
         >
-          <label className="checkbox-choice">
-            <input
-              type="checkbox"
-              checked={selected.autoReply}
-              disabled={busy}
-              onChange={(e) => changeOptions({ autoReply: e.target.checked })}
-            />
-            允许 Agent 直接回复分派给我的 Issue
-          </label>
           <ScheduleFields
-            label="提问触发方式"
             mode={bountyMode}
             disabled={busy}
             time={config.bountyTime}
             minutes={config.pollMinutes}
-            changeMode={(next) => {
-              const needsSecret = next === 'webhook' && !config.hasSecret;
-              setWebhookPending(needsSecret);
-              if (!needsSecret) changeOptions({ bountyMode: next });
-            }}
+            changeMode={(next) => changeOptions({ bountyMode: next })}
             changeTime={(bountyTime) => saveOptions({ bountyTime })}
             changeMinutes={(value) => saveOptions({ pollMinutes: Number(value) })}
-          >
-            <WebhookSettings
-              port={config.port}
-              hasSecret={config.hasSecret}
-              disabled={busy}
-              commit={async (patch) => {
-                const saved = await saveOptions({ bountyMode: 'webhook', ...patch });
-                if (saved) setWebhookPending(false);
-                return saved;
-              }}
-            />
-          </ScheduleFields>
-          {bountyMode === 'webhook' && (
-            <p>
-              将公网 HTTPS 回调转发至 <code>http://127.0.0.1:{config.port}/github</code>。在团队 Wiki 仓库
-              Webhooks 中选择 application/json、Issues 和 Issue comments，填写相同密钥。
-            </p>
-          )}
+            runOnce={() => task('scan')}
+            runPending={state.taskBusy.scan}
+          />
           {progress.lastScan && <p>上次检查　{when(progress.lastScan)}</p>}
           {progress.nextScan && <p>下次检查　{when(progress.nextScan)}</p>}
-          {config.bountyMode === 'webhook' && <p>最近收到签名事件　{when(progress.lastDelivery)}</p>}
         </TaskPanel>
       </div>
+      {showPrompt && <SessionDraftPrompt close={() => setShowPrompt(false)} />}
       <section className="assistant-inbox" aria-labelledby="assistant-inbox-title">
         <header>
           <h2 id="assistant-inbox-title">
-            待确认的提问回复 <span>{state.replies.length}</span>
+            待确认回复{state.replies.length > 0 && <span>{state.replies.length}</span>}
           </h2>
           <span className="assistant-target">
             <Icon name="git" />
@@ -405,15 +391,16 @@ export function Assistant() {
             <ReplyEditor key={reply.number + reply.version} reply={reply} refresh={refresh} />
           ))
         ) : (
-          <div className="assistant-inbox-empty">
-            <Icon name="drafts" />
-            <div>
-              <strong>暂无待确认的回复</strong>
-              <p>回复草稿生成后，你可以在这里预览、编辑，再发到原 Issue。</p>
-            </div>
-          </div>
+          <p className="assistant-empty-note">当前没有待确认的回复。</p>
         )}
       </section>
+      {progress.activity && (
+        <p className="assistant-notice" role="status">
+          <Icon name="activity" />
+          {progress.activity}
+        </p>
+      )}
+      <RunHistory runs={state.runs} replies={state.replies} />
     </div>
   );
 }

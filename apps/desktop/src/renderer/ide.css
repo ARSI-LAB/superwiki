@@ -430,6 +430,24 @@
   width: 13px;
   height: 13px;
 }
+.ide-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  border-radius: 4px;
+  color: var(--primary);
+}
+.ide-status button:hover {
+  background: var(--hover);
+}
+.ide-save-status {
+  min-inline-size: calc(6em + 18px);
+}
+.ide-save-status .share-spinner {
+  width: 13px;
+  height: 13px;
+}
 .ide-status div {
   flex: 1;
 }
@@ -461,7 +479,7 @@
   margin: 0;
   font-size: 21px;
 }
-.ide-review-body .wiki-diff {
+.wiki-diff {
   overflow: auto;
   padding: 8px 0;
   border: 1px solid var(--line);
@@ -471,27 +489,27 @@
     Consolas,
     monospace;
 }
-.ide-review-body .wiki-diff span {
+.wiki-diff span {
   display: block;
   padding: 0 9px;
   min-width: max-content;
   white-space: pre;
   height: 1.65em;
 }
-.ide-review-body .wiki-diff .added {
+.wiki-diff .added {
   background: var(--success-bg);
   color: var(--success);
 }
-.ide-review-body .wiki-diff .removed {
+.wiki-diff .removed {
   background: #fbecef;
   color: var(--danger);
 }
-.ide-review-body .wiki-diff .file-head {
+.wiki-diff .file-head {
   background: var(--canvas);
   color: var(--ink);
   font-weight: 600;
 }
-.ide-review-body .wiki-diff .hunk {
+.wiki-diff .hunk {
   color: var(--primary);
 }
 .ide-pr {
@@ -530,4 +548,19 @@
 .ide-resize:hover {
   background: var(--primary);
   outline: 0;
+}
+
+.draft-diff {
+  min-width: 0;
+  padding: 12px;
+}
+.draft-diff summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 6px 0;
+}
+
+.ide-tree button.file:focus-visible .ide-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

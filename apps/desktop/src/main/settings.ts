@@ -7,7 +7,6 @@ interface TeamSettings {
   title?: string;
   projectId: string;
   repo: string;
-  prompt?: string;
   dirs: string[];
   notified: string[];
 }
@@ -15,12 +14,10 @@ export interface Settings {
   version: 3;
   teams: TeamSettings[];
   active: ProjectSelection | null;
-  pendingSetup?: Workspace['pendingSetup'];
-  wikis: string[];
 }
 
 export function emptySettings(): Settings {
-  return { version: 3, teams: [], active: null, wikis: [] };
+  return { version: 3, teams: [], active: null };
 }
 function invalid(): never {
   throw Error('工作台配置格式无效。');
@@ -52,26 +49,25 @@ export function reviewScope(settings: Settings, repo: string, projectId: string)
     projectDir: dir ?? (team.dirs.length === 1 ? team.dirs[0] : undefined),
   };
 }
-function registeredTeam(settings: Settings, repo: string, projectId: string, dir: string | null) {
+function registeredTeam(settings: Settings, repo: string, projectId: string, dir: string) {
   const team = findTeam(settings, repo, projectId);
-  if (!team || (dir === null ? team.dirs.length > 0 : !team.dirs.includes(dir)))
-    throw Error('工作台中找不到这个项目。');
+  if (!team?.dirs.includes(dir)) throw Error('工作台中找不到这个项目。');
   return team;
 }
-export function select(settings: Settings, repo: string, projectId: string, dir: string | null): Settings {
+export function select(settings: Settings, repo: string, projectId: string, dir: string): Settings {
   const team = registeredTeam(settings, repo, projectId, dir);
-  return { ...settings, pendingSetup: undefined, active: { repo: team.repo, projectId, dir } };
+  return { ...settings, active: { repo: team.repo, projectId, dir } };
 }
 export function remember(
   settings: Settings,
   repo: string,
   projectId: string,
-  dir: string | null,
-  details: { prompt?: string; title?: string } = {},
+  dir: string,
+  details: { title?: string } = {},
 ): Settings {
   const existing = findTeam(settings, repo, projectId);
   const team = existing ?? { repo, projectId, dirs: [], notified: [] };
-  const dirs = dir && !team.dirs.includes(dir) ? [...team.dirs, dir] : team.dirs;
+  const dirs = !team.dirs.includes(dir) ? [...team.dirs, dir] : team.dirs;
   const next = { ...team, dirs, ...details };
   const teams = existing
     ? settings.teams.map((item) => (item === existing ? next : item))
@@ -79,16 +75,18 @@ export function remember(
   return select(
     {
       ...settings,
-      teams: teams.map((t) => (dir && t !== next ? { ...t, dirs: t.dirs.filter((d) => d !== dir) } : t)),
+      teams: teams
+        .map((t) => (t !== next ? { ...t, dirs: t.dirs.filter((d) => d !== dir) } : t))
+        .filter((t) => t.dirs.length),
     },
     repo,
     projectId,
-    dir ?? dirs[0] ?? null,
+    dir,
   );
 }
 function firstSelection(teams: TeamSettings[], preferredRepo?: string): ProjectSelection | null {
   const team = teams.find((team) => team.repo === preferredRepo) ?? teams[0];
-  return team ? { repo: team.repo, projectId: team.projectId, dir: team.dirs[0] ?? null } : null;
+  return team ? { repo: team.repo, projectId: team.projectId, dir: team.dirs[0]! } : null;
 }
 export function removeProject(settings: Settings, selection = settings.active): Settings {
   if (!selection) throw Error('请先选择项目。');
@@ -103,32 +101,20 @@ export function removeProject(settings: Settings, selection = settings.active): 
     settings.active?.repo === teamToRemove.repo &&
     settings.active.projectId === projectId &&
     settings.active.dir === dir;
-  const pending = settings.pendingSetup;
   return {
     ...settings,
     teams,
-    ...(pending?.repo === teamToRemove.repo && pending.projectId === projectId
-      ? { pendingSetup: undefined }
-      : {}),
     active: removingActive ? firstSelection(teams, teamToRemove.repo) : settings.active,
   };
 }
 function wikiNames(repos: string[]) {
   return [...new Map(repos.map((repo) => [repo.toLowerCase(), repo])).values()];
 }
-export function rememberWiki(settings: Settings, repo: string, dir: string | null): Settings {
-  return {
-    ...settings,
-    wikis: wikiNames([...settings.wikis, repo]),
-    ...(!settings.active && { pendingSetup: { repo, dir } }),
-  };
-}
 export function workspace(settings: Settings): Workspace {
   const active = settings.active;
   const team = active && findTeam(settings, active.repo, active.projectId);
   return {
-    ...(settings.pendingSetup ? { pendingSetup: settings.pendingSetup } : {}),
-    wikis: wikiNames([...settings.wikis, ...settings.teams.map((team) => team.repo)]),
+    wikis: wikiNames(settings.teams.map((team) => team.repo)),
     parentLabels: Object.fromEntries(
       settings.teams.flatMap(({ dirs }) =>
         dirs.map((dir) => {
@@ -146,7 +132,6 @@ export function workspace(settings: Settings): Workspace {
           repo: team.repo,
           projectId: team.projectId,
           title: team.title ?? team.projectId,
-          ...(team.prompt ? { prompt: team.prompt } : {}),
         }
       : null,
     teams: settings.teams.map(({ repo, projectId, title, dirs }) => ({
@@ -189,28 +174,10 @@ export function readSettings(value: unknown): Settings {
       projectId,
       notified: notifications(team.notified, repo),
       ...(typeof team.title === 'string' && team.title.trim() ? { title: team.title } : {}),
-      ...(typeof team.prompt === 'string' ? { prompt: team.prompt } : {}),
     };
   });
-  const wikis =
-    data.wikis === undefined ? [] : Array.isArray(data.wikis) ? data.wikis.map(repoName) : invalid();
-  const result: Settings = { version: 3, teams, active: null, wikis };
-  if (data.active === null) {
-    if (!data.pendingSetup) return { ...result, active: firstSelection(teams) };
-    const pending = object(data.pendingSetup);
-    const repo = repoName(pending.repo);
-    const projectId = pending.projectId === undefined ? undefined : validateId(pending.projectId);
-    if (projectId) registeredTeam(result, repo, projectId, null);
-    return {
-      ...result,
-      pendingSetup: { repo, projectId, dir: pending.dir === null ? null : directory(pending.dir) },
-    };
-  }
-  const active = object(data.active);
-  return select(
-    result,
-    repoName(active.repo),
-    validateId(active.projectId),
-    active.dir === null ? null : directory(active.dir),
-  );
+  const result: Settings = { version: 3, teams: teams.filter((team) => team.dirs.length), active: null };
+  const active = data.active === null ? null : object(data.active);
+  if (!active || active.dir === null) return { ...result, active: firstSelection(result.teams) };
+  return select(result, repoName(active.repo), validateId(active.projectId), directory(active.dir));
 }

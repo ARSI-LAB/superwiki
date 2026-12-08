@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import * as core from '@superwiki/core';
 import type { Draft, Preview, Project, Submission, TreeEdit } from '@superwiki/core';
 import { active, ledgerPath, readLedger, stageFile } from './personal-catalog.js';
@@ -14,7 +15,7 @@ function archiveSummary(p: Project, summary: string) {
   // Manager edits inbox/ in its workspace. Keep existing Wiki paths and fixed links intact.
   return summary.replace(
     /(?<![\w./\\:-])(?:\.[/\\])?inbox[/\\]/g,
-    () => core.memberInbox(p.projectId, p.memberLogin!) + '/',
+    () => core.memberDirectory(p.projectId, p.memberLogin!) + '/',
   );
 }
 function describe(p: Project, g: Group): Draft {
@@ -41,36 +42,29 @@ function describe(p: Project, g: Group): Draft {
     file: g.selected?.file ?? g.id,
     body,
     title: g.title,
+    modifiedAt: g.modifiedAt,
     memberEdit: g.memberEdit,
+    ...(dispute ? { kind: 'issue' as const } : {}),
     readOnly: !g.selected,
   };
 }
 async function view(p: Project, g: Group): Promise<Preview> {
   const d = describe(p, g),
     changed = paths(p, g);
-  const changes = g.changes.flatMap((c, i) => {
-    const update = {
-      path: changed[i],
-      before: c.before,
-      localBefore: c.localBefore,
-      after: c.after,
-      reason: c.reason,
-    };
-    if (!c.legacy) return [update];
-    const removal = {
-      ...update,
-      path: core.legacyMemberInbox(p.projectId, p.memberLogin!) + '/' + c.name,
-      after: null,
-    };
-    return c.after === null ? [removal] : [removal, { ...update, before: null }];
-  });
+  const changes = g.changes.map((change, i) => ({
+    path: changed[i],
+    before: change.before,
+    after: change.after,
+    localBefore: change.localBefore,
+    reason: archiveSummary(p, change.reason),
+  }));
   const targets = g.conflict ? changed : changes.map((change) => change.path);
   return {
     ...d,
     projectDir: p.projectDir,
     projectId: p.projectId,
     repo: p.repo,
-    changes: changes.map((c) => ({ ...c, reason: archiveSummary(p, c.reason) })),
+    changes,
     base: g.base,
     hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
     pr: {
@@ -84,18 +78,33 @@ async function view(p: Project, g: Group): Promise<Preview> {
     },
   };
 }
-export async function listDrafts(dir: string): Promise<Draft[]> {
+export async function listDrafts(dir: string, warnings?: string[]): Promise<Draft[]> {
   const p = await core.binding(dir);
-  if (!p.memberLogin) return core.listDrafts(dir);
+  if (!p.memberLogin) return core.listDrafts(dir, warnings);
   const l = await readLedger(await ledgerPath(p)),
     groups = Object.values(l.groups);
   const owned = new Set([
     ...Object.keys(l.projections ?? {}),
     ...groups.flatMap((g) => (g.selected ? [g.selected.file] : [])),
   ]);
-  const list = (await core.listDrafts(dir)).filter((d) => !owned.has(d.file));
-  for (const g of groups.filter(active)) list.push(describe(p, g));
+  const list = (await core.listDrafts(dir, warnings)).filter((d) => !owned.has(d.file));
+  for (const g of groups.filter(active)) {
+    const item = describe(p, g);
+    if (g.selected)
+      item.modifiedAt = (await stat(g.selected.file).catch(() => null))?.mtime.toISOString() ?? g.modifiedAt;
+    list.push(item);
+  }
   return list.sort((a, b) => a.title.localeCompare(b.title));
+}
+export async function draftListing(dir: string) {
+  const warnings: string[] = [];
+  const drafts = await listDrafts(dir, warnings);
+  return {
+    drafts: drafts.sort(
+      (a, b) => (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '') || a.title.localeCompare(b.title),
+    ),
+    warnings,
+  };
 }
 export async function readDraft(dir: string, file: string) {
   const p = await core.binding(dir),
@@ -107,6 +116,16 @@ export async function readDraft(dir: string, file: string) {
     if (body) draft.body = body.toString('utf8');
   }
   return draft;
+}
+export async function localDraftPreview(dir: string, file: string) {
+  const p = await core.binding(dir);
+  const group = selectGroup(await readLedger(await ledgerPath(p)), file, p.projectDir);
+  if (!group) return core.localDraftPreview(p, file);
+  if (group.selected) {
+    const body = await core.maybeRead(group.selected.file);
+    if (body) group.changes[0].after = body.toString('utf8');
+  }
+  return view(p, group);
 }
 export async function trashDraft(
   dir: string,
@@ -122,15 +141,15 @@ export async function trashDraft(
     if (!group || !active(group) || group.intent) throw Error('这份草稿已变化或正在分享，请刷新待分享列表。');
     if (group.selected) {
       const change = group.changes[0];
-      const inbox = await core.local(p, 'members', p.memberLogin!, 'inbox', change.name);
+      const memberDraft = await core.local(p, 'member-drafts', p.memberLogin!, change.name);
       const staged = await stageFile(
         p,
         group.id + '-' + core.experienceDigest(change.after).slice(0, 12),
         change.name,
       );
-      if (file !== group.selected.file || (file !== inbox && file !== staged))
+      if (file !== group.selected.file || (file !== memberDraft && file !== staged))
         throw Error('草稿路径已变化，请刷新待分享列表。');
-      if (file === inbox) await core.trashDraft(dir, file, previous, trash);
+      if (file === memberDraft) await core.trashDraft(dir, file, previous, trash);
       else {
         if ((await core.maybeRead(staged))?.toString('utf8') !== previous)
           throw Error('草稿内容已变化，请刷新后再删除。');
@@ -197,7 +216,7 @@ export async function publish(
     if (found.closed && !found.published) throw Error('此前投稿已结束，请重新整合并预览当前差异。');
     if (found.published) {
       await core.writeJson(
-        await core.local(p, 'state', 'submissions', 'inbox.' + p.memberLogin + '.' + found.id + '.json'),
+        await core.local(p, 'state', 'submissions', 'member.' + p.memberLogin + '.' + found.id + '.json'),
         found.published,
       );
       return found.published;
@@ -266,13 +285,14 @@ export async function publish(
         url: issue.html_url,
         title: v.title,
         branch: '',
+        login,
         hash: v.hash,
         kind: 'issue' as const,
       };
       g.published = receipt;
       await core.writeJson(path, l);
       await core.writeJson(
-        await core.local(p, 'state', 'submissions', 'inbox.' + login + '.' + g.id + '.json'),
+        await core.local(p, 'state', 'submissions', 'member.' + login + '.' + g.id + '.json'),
         receipt,
       );
       return receipt;
@@ -306,6 +326,7 @@ export async function publish(
       },
     );
     const result = {
+      login,
       repo: p.repo,
       id: g.id,
       number: Number(pr.url.split('/').at(-1)),
@@ -318,7 +339,7 @@ export async function publish(
     g.previousHead = pr.headOid;
     await core.writeJson(path, l);
     await core.writeJson(
-      await core.local(p, 'state', 'submissions', 'inbox.' + login + '.' + g.id + '.json'),
+      await core.local(p, 'state', 'submissions', 'member.' + login + '.' + g.id + '.json'),
       result,
     );
     return result;

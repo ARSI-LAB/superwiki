@@ -55,7 +55,7 @@ export function Curator() {
       <div className="assistant-header">
         <div>
           <h2>自动化设置</h2>
-          <p className="assistant-project">整理团队分享、跟进提问，按项目经验更新检视 Skill。</p>
+          <p className="assistant-project">整理团队分享、跟进提问，用项目经验改进代码审查规则。</p>
           <p className="assistant-project">
             上次开启　
             {status.lastEnabledAt ? (
@@ -71,17 +71,12 @@ export function Curator() {
           </Status>
           <Button
             pending={Boolean(starting || stopping)}
+            pendingLabel={starting || !status.running ? '正在启动…' : '正在停止…'}
             kind={status.running ? 'destructive' : 'primary'}
             disabled={busy || status.scanningOnce || (!status.running && !hasTasks)}
             action={() => (status.running ? stop() : start())}
           >
-            {starting
-              ? '正在启动…'
-              : stopping
-                ? '正在停止…'
-                : status.running
-                  ? '关闭团队自动化'
-                  : '开启团队自动化'}
+            {status.running ? '关闭团队自动化' : '开启团队自动化'}
           </Button>
         </div>
         <div className="assistant-feedback">

@@ -72,7 +72,7 @@ async function evaluate() {
       !source.api.alreadyClosed(source.oldBranch, source.base))
     throw Error('个人 fork 中已有同名分支，且找不到对应的更新 PR。请先确认该分支的用途。');
   const { files, trustedEntry, context } = reviewBaseline(source.git, source.trustedSha, source.parent);
-  const roles = await loadRoles(state, target, target);
+  const roles = await loadRoles(state, target);
   const wikiPrs = new Set(prior.wikiPrs);
   for (const note of request.notes) {
     // Recognize target PR URLs and owner/repo#123 citations in the Wiki evidence.

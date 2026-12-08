@@ -155,33 +155,6 @@ export async function readSkill(directory) {
   };
 }
 
-export function routeSkill(docs, paths) {
-  const index = docs.get('SKILL.md');
-  const selected = new Map([['SKILL.md', index]]);
-  for (const line of index.split('\n')) {
-    const links = [...line.matchAll(/\]\((references\/[a-z0-9-]+\.md)\)/g)].map(
-      (m) => m[1],
-    );
-    if (!links.length) continue;
-    const prefixes = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
-    if (
-      prefixes.some(
-        (prefix) =>
-          prefix === '*' ||
-          paths.some((p) =>
-            prefix.endsWith('/') ? p.startsWith(prefix) : p === prefix,
-          ),
-      )
-    ) {
-      for (const path of links) {
-        if (!docs.has(path)) throw Error('Invalid skill reference ' + path);
-        selected.set(path, docs.get(path));
-      }
-    }
-  }
-  return selected;
-}
-
 async function stripInstructions(dir) {
   for (const e of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, e.name);

@@ -117,7 +117,7 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   const body = await readFile(result.draftPath, 'utf8');
   assert.equal(
     path.dirname(result.draftPath),
-    path.join(main, '.superwiki/projects/team/wiki/storefront/members/anna/inbox'),
+    path.join(main, '.superwiki/projects/team/wiki/storefront/member-drafts/anna'),
   );
   assert.match(body, /Dev\/Renamed|dev\/renamed/);
   assert.ok(body.includes('https://github.com/dev/renamed/commit/' + sha));
@@ -139,7 +139,7 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   const bobResult = await collectSession(own);
   assert.equal(
     path.dirname(bobResult.draftPath),
-    path.join(bob, '.superwiki/projects/other/wiki/storefront/members/bob/inbox'),
+    path.join(bob, '.superwiki/projects/other/wiki/storefront/member-drafts/bob'),
   );
   await assert.rejects(collectSession(first), /多个已接入/);
   assert.deepEqual(await collectRecentSessions(main, '1970-01-01'), []);
@@ -160,10 +160,10 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   assert.ok(!compared.documents.some((row) => row.name === unrelated));
   const mirror = path.join(bob, '.superwiki/projects/other/wiki/storefront/wiki-git');
   await git(bob, 'init', '-q', mirror);
-  await mkdir(path.join(mirror, 'storefront'), { recursive: true });
+  await mkdir(path.join(mirror, 'storefront/repos'), { recursive: true });
   await writeFile(
     path.join(mirror, 'storefront/PROJECT.md'),
-    '<!-- superwiki-project: github.com:301 . -->\n',
+    '<!-- superwiki-project: github.com:301 product-edition -->\n',
   );
   await git(mirror, 'add', '.');
   await git(mirror, 'commit', '-qm', 'Register independent project');
@@ -211,7 +211,7 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   );
 });
 
-test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝另开同源目录', async (t) => {
+test('Curator 将不同成员的原件归入一个实际目录，拒绝另开同源目录', async (t) => {
   const { root } = await setup(t);
   const work = path.join(root, 'wiki'),
     bare = path.join(root, 'wiki.git'),
@@ -226,9 +226,7 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
   await write('format.md', '# 本库格式');
   await write('storefront/PROJECT.md', '# 项目');
   const page = 'storefront/repos/old-name/memory/check.md';
-  const oldIndex =
-    '# 已有目录\n\n| 仓库 | 知识入口 |\n| --- | --- |\n| [主仓](https://github.com/Team/Main) | [项目](old-name/memory/check.md) |\n';
-  await write('storefront/repos/index.md', oldIndex);
+  await write('storefront/PROJECT.md', '# 代码仓库');
   await write(page, '# 已观察的现象');
   const source = (author) => 'storefront/members/' + author + '/test.md';
   const original = (repo) => '# 项目经验\n\n代码仓库：[' + repo + '](https://github.com/' + repo + ')。\n';
@@ -262,39 +260,7 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
     await writeFile(file, body);
     return '收录同一项目的观察';
   };
-  await assert.rejects(
-    dream(
-      'team/wiki',
-      'storefront',
-      run,
-      host,
-      true,
-      decide('storefront/repos/renamed/memory/check.md', 'old-name'),
-    ),
-    /与来源的代码项目不符/,
-  );
-  // Even before assigning a numeric ID, two legacy entries for the same root
-  // must be resolved in the Wiki instead of choosing one by filename.
-  await write(
-    'storefront/repos/index.md',
-    oldIndex + '| [成员仓](https://github.com/Dev/Renamed) | [旧入口](second/memory/check.md) |\n',
-  );
-  await write('storefront/repos/second/memory/check.md', '# 另一个历史入口');
-  await git(work, 'add', '.');
-  await git(work, 'commit', '-qm', 'Document competing legacy entries');
-  await git(work, 'push', bare, 'main');
-  await assert.rejects(
-    dream('team/wiki', 'storefront', run, host, true, (dir, ctx) => {
-      assert.deepEqual(ctx.codeRepositories[source(member)][0].directoryChoices, ['old-name', 'second']);
-      return decide(page, undefined)(dir, ctx);
-    }),
-    /已有多个目录/,
-  );
-  await write('storefront/repos/index.md', oldIndex);
-  await git(work, 'add', '.');
-  await git(work, 'commit', '-qm', 'Clarify historical entry');
-  await git(work, 'push', bare, 'main');
-  const first = await dream('team/wiki', 'storefront', run, host, true, decide(page, 'old-name'));
+  const first = await dream('team/wiki', 'storefront', run, host, true, decide(page, undefined));
   assert.match(await git(bare, 'show', first.commit + ':storefront/PROJECT.md'), /github\.com:100 old-name/);
   await git(work, 'pull', '--ff-only', bare, 'main');
   member = 'bob';
@@ -335,8 +301,8 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
     return '待确认项目范围';
   });
   await write(
-    'storefront/repos/index.md',
-    (await readFile(path.join(work, 'storefront/repos/index.md'), 'utf8')) +
+    'storefront/PROJECT.md',
+    (await readFile(path.join(work, 'storefront/PROJECT.md'), 'utf8')) +
       '\n<!-- superwiki-project: github.com:301 edition -->\n',
   );
   await git(work, 'add', '.');
@@ -349,44 +315,6 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
     return '经确认限于下游';
   });
   assert.equal(revisited, true);
-  assert.deepEqual(
-    [
-      ...repositoryDirectories(
-        '<!-- superwiki-project: github.com:100 . -->\n<!-- superwiki-project: github.com:301 . -->',
-      ),
-    ],
-    [
-      [100, '.'],
-      [301, '.'],
-    ],
-  );
-  // Reuse the source and its Git history, with a second Wiki project that has no legacy index.
-  await git(work, 'pull', '--ff-only', bare, 'main');
-  const page2 = 'next/memory/format.md',
-    source2 = 'next/members/anna/probe.md';
-  await write('next/PROJECT.md', '# 新项目\n\n[格式](memory/format.md)\n');
-  await write(page2, '# 格式\n');
-  await write(source2, original(renamed.full_name));
-  await git(work, 'add', 'next');
-  await git(work, 'commit', '-qm', 'Add project without a repositories directory');
-  await git(work, 'push', bare, 'main');
-  const newer = await dream(
-    'team/wiki',
-    'next',
-    path.join(root, 'next-run'),
-    host,
-    true,
-    async (dir, ctx) => {
-      assert.equal(ctx.codeRepositories[source2][0].project.id, 100);
-      await writeFile(
-        path.join(dir, page2),
-        '# 格式\n\n正文。[来源](https://github.com/team/wiki/blob/' + ctx.base + '/' + source2 + '#L1)\n',
-      );
-      return '收录到项目根目录';
-    },
-  );
-  assert.match(await git(bare, 'show', newer.commit + ':next/PROJECT.md'), /github\.com:100 \. -->/);
-  assert.equal(await git(bare, 'ls-tree', newer.commit, '--', 'next/repos', 'next/curator'), '');
   assert.throws(
     () =>
       repositoryDirectories(

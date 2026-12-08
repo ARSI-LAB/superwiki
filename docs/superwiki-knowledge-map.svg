@@ -976,7 +976,7 @@ License. It is embedded in the analysis page and runs only when Atlas 3D is
 opened. The complete license is preserved in
 `modules/code-analysis/overlay/vendor/THREE-LICENSE.txt` in the packaged Skill.</metadata>
         <title id="archify-diagram-title">SuperWiki · A 验证过的做法，B 的 Agent 怎么用上？</title>
-        <desc id="archify-diagram-description">两位成员在各自的代码项目里使用个人 Agent。同一个 GitHub 仓库保存团队知识。启用自动任务后，团队 Agent 在后台归档、整理和分派。</desc>
+        <desc id="archify-diagram-description">两位成员在各自的代码项目里使用个人 Agent。同一个 GitHub 仓库保存团队知识。启用自动任务后，团队 Agent 在后台合入成员 PR、整理团队知识和分派提问。</desc>
         <!-- Definitions -->
         <defs>
           <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
@@ -1071,14 +1071,14 @@ opened. The complete license is preserved in
         <text x="127" y="132" class="t-frontend" font-size="7" text-anchor="middle">个人 Agent 留下实测草稿</text>
         </g>
 
-        <g id="node-inbox" data-node-id="inbox" data-node-label="PR 归档的原稿" tabindex="0" role="button" aria-label="聚焦PR 归档的原稿，A 的现场记录、Markdown 或 Skill, GitHub 团队知识库" aria-pressed="false" data-node-kind="database" data-node-sublabel="A 的现场记录、Markdown 或 Skill" data-node-tag="保留作者和原始证据" data-node-context="GitHub 团队知识库">
-          <title>PR 归档的原稿 · A 的现场记录、Markdown 或 Skill · GitHub 团队知识库 · 保留作者和原始证据</title>
+        <g id="node-inbox" data-node-id="inbox" data-node-label="成员自己的目录" tabindex="0" role="button" aria-label="聚焦成员自己的目录，A 的现场记录、Markdown 或 Skill, GitHub 团队知识库" aria-pressed="false" data-node-kind="database" data-node-sublabel="A 的现场记录、Markdown 或 Skill" data-node-tag="保留作者和原始证据" data-node-context="GitHub 团队知识库">
+          <title>成员自己的目录 · A 的现场记录、Markdown 或 Skill · GitHub 团队知识库 · 保留作者和原始证据</title>
           <rect x="305" y="70" width="164" height="70" rx="8" class="c-mask"/>
           <rect x="305" y="70" width="164" height="70" rx="8" class="c-database" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="briefcase" class="semantic-sigil s-database" transform="translate(311 76) scale(0.6875)">
             <rect x="2" y="5" width="12" height="9" rx="2"/><path d="M5 5V2h6v3M2 9h12M7 9v2h2V9"/>
           </g>
-          <text data-node-label="" x="387" y="103" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">PR 归档的原稿</text>
+          <text data-node-label="" x="387" y="103" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">成员自己的目录</text>
         <text x="387" y="119" class="t-muted" font-size="8.3" text-anchor="middle">A 的现场记录、Markdown 或 Skill</text>
         <text x="387" y="132" class="t-database" font-size="7" text-anchor="middle">保留作者和原始证据</text>
         </g>

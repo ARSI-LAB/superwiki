@@ -7,22 +7,9 @@ import {
   skillRoot,
   trustedCore,
 } from '../review-layout.mjs';
-import { routeSkill } from './replay.mjs';
 
-const legacyProtocol = 'team-review-overlay/v1';
-
-export async function readReviewInput({ reviewContextPath, systemPromptPath }) {
-  if (Boolean(reviewContextPath) === Boolean(systemPromptPath))
-    throw Error(
-      'Expected exactly one frozen review context or historical system prompt',
-    );
-  const raw = await readFile(reviewContextPath ?? systemPromptPath);
-  if (systemPromptPath)
-    return {
-      protocol: legacyProtocol,
-      originalPrompt: raw.toString('utf8'),
-      raw,
-    };
+export async function readReviewInput({ reviewContextPath }) {
+  const raw = await readFile(reviewContextPath);
   const context = JSON.parse(raw);
   if (
     context.version !== 1 ||
@@ -38,17 +25,6 @@ export async function readReviewInput({ reviewContextPath, systemPromptPath }) {
 /** Match prepare.mjs: the selected candidate supplies its entry and suggested topics.
  * The replay also mounts its complete reference library. Repository guides come from the same frozen trusted revision. */
 export function selectReviewInput(input, docs, paths) {
-  if (input.protocol !== reviewProtocol) {
-    const routed = routeSkill(docs, paths);
-    return {
-      protocol: input.protocol,
-      entry: input.originalPrompt,
-      routed,
-      mount: docs,
-      guidance: JSON.stringify(Object.fromEntries(routed)),
-      guidePaths: [],
-    };
-  }
   const { context } = input;
   const entry = docs.get('SKILL.md');
   if (!entry?.trim()) throw Error('Expected a non-empty candidate SKILL.md');

@@ -15,6 +15,7 @@ export async function askKnowledge(
   question: string,
   conversation: { question: string; answer: string }[] = [],
   tools: AgentTools = {},
+  signal?: AbortSignal,
 ): Promise<KnowledgeAnswer> {
   if (typeof question !== 'string' || !question.trim() || question.length > 2000)
     throw Error('请输入 1 到 2000 字的消息。');
@@ -27,6 +28,8 @@ export async function askKnowledge(
     { answer: { type: 'string' }, sources: { type: 'array', items: { type: 'string' } } },
     { question, conversation, repo: project.repo },
     { ...wikiTools(() => listTeamKnowledge(project, '', true), checked), ...tools },
+    undefined,
+    signal,
   );
   if (
     typeof result?.answer !== 'string' ||

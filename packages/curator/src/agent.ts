@@ -34,6 +34,7 @@ export async function runCodex<T>(
   context: unknown,
   tools?: AgentTools,
   options?: { timeout: number },
+  signal?: AbortSignal,
 ): Promise<T> {
   // Each invocation gets its own tools.
   const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));
@@ -86,16 +87,18 @@ export async function runCodex<T>(
         [...prefix, ...args],
         {
           cwd,
+          signal,
           timeout: options?.timeout ?? 240000,
           maxBuffer: 8 * 1024 * 1024,
           windowsHide: true,
           env: {
-            ...process.env,
+            ...Object.fromEntries(
+              Object.entries(process.env).filter(([key]) => !/^SUPERWIKI_.*_SECRET$/i.test(key)),
+            ),
             ...endpoint?.env,
             ...(prefix.length && process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
             GH_TOKEN: undefined,
             GITHUB_TOKEN: undefined,
-            SUPERWIKI_WEBHOOK_SECRET: undefined,
           },
         },
         (error, _stdout, stderr) => {

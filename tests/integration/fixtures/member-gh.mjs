@@ -33,6 +33,9 @@ switch (command) {
     if (state.offline) process.exit(1);
     emit(login);
     break;
+  case 'label list':
+    emit((state.labels ?? []).map((name) => ({ name })));
+    break;
   case 'label create':
     if (!state.labels.includes(args[2])) state.labels.push(args[2]);
     writeFileSync(store, JSON.stringify(state));
@@ -70,7 +73,7 @@ switch (command) {
       break;
     }
     if (args[2] === '--slurp' && args[3]?.includes('/issues?state=all&labels=bounty,project:')) {
-      emit([state.issues.map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);
+      emit([(state.issues ?? []).map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);
       break;
     }
     const timeline = args[3]?.match(/\/issues\/(\d+)\/timeline\?per_page=100$/);
@@ -104,6 +107,15 @@ switch (command) {
   case 'issue comment': {
     const issue = state.issues.find((i) => i.number === Number(args[2]));
     issue.comments.push({ author: { login }, body: readFileSync(0, 'utf8') });
+    writeFileSync(store, JSON.stringify(state));
+    emit(issue.url);
+    break;
+  }
+  case 'issue edit': {
+    const issue = state.issues.find((i) => i.number === Number(args[2]));
+    const label = value('--add-label');
+    if (!state.labels.includes(label)) process.exit(1);
+    if (!issue.labels.some((l) => l.name === label)) issue.labels.push({ name: label });
     writeFileSync(store, JSON.stringify(state));
     emit(issue.url);
     break;
@@ -149,7 +161,11 @@ switch (command) {
     emit(state.issues.find((issue) => issue.number === Number(args[2])));
     break;
   case 'issue list':
-    emit(matching(state.issues || []).filter((issue) => issue.number !== state.unindexedIssue));
+    emit(
+      matching(state.issues || [])
+        .filter((issue) => issue.number !== state.unindexedIssue)
+        .slice(0, args.includes('--limit') ? Number(value('--limit')) : undefined),
+    );
     break;
   case 'api --method': {
     if (args[2] === 'POST' && args[3] === 'repos/' + process.env.SUPERWIKI_TEST_REPO + '/issues') {

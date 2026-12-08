@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
-import { defaultHead, git, repoSlug, repoURL } from './adapters.js';
+import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
 import { readGitBlobs } from './git-blobs.js';
 import {
   binding,
@@ -16,7 +16,8 @@ import {
   type Project,
 } from './local.js';
 
-import { memberExperienceAuthor, markdownTitle } from './wiki-format.js';
+import { searchKnowledge } from './wiki-links.js';
+import { markdownTitle } from './wiki-format.js';
 import { readWikiTree, type WikiBlob } from './wiki-tree.js';
 
 type WikiLocation = Pick<Project, 'projectDir' | 'repo' | 'projectId'>;
@@ -30,6 +31,7 @@ export interface Snapshot {
   root: string;
   syncedAt: string;
   stale: boolean;
+  syncError?: string;
 }
 export async function snapshotState(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
@@ -63,6 +65,7 @@ async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
     syncedAt: state.syncedAt,
     root,
     stale: !!state.stale,
+    ...(state.stale && state.syncError && { syncError: state.syncError }),
   };
 }
 
@@ -169,6 +172,7 @@ export async function syncBound(p: WikiLocation) {
       const previous = await cachedUnderLock(p);
       if (!previous) throw e;
       previous.stale = true;
+      previous.syncError = e instanceof Error ? e.message : String(e);
       await writeJson(await local(p, 'state/current.json'), previous);
       return previous;
     }
@@ -225,16 +229,7 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       if (!child.isFile() || !child.name.toLowerCase().endsWith('.md')) continue;
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
       const body = await readFile(full, 'utf8');
-      if (query && !(path + '\n' + body).toLowerCase().includes(query.toLowerCase())) continue;
-      let author = memberExperienceAuthor(p.projectId + '/' + path);
-      const nested = /^members\/inbox\/([^/]+)\//.exec(path);
-      if (
-        nested &&
-        (
-          await lstat(join(snapshot.root, 'members', 'inbox', nested[1], 'SKILL.md')).catch(() => null)
-        )?.isFile()
-      )
-        author = 'inbox';
+      const author = /^members\/([^/]+)\//i.exec(path)?.[1];
       const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
       const title = markdownTitle(body, child.name);
       entries.push({
@@ -248,5 +243,26 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
   entries.sort((a, b) =>
     a.path === 'PROJECT.md' ? -1 : b.path === 'PROJECT.md' ? 1 : a.path.localeCompare(b.path),
   );
-  return { snapshot, entries };
+  return { snapshot, entries: searchKnowledge(entries, query) };
+}
+
+export async function snapshotImage(projectDir: string, commit: string, path: string) {
+  const p = await binding(projectDir);
+  const state = await snapshotState(p);
+  if (!state || state.commit !== commit) throw Error('快照版本已变化，请刷新知识库。');
+  const extension = path.split('.').at(-1)?.toLowerCase() ?? '';
+  const mime: Record<string, string> = {
+    png: 'png',
+    jpg: 'jpeg',
+    jpeg: 'jpeg',
+    webp: 'webp',
+    gif: 'gif',
+    avif: 'avif',
+  };
+  if (!Object.hasOwn(mime, extension)) return null;
+  const repo = await local(p, 'wiki-git');
+  const file = (await readWikiTree(repo, commit, p.projectId)).get(p.projectId + '/' + path);
+  if (!file || file.size > 8 * 1024 * 1024) return null;
+  const bytes = await gitBytes(repo, ['cat-file', 'blob', file.oid]);
+  return 'data:image/' + mime[extension] + ';base64,' + bytes.toString('base64');
 }

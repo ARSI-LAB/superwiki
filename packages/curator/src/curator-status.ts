@@ -1,9 +1,9 @@
 import { stopRequested } from './curator-mailbox.js';
 import { repoSlug } from '@superwiki/core';
-import { kinds, taskSelection, publicConfig, readConfig, scheduleFor, type Config } from './config.js';
+import { kinds, taskSelection, readConfig, scheduleFor, type Config } from './config.js';
 import { readDreamReport } from './dreaming.js';
 import { owner } from './worker-process.js';
-import { paths, readJson, type Delivery, type Options, type Status } from './state.js';
+import { paths, readJson, type Options, type Status } from './state.js';
 
 export function pollInterval(opts: Options, config: Pick<Config, 'intervalMinutes'>) {
   const interval = Number(
@@ -38,11 +38,10 @@ export function scheduleStatus(
 export async function curatorStatus(repoInput: string, opts: Options): Promise<Status> {
   const repo = repoSlug(repoInput);
   const dir = paths(repo, opts);
-  const [lock, snapshot, config, receipt] = await Promise.all([
+  const [lock, snapshot, config] = await Promise.all([
     owner(dir.lock),
     readJson<Status>(dir.status),
     readConfig(dir.config),
-    readJson<{ startedAt: string; delivery: Delivery }>(dir.delivery),
   ]);
   const sameWorker =
     lock &&
@@ -50,7 +49,7 @@ export async function curatorStatus(repoInput: string, opts: Options): Promise<S
     !lock.once &&
     snapshot?.startedAt === lock.startedAt &&
     snapshot.pid === lock.pid;
-  const currentConfig = (sameWorker && snapshot.config) || publicConfig(config);
+  const currentConfig = config;
   const schedules = {
     submission: scheduleFor(currentConfig, 'submission'),
     bounty: scheduleFor(currentConfig, 'bounty'),
@@ -88,8 +87,6 @@ export async function curatorStatus(repoInput: string, opts: Options): Promise<S
       status.intervals = snapshot.intervals ?? status.intervals;
       status.activeMode = snapshot.activeMode;
       status.pollIntervalMs = snapshot.pollIntervalMs;
-      status.listenPort = snapshot.listenPort;
-      if (status.listenPort && receipt?.startedAt === lock.startedAt) status.delivery = receipt.delivery;
     }
   } else {
     Object.assign(status, scheduleStatus(status.tasks, config, status.intervals, false));

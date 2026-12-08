@@ -1,4 +1,4 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile } from 'node:fs/promises';
 import { currentLogin, defaultHead, git, gitBytes } from './adapters.js';
 import {
   binding,
@@ -11,26 +11,13 @@ import {
   writeNewFile,
   type Project,
 } from './local.js';
-import { validWikiSegment } from './wiki-format.js';
+import { memberDirectory, validWikiSegment } from './wiki-format.js';
 import { writeGitTree } from './git-tree.js';
 import { publishWikiRevision } from './wiki-publish.js';
 
 interface MemberState {
   base: string;
   published?: { oid: string; receipt: Awaited<ReturnType<typeof publishWikiRevision>> };
-}
-async function profileFolder(dir: string, commit: string, project: string, login: string) {
-  if (login === 'inbox') {
-    const prefix = project + '/members/';
-    if (await git(dir, ['ls-tree', commit, '--', prefix + '@inbox/index.md'])) return '@inbox';
-    const previous = await git(dir, ['ls-tree', commit, '--', prefix + 'inbox/index.md']);
-    if (
-      previous &&
-      (await git(dir, ['show', commit + ':' + prefix + 'inbox/index.md'])).startsWith('# 成员投稿')
-    )
-      return '@inbox';
-  }
-  return login;
 }
 const template = 'templates/member';
 
@@ -39,7 +26,7 @@ export async function prepareMember(p: Project, login: string, commit: string) {
   const memberDir = await local(p, 'members', login);
   const stateFile = await local(p, 'state/members', login + '.json');
   const previous = await readJson<MemberState>(stateFile);
-  const official = p.projectId + '/members/' + (await profileFolder(dir, commit, p.projectId, login));
+  const official = memberDirectory(p.projectId, login);
   const existing = await git(dir, ['ls-tree', commit, '--', official + '/index.md']);
   let profile: Buffer | undefined;
   async function seed(path: string, bytes: Buffer, mode = 0o644) {
@@ -47,14 +34,13 @@ export async function prepareMember(p: Project, login: string, commit: string) {
     if (!(await writeNewFile(target, bytes, mode)) && !(await lstat(target)).isFile())
       throw Error('成员目录中的目标不是普通文件：' + target);
   }
-  // Curator can collect member notes before the member publishes a profile.
+  // Shared notes may exist before the first profile.
   for (const source of existing ? [official] : [official, template]) {
     const entries = (await git(dir, ['ls-tree', '-rz', commit, '--', source])).split('\0').filter(Boolean);
     for (const entry of entries) {
       const tab = entry.indexOf('\t');
       const path = entry.slice(tab + 1);
       const name = path.slice(source.length + 1);
-      if (source === official && (name.includes('/') || !name.endsWith('.md'))) continue;
       const [mode, type, oid] = entry.slice(0, tab).split(' ');
       if (
         !path.startsWith(source + '/') ||
@@ -72,7 +58,7 @@ export async function prepareMember(p: Project, login: string, commit: string) {
     }
   }
   if (!profile) throw Error('成员模板缺少 templates/member/index.md。');
-  await seed('inbox/.gitkeep', Buffer.alloc(0));
+  await mkdir(await local(p, 'member-drafts', login), { recursive: true });
   // Keep the original PR base while there are unpublished local edits.
   if (
     !previous ||
@@ -93,8 +79,7 @@ export async function shareProfile(projectDir: string) {
     const text = await readFile(await local(p, 'members', login, 'index.md'));
     if (!text.toString('utf8').trim()) throw Error('请先填写个人首页。');
     const dir = await local(p, 'wiki-git');
-    const folder = await profileFolder(dir, state.base, p.projectId, login);
-    const path = p.projectId + '/members/' + folder;
+    const path = memberDirectory(p.projectId, login);
     const oid = await git(dir, ['hash-object', '--stdin'], { input: text });
     if (state.published?.oid === oid) return state.published.receipt;
     let base = state.base;
@@ -113,22 +98,7 @@ export async function shareProfile(projectDir: string) {
       const authorPage = await git(dir, ['ls-tree', latest, '--', path + '/index.md']);
       if (authorPage.split(/[ \t]/)[2] === state.published.oid) base = latest;
     }
-    const indexPath = p.projectId + '/members/index.md';
-    const indexItem = await git(dir, ['ls-tree', base, '--', indexPath]);
-    if (indexItem && !/^100(?:644|755) blob /.test(indexItem)) throw Error('成员索引必须是 Markdown 文件。');
-    const index = indexItem
-      ? (await gitBytes(dir, ['show', base + ':' + indexPath])).toString('utf8')
-      : '# Members\n';
-    const link = folder + '/index.md';
-    const files = new Map([[path + '/index.md', text]]);
-    if (!index.includes('](' + link + ')'))
-      files.set(indexPath, Buffer.from(index.trimEnd() + '\n\n- [@' + login + '](' + link + ')\n'));
-
-    const tree = await writeGitTree(
-      dir,
-      base,
-      [...files].map(([path, body]) => ({ path, mode: '100644', body })),
-    );
+    const tree = await writeGitTree(dir, base, [{ path: path + '/index.md', mode: '100644', body: text }]);
     if (tree === (await git(dir, ['rev-parse', base + '^{tree}']))) throw Error('个人首页与已收录版本一致。');
     const receipt = await publishWikiRevision(
       dir,
@@ -137,7 +107,7 @@ export async function shareProfile(projectDir: string) {
         title: '更新 @' + login + ' 的个人首页',
         target: p.repo,
         login,
-        description: '由成员确认分享个人首页和成员索引。',
+        description: '由成员确认分享个人首页。',
       },
     );
     await writeJson(stateFile, { base, published: { oid, receipt } });

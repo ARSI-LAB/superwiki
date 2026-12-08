@@ -1,8 +1,18 @@
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { assetsRoot } from './adapters.js';
-import { atomicWrite, checked, maybeRead, readJson, writeJson, writeNewFile } from './local.js';
+import {
+  atomicWrite,
+  binding,
+  locked,
+  checked,
+  maybeRead,
+  readJson,
+  writeJson,
+  writeNewFile,
+} from './local.js';
 
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -61,4 +71,69 @@ export async function installMemberSkill(root: string, keepLocal: boolean) {
   }
   await writeJson(manifest, installed);
   return conflicts;
+}
+
+export async function projectSkillStatus(dir: string) {
+  const { projectDir } = await binding(dir);
+  const { files, conflicts } = await skillFiles(projectDir);
+  return {
+    conflicts,
+    comparisons: await Promise.all(
+      files
+        .filter((f) => f.custom && f.existing)
+        .map(async (f) => ({
+          patch: await new Promise<string>((resolve, reject) => {
+            execFile(
+              'git',
+              [
+                'diff',
+                '--no-index',
+                '--no-ext-diff',
+                '--no-textconv',
+                '--no-color',
+                '--',
+                f.target,
+                join(assetsRoot(), 'skills/superwiki', f.name),
+              ],
+              (error, stdout) => {
+                if (error && error.code !== 1) return reject(error);
+                const at = stdout.indexOf('\n@@');
+                resolve(at < 0 ? '' : stdout.slice(at + 1));
+              },
+            );
+          }),
+          name: f.name,
+          current: f.existing!.toString('utf8'),
+          distributed: f.contents.toString('utf8'),
+          hash: hash(f.existing!),
+        })),
+    ),
+    installed: files.some((file) => file.existing !== null),
+    needsInstall: files.some((file) => !file.existing || (file.changed && !file.custom)),
+  };
+}
+
+export async function installProjectSkill(dir: string, replacements: { name: string; hash: string }[] = []) {
+  const lock = await checked(dir, '.superwiki/state/join.lock');
+  return locked(lock, async () => {
+    const { projectDir } = await binding(dir);
+    const { files } = await skillFiles(projectDir);
+    for (const replace of replacements) {
+      const file = files.find((f) => f.name === replace.name && f.custom);
+      if (!file?.existing || hash(file.existing) !== replace.hash)
+        throw Error('本地 Skill 已变化，请重新打开设置后比较。');
+      const backup = await checked(
+        projectDir,
+        '.superwiki/state/skill-backups',
+        replace.hash,
+        basename(file.name),
+      );
+      await writeNewFile(backup, file.existing);
+      if (!(await maybeRead(file.target))?.equals(file.existing))
+        throw Error('本地 Skill 刚刚变化，请重新比较。');
+      await atomicWrite(file.target, file.contents);
+    }
+    await installMemberSkill(projectDir, true);
+    return projectSkillStatus(projectDir);
+  });
 }

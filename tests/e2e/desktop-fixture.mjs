@@ -94,16 +94,17 @@ export async function prepareWorkspace(fixture, { join = true, notified = [] } =
   await call('wiki', 'add-project', repo, '--project-id', 'storefront');
   const team = JSON.parse(stdout);
   if (executable) {
-    await fixture.git('--git-dir', fixture.gitdir, 'cat-file', '-e', 'HEAD:templates/member/inbox/.gitkeep');
+    await fixture.git('--git-dir', fixture.gitdir, 'cat-file', '-e', 'HEAD:templates/member/index.md');
   }
-  if (join) await call('project', 'join', repo, '--project-id', 'storefront');
+  if (!join) return team;
+  await call('project', 'join', repo, '--project-id', 'storefront');
   await mkdir(data, { recursive: true });
   await writeFile(
     path.join(data, 'project-workspaces.json'),
     JSON.stringify({
       version: 3,
-      active: { repo, projectId: 'storefront', dir: join ? project : null },
-      teams: [{ repo, projectId: 'storefront', prompt: team.prompt, dirs: join ? [project] : [], notified }],
+      active: { repo, projectId: 'storefront', dir: project },
+      teams: [{ repo, projectId: 'storefront', dirs: [project], notified }],
     }),
   );
   return team;

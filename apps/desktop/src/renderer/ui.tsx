@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
@@ -19,13 +19,14 @@ export function TriggerModes<T extends string>({
   disabled: boolean;
   change(value: T): void;
 }) {
+  const groupName = useId();
   return (
     <fieldset className="assistant-modes" disabled={disabled} aria-describedby={describedBy}>
       <legend>{label}</legend>
       <div>
         {choices.map(([mode, title]) => (
           <label key={mode}>
-            <input type="radio" name={label} checked={mode === value} onChange={() => change(mode)} />
+            <input type="radio" name={groupName} checked={mode === value} onChange={() => change(mode)} />
             <span>{title}</span>
           </label>
         ))}
@@ -124,20 +125,27 @@ export function Button({
   value,
   disabled,
   describedBy,
-  pending = false,
+  pending,
+  pendingLabel,
+  type = 'button',
+  form,
 }: {
-  children: ReactNode;
-  action: () => void;
-  pending?: boolean;
   icon?: string;
   kind?: string;
   value?: string;
   disabled?: boolean;
   describedBy?: string;
-}) {
+} & (
+  { type?: 'button'; form?: never; action: () => void } | { type: 'submit'; form?: string; action?: never }
+) &
+  (
+    | { pending: boolean; pendingLabel?: string; children: string }
+    | { pending?: undefined; pendingLabel?: never; children: ReactNode }
+  )) {
   return (
     <button
-      type="button"
+      type={type}
+      form={form}
       className={kind}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
@@ -145,8 +153,25 @@ export function Button({
       data-value={value}
       aria-describedby={describedBy}
     >
-      {pending ? <span className="share-spinner" aria-hidden="true" /> : icon && <Icon name={icon} />}
-      {children}
+      {pending !== undefined ? (
+        <span className="async-button-content">
+          <span className="async-button-face">
+            {pending ? <span className="share-spinner" aria-hidden="true" /> : icon && <Icon name={icon} />}
+            {pending && pendingLabel ? pendingLabel : children}
+          </span>
+          <span
+            className="async-button-measure"
+            aria-hidden="true"
+            data-icon={!pending || !!icon || undefined}
+            data-label={pending ? children : (pendingLabel ?? children)}
+          />
+        </span>
+      ) : (
+        <>
+          {icon && <Icon name={icon} />}
+          {children}
+        </>
+      )}
     </button>
   );
 }

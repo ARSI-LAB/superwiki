@@ -19,7 +19,8 @@ const output=process.argv[process.argv.indexOf('--output-last-message')+1];
 const call=${callAgentTool};
 (async()=>{
   let answer='',sources=[];
-  if(question==='接着刚才的讨论') {
+  if(question==='等待停止测试'){await new Promise(resolve=>setTimeout(resolve,60000));}
+  else if(question==='接着刚才的讨论') {
     if(!conversation.some(turn=>turn.question==='无依据的问题')) throw Error('首页提问缺少之前的对话');
     fs.writeFileSync(process.env.QA_RELEASE+'.started','1',{flag:'wx'});
     for(let i=0; !fs.existsSync(process.env.QA_RELEASE); i++){
@@ -31,7 +32,7 @@ const call=${callAgentTool};
     const reference=conversation.at(-1).answer;
     if(!reference.includes('/blob/')) throw Error('缺少原文');
     await call('propose_question',{title:'核实无依据的问题',body:'已查阅：'+reference});
-  } else if(question.includes('我想向团队提问')) answer='你希望团队核实什么？';
+  } else if(question.includes('我想问问同事')) answer='你希望团队核实什么？';
   else if(question.includes('预览刷新间隔')) {
     if(!conversation.at(-1).answer.includes('核实什么')) throw Error('缺少团队提问上下文');
     await call('propose_question',{title:'预览刷新间隔是多少？',body:'请核对当前预览环境的配置。'});
@@ -129,10 +130,14 @@ const call=${callAgentTool};
   await dialog.getByRole('button', { name: '返回对话' }).click();
   assert.equal(await answer.count(), 3);
   const scenarios = page.getByRole('group', { name: '常用场景' });
-  const shortcuts = ['查知识库', '把经验提交到知识库', '修改知识库格式', '向团队提问'];
+  const shortcuts = ['查知识库', '处理pr', '把经验提交到知识库', '修改知识库格式', '向团队提问'];
   assert.deepEqual(await scenarios.getByRole('button').allTextContents(), shortcuts);
+  await scenarios.getByRole('button', { name: '处理pr' }).click();
+  await page.keyboard.insertText('#42');
+  assert.match(await question.inputValue(), /PR 链接或编号：#42$/);
+  assert.equal(await answer.count(), 3);
   await scenarios.getByRole('button', { name: '查知识库' }).click();
-  assert.equal(await question.inputValue(), '项目有哪些开发约定？');
+  assert.equal(await question.inputValue(), '帮我查查知识库，提交代码前要做哪些检查？');
   const unfinished = '我还想补充一个细节，';
   await question.fill(unfinished);
   const log = page.getByRole('log', { name: '当前对话' });
@@ -166,21 +171,25 @@ const call=${callAgentTool};
   await button('Agent 助手').click();
   await answer.last().getByText('已经接上之前的讨论。').waitFor();
   assert.equal(await answer.count(), 4);
-  assert.equal(await question.inputValue(), unfinished);
+  assert.equal(await question.inputValue(), '准备追问');
   await button('新对话').click();
   await page.getByText('今天想做什么？').waitFor();
-  assert.equal(await question.inputValue(), '');
+  assert.equal(await question.inputValue(), '准备追问');
   assert.equal(await question.evaluate((node) => document.activeElement === node), true);
   assert.equal(await answer.count(), 0);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
   await page.waitForFunction(() => innerWidth === 760);
   assert.deepEqual(await scenarios.getByRole('button').allTextContents(), shortcuts);
   await scenarios.getByRole('button', { name: '查知识库' }).click();
-  assert.equal(await question.inputValue(), '项目有哪些开发约定？');
+  assert.equal(await question.inputValue(), '帮我查查知识库，提交代码前要做哪些检查？');
   assert.equal(await question.evaluate((node) => document.activeElement === node), true);
   await question.press('Shift+Enter');
   assert.ok((await question.inputValue()).includes('\n'));
   assert.equal(await answer.count(), 0);
+  await question.fill('甲'.repeat(2005));
+  assert.equal((await question.inputValue()).length, 2005);
+  assert.equal(await button('发送消息').isDisabled(), true);
+  await page.getByText(/超出 5 个字符/).waitFor();
   await question.fill('验证重试');
   await question.press('Enter');
   await button('重试').click();
@@ -228,7 +237,7 @@ const call=${callAgentTool};
 
   await t.test('常用场景通过对话起草团队问题，确认后创建 Issue', async () => {
     await scenarios.getByRole('button', { name: '向团队提问' }).click();
-    assert.match(await question.inputValue(), /向团队提问/);
+    assert.match(await question.inputValue(), /我想问问同事/);
     assert.equal(await question.evaluate((node) => document.activeElement === node), true);
     await question.press('Enter');
     await page.getByText('你希望团队核实什么？', { exact: true }).waitFor();
@@ -262,7 +271,7 @@ const call=${callAgentTool};
 
   await t.test('口述经验后，Agent 在对话内整理并提交分享 PR', async () => {
     await scenarios.getByRole('button', { name: '把经验提交到知识库' }).click();
-    assert.match(await question.inputValue(), /分享一条项目经验/);
+    assert.match(await question.inputValue(), /我想分享一个试过管用的做法/);
     await question.press('Enter');
     await page.getByText('你实际做了什么，观察到什么结果？').waitFor();
     await question.fill('当时我清理预览缓存再重试，确认显示了新构建。');
@@ -336,6 +345,13 @@ const call=${callAgentTool};
     );
     assert.equal(diff.stdout.trim(), 'storefront/acceptance.md');
   });
+  await question.fill('等待停止测试');
+  await question.press('Enter');
+  await button('停止本轮').click();
+  await page.getByText(/已停止本轮处理/).waitFor();
+  await button('新对话').click();
+  await button('恢复上段对话').click();
+  await page.getByText(/已停止本轮处理/).waitFor();
   await page.reload();
   await homeHeading.waitFor();
   await button('Agent 助手').click();

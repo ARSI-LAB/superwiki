@@ -2,9 +2,6 @@ import { typedArtifact, validateMeasurement } from 'arsi/contracts';
 import { findingLimit, scoringProtocol } from '../../evaluator-plugin/benchmark.mjs';
 
 export const findingSummarySchemaId = 'cc-memory.finding-summary/v3';
-const fixedLimitProtocol = 'historical-label-match/v2';
-const historicalFindingLimit = 6;
-
 const jsonSchema = { type: 'object' };
 const metricInfo = {
   recall: [
@@ -61,27 +58,23 @@ export function aggregate(records, bytes) {
     hits += d.hits;
     confirmed += d.confirmed;
     noise += d.noise;
-    if (Object.hasOwn(d, 'findingCount')) {
-      const findings = JSON.parse(record.solve.finalText).findings;
-      if (!Array.isArray(findings) || findings.length !== d.findingCount ||
-          ![d.unacted, d.duplicates].every(n => Number.isSafeInteger(n) && n >= 0) ||
-          !Array.isArray(d.unmatched) || d.noise !== d.unacted + d.duplicates ||
-          d.findingCount !== d.hits + d.noise + d.unmatched.length ||
-          !validRuleCounts(d.ruleCounts, d.findingCount))
-        throw Error('Inconsistent historical match or finding counts');
-      const hasLimit = Object.hasOwn(d, 'findingLimit') || Object.hasOwn(d, 'changedLines');
-      if (hasLimit && (!nonnegativeInteger(d.changedLines) || d.findingLimit !== findingLimit(d.changedLines)))
-        throw Error('Invalid changed-line finding limit in replay verdict');
-      perPr.push({
-        prId: record.key.taskId,
-        findingCount: d.findingCount,
-        ...(hasLimit ? { changedLines: d.changedLines, findingLimit: d.findingLimit } : {}),
-        ruleCounts: d.ruleCounts,
-        unmatched: d.unmatched,
-      });
-    } else if (!Object.hasOwn(d, 'unsupported')) {
-      throw Error('Missing finding count in replay verdict');
-    }
+    const findings = JSON.parse(record.solve.finalText).findings;
+    if (!Array.isArray(findings) || findings.length !== d.findingCount ||
+        ![d.unacted, d.duplicates].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        !Array.isArray(d.unmatched) || d.noise !== d.unacted + d.duplicates ||
+        d.findingCount !== d.hits + d.noise + d.unmatched.length ||
+        !validRuleCounts(d.ruleCounts, d.findingCount))
+      throw Error('Inconsistent historical match or finding counts');
+    if (!nonnegativeInteger(d.changedLines) || d.findingLimit !== findingLimit(d.changedLines))
+      throw Error('Invalid changed-line finding limit in replay verdict');
+    perPr.push({
+      prId: record.key.taskId,
+      findingCount: d.findingCount,
+      changedLines: d.changedLines,
+      findingLimit: d.findingLimit,
+      ruleCounts: d.ruleCounts,
+      unmatched: d.unmatched,
+    });
     for (const r of d.rules) {
       const row = rules.get(r.ruleId) ?? {
         ruleId: r.ruleId,
@@ -95,11 +88,8 @@ export function aggregate(records, bytes) {
   }
   if (!confirmed || records.length !== 3)
     throw Error('Incomplete regression cohort');
-  const sizeAware = perPr.filter(row => Object.hasOwn(row, 'findingLimit')).length;
-  if ((perPr.length && perPr.length !== records.length) || (sizeAware && sizeAware !== perPr.length))
-    throw Error('Cannot mix legacy and current verdicts');
   const result = {
-    scoringProtocol: 'historical-support/v1',
+    scoringProtocol,
     hits,
     confirmed,
     noiseCount: noise,
@@ -108,18 +98,15 @@ export function aggregate(records, bytes) {
     bytes,
     rules: [...rules.values()],
   };
-  if (!perPr.length) return result;
   const maxFindingsPerPr = Math.max(...perPr.map(row => row.findingCount));
-  const overLimitPrCount = perPr.filter(row => row.findingCount > (row.findingLimit ?? historicalFindingLimit)).length;
+  const overLimitPrCount = perPr.filter(row => row.findingCount > row.findingLimit).length;
   const findingSummary = {
     maxFindingsPerPr,
     overLimitPrCount,
     unmatchedCount: perPr.reduce((count, row) => count + row.unmatched.length, 0),
     perPr,
   };
-  if (!sizeAware) return { ...result, scoringProtocol: fixedLimitProtocol, maxFindingsPerPr,
-    findingSummary: { limit: historicalFindingLimit, ...findingSummary } };
-  return { ...result, scoringProtocol, maxFindingsPerPr, overLimitPrCount, findingSummary: validateFindingSummary(findingSummary) };
+  return { ...result, maxFindingsPerPr, overLimitPrCount, findingSummary: validateFindingSummary(findingSummary) };
 }
 
 export async function recordResult(
@@ -133,7 +120,6 @@ export async function recordResult(
 ) {
   const { records, executedRunId, receipts } = evaluation;
   const summary = aggregate(records, skill.bytes);
-  if (summary.scoringProtocol !== scoringProtocol) throw Error('Legacy verdicts require a fresh measurement before selection');
   const put = (x) => ctx.artifacts.putJson(x);
   const typed = async (id, x) => typedArtifact(id, jsonSchema, await put(x));
   const totalsRef = await put(summary);

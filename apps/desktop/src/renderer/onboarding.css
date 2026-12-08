@@ -38,28 +38,49 @@
   background: var(--paper);
 }
 .access-row {
-  padding: 21px 0;
+  padding: 17px 0;
   margin: 0 24px;
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 14px;
 }
 .access-row + .access-row {
   border-top: 1px solid var(--line);
 }
-.setup-icon {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
+.setup-step-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   align-self: start;
+  margin-top: 1px;
+  justify-self: start;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--sidebar);
+}
+.setup-step-status .app-icon {
+  width: 14px;
+  height: 14px;
+}
+.setup-step-status[data-state='已完成'] {
+  color: var(--success);
+  background: var(--success-bg);
+}
+.setup-step-status[data-state='需处理'] {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.setup-step-status[data-state='检查中'] {
   color: var(--primary);
   background: var(--active);
-  border-radius: 10px;
 }
 .access-value h2,
-.project-row h2 label {
+.skill-setup h2 {
   font-size: 15px;
   font-weight: 630;
   margin: 0;
@@ -69,12 +90,25 @@
   overflow-wrap: anywhere;
   margin-top: 3px;
 }
-.access-value .error {
-  color: var(--danger);
+.project-choice-field {
+  position: relative;
+  width: min(100%, 22rem);
+  margin-top: 8px;
 }
-.project-row select {
-  width: min(100%, 360px);
-  margin-top: 6px;
+.project-choice-field > svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  z-index: 1;
+  pointer-events: none;
+  color: var(--primary);
+}
+.project-row .project-choice-field select {
+  width: 100%;
+  padding-inline-start: 36px;
 }
 .refresh-projects {
   width: 36px;
@@ -91,6 +125,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+.access-status > div,
+.connected-repository,
+.setup-heading h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .access-status button {
   flex: none;
@@ -124,43 +164,24 @@
 .setup-tools .local-settings {
   margin-top: 8px;
 }
-.setup-feedback,
-.setup-skill-note {
+.setup-feedback {
   color: var(--ink);
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-.setup-skill-note,
 .join-feedback {
   margin: 0 24px 16px;
   padding: 12px 16px;
   border-radius: var(--control-radius);
   background: var(--warn-bg);
 }
-.setup-skill-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-.setup-skill-note > svg {
-  color: var(--warn);
-  flex: none;
-  margin-top: 3px;
-}
-.setup-skill-note p,
 .join-feedback p {
   margin: 3px 0;
 }
-.setup-skill-note code {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.setup-skill-note details,
 .setup-feedback details {
   margin-top: 6px;
   font-size: 13px;
 }
-.setup-skill-note summary,
 .setup-feedback summary {
   cursor: pointer;
   width: fit-content;
@@ -170,45 +191,6 @@
 }
 .setup-feedback strong {
   color: var(--danger);
-}
-.setup-manage {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-.setup-manage span {
-  font-size: 13px;
-  color: var(--muted);
-}
-.setup-rail {
-  padding: 10px 6px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--line);
-}
-.setup-rail strong {
-  font-size: 13px;
-}
-.setup-rail p {
-  font-size: 12px;
-  margin: 4px 0 8px;
-  color: var(--muted);
-}
-.setup-rail .nav-item {
-  color: var(--primary);
-  background: var(--paper);
-  border: 1px solid var(--line);
-}
-@media (width < 960px) {
-  .setup-rail {
-    padding: 0 0 8px;
-    margin-bottom: 8px;
-  }
-  .setup-rail strong,
-  .setup-rail p {
-    display: none;
-  }
 }
 .create-page {
   max-width: 640px;
@@ -235,56 +217,6 @@
 .setup-section .assistant-modes label {
   font-size: 14px;
   padding-inline: 14px;
-}
-.repo-options {
-  border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-}
-.repo-options summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: inherit;
-  cursor: pointer;
-}
-.repo-options summary:hover {
-  background: var(--canvas);
-}
-.repo-options summary:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-.repo-options summary > svg {
-  color: var(--muted);
-  flex: none;
-}
-.repo-destination {
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.repo-destination strong,
-.repo-destination small {
-  display: block;
-}
-.repo-destination small {
-  color: var(--muted);
-  font-size: 13px;
-}
-.repo-edit {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 13px;
-  font-weight: 560;
-  color: var(--primary);
-}
-.repo-edit svg {
-  width: 14px;
-}
-.repo-options[open] .repo-edit svg {
-  transform: rotate(90deg);
 }
 .repo-fields {
   display: grid;
@@ -348,17 +280,14 @@ body:has(.setup-form .error[role='alert']) #notice[data-error='true'] {
     margin-top: 20px;
   }
   .access-row {
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 64px minmax(0, 1fr);
     gap: 10px 12px;
     margin-inline: 16px;
   }
-  .access-row > :last-child {
+  .access-row > .actions,
+  .access-row > button {
     grid-column: 2;
     justify-self: start;
-  }
-  .setup-icon {
-    width: 34px;
-    height: 34px;
   }
   .access-status,
   .setup-submit {
@@ -437,4 +366,110 @@ dialog:has(#wiki-address) {
 }
 dialog:has(#wiki-address) .modal-footer .actions {
   justify-content: space-between;
+}
+
+.connection-complete {
+  max-width: 680px;
+  margin-top: clamp(32px, 12vh, 112px);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--paper);
+}
+.connection-result {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 28px;
+}
+.connection-check {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--success-bg);
+  color: var(--success);
+}
+.connection-label {
+  margin: 0;
+  color: var(--success);
+  font-weight: 600;
+}
+.connection-result h1 {
+  margin: 3px 0 6px;
+  font-size: clamp(24px, 3vw, 32px);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.connection-path {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--muted);
+}
+.connection-path svg {
+  flex: none;
+  align-self: flex-start;
+}
+.skill-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.skill-setup .skill-state {
+  font-size: 12px;
+  background: var(--sidebar);
+  color: var(--muted);
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+.skill-setup {
+  padding: 22px 28px;
+  border-top: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.skill-setup p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.access-status p:empty {
+  display: none;
+}
+
+.skill-changes {
+  width: 100%;
+  min-width: 0;
+}
+.skill-changes summary {
+  cursor: pointer;
+  padding-block: 5px;
+  color: var(--primary);
+}
+.skill-changes > details {
+  margin-inline-start: 12px;
+}
+.skill-changes pre {
+  max-height: 32vh;
+  overflow: auto;
+}
+@media (max-width: 620px) {
+  .connection-result {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 20px;
+  }
+  .connection-result button {
+    grid-column: 1 / -1;
+  }
+  .skill-setup {
+    padding: 18px 20px;
+  }
 }

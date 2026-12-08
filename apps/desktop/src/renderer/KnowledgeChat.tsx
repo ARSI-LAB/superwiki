@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatResult } from '../shared';
 import { AgentEdit } from './AgentEdit';
 import { QuestionForm } from './HomeQuestion';
@@ -8,10 +8,19 @@ import { Button, CopyPrompt, External } from './ui';
 import { useWorkbench } from './workbench';
 
 const suggestions = [
-  { label: '查知识库', prompt: '项目有哪些开发约定？', icon: 'search' },
-  { label: '把经验提交到知识库', prompt: '我想分享一条项目经验，帮我整理并提交到知识库。', icon: 'addFile' },
-  { label: '修改知识库格式', prompt: '帮我修改知识库格式规范。', icon: 'rename' },
-  { label: '向团队提问', prompt: '我想向团队提问，帮我起草一个团队问题。', icon: 'bounty' },
+  { label: '查知识库', prompt: '帮我查查知识库，提交代码前要做哪些检查？', icon: 'search' },
+  {
+    label: '处理pr',
+    prompt: '帮我看看这个 PR 改了什么，还有哪些问题需要我处理。PR 链接或编号：',
+    icon: 'tasks',
+  },
+  { label: '把经验提交到知识库', prompt: '我想分享一个试过管用的做法，帮我写进知识库。', icon: 'addFile' },
+  {
+    label: '修改知识库格式',
+    prompt: '我想改一下知识库里写文档的规矩。以后写的时候要注意这一点：',
+    icon: 'rename',
+  },
+  { label: '向团队提问', prompt: '我想问问同事，帮我把这个问题说清楚：', icon: 'bounty' },
 ];
 
 function Reply({ result, askTeam, pending }: { result: ChatResult; askTeam(): void; pending: boolean }) {
@@ -79,6 +88,21 @@ function Reply({ result, askTeam, pending }: { result: ChatResult; askTeam(): vo
   );
 }
 
+function Waiting({ id }: { id: string }) {
+  const { run } = useWorkbench();
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div>
+      <span className="meta">正在处理…</span> <small>{seconds} 秒</small>{' '}
+      <Button action={() => run(() => api.stopAgentTurn(id))}>停止本轮</Button>
+    </div>
+  );
+}
 export function KnowledgeChat() {
   const { home, busy, chat } = useWorkbench();
   const { turns, pending, readingPosition } = chat;
@@ -125,7 +149,7 @@ export function KnowledgeChat() {
         </span>
         <Button
           icon="plus"
-          disabled={busy || pending || (!turns.length && !chat.draft)}
+          disabled={busy || pending || !turns.length}
           action={() => {
             chat.startNew();
             composer.current?.querySelector('textarea')?.focus({ preventScroll: true });
@@ -133,6 +157,7 @@ export function KnowledgeChat() {
         >
           新对话
         </Button>
+        {chat.canRestore && <Button action={chat.restore}>恢复上段对话</Button>}
       </header>
       <div className="chat-body">
         <div className="chat-scroll" role="log" aria-label="当前对话" ref={viewport}>
@@ -173,7 +198,7 @@ export function KnowledgeChat() {
                     )}
                   </div>
                 ) : (
-                  <p className="meta">正在处理…</p>
+                  <Waiting id={turn.id} />
                 )}
               </article>
             ))}

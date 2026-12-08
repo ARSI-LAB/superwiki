@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, type FormEvent } from 'react';
 import { Icon } from './Icon';
 import { labels } from './model';
 import { useWorkbench } from './workbench';
@@ -22,7 +22,7 @@ export function QuestionForm({
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = input.trim();
-    if (!text || pending) return;
+    if (!text || input.length > 2000 || pending) return;
     onSend(text);
     setInput('');
     field.current?.focus();
@@ -34,7 +34,7 @@ export function QuestionForm({
           aria-label="给 Agent 的消息"
           placeholder={placeholder}
           rows={1}
-          maxLength={2000}
+          aria-invalid={input.length > 2000 || undefined}
           ref={field}
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -50,13 +50,19 @@ export function QuestionForm({
             }
           }}
         />
-        <span className="home-question-shortcut">Shift + Enter 换行</span>
+        <span className="home-question-shortcut">
+          Shift + Enter 换行
+          {input.length >= 1800 &&
+            (input.length > 2000
+              ? ' · 超出 ' + (input.length - 2000) + ' 个字符，请分段发送'
+              : ' · 还可输入 ' + (2000 - input.length) + ' 个字符')}
+        </span>
         <button
           type="submit"
           className="primary"
           aria-label="发送消息"
           title="发送消息"
-          disabled={pending || !input.trim()}
+          disabled={pending || !input.trim() || input.length > 2000}
         >
           <Icon name="sendUp" />
         </button>
@@ -84,7 +90,7 @@ export function QuestionForm({
 
 export function HomeQuestion() {
   const { chat, go, busy } = useWorkbench();
-  const [input, setInput] = useState('');
+  const { draft: input, setDraft: setInput } = chat;
   return (
     <section className="home-question" aria-labelledby="home-question-heading">
       <h2 id="home-question-heading">{labels.ask}</h2>

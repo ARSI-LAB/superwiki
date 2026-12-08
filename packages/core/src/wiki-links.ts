@@ -8,6 +8,36 @@ export interface KnowledgeSource {
   url: string;
 }
 
+export function searchKnowledge<T extends { title: string; path: string; body: string }>(
+  entries: T[],
+  query: string,
+): T[] {
+  const term = query.trim().toLowerCase();
+  if (!term) return entries;
+  const words = term.split(/\s+/);
+  return entries
+    .map((entry) => {
+      const title = entry.title.toLowerCase(),
+        path = entry.path.toLowerCase(),
+        text = title + '\n' + path + '\n' + entry.body.toLowerCase();
+      const score =
+        title === term
+          ? 5
+          : title.includes(term)
+            ? 4
+            : path.includes(term)
+              ? 3
+              : text.includes(term)
+                ? 2
+                : words.every((w) => text.includes(w))
+                  ? 1
+                  : 0;
+      return { entry, score };
+    })
+    .filter((hit) => hit.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((hit) => hit.entry);
+}
 export function repositoryFileUrl(repo: string, commit: string, path: string) {
   return `https://github.com/${repo}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }

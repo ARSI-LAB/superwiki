@@ -1,5 +1,5 @@
 import { git, gitBytes } from './adapters.js';
-import { isMemberInbox, markdownTitle, projectId, validWikiSegment } from './wiki-format.js';
+import { markdownTitle, projectId, validWikiSegment } from './wiki-format.js';
 
 export interface WikiBlob {
   oid: string;
@@ -29,7 +29,7 @@ export async function wikiProjectsAt(checkout: string, commit: string) {
   const format = root.find((row) => row.slice(row.indexOf('\t') + 1) === 'format.md');
   if (!format) throw new InvalidWikiTree('知识库缺少根目录 format.md。');
   if (!/^100(?:644|755) blob /.test(format))
-    throw new InvalidWikiTree('根目录的 format.md 必须是普通文件，请先处理这个同名路径。');
+    throw new InvalidWikiTree('根目录的 format.md 必须是普通文件。初始化知识库会覆盖这个冲突路径。');
   const candidates = root
     .filter((row) => row.startsWith('040000 tree '))
     .map((row) => row.split('\t')[1]!)
@@ -60,7 +60,6 @@ export async function readWikiTree(checkout: string, commit: string, id: string)
   for (const entry of entries) {
     const path = entry.slice(entry.indexOf('\t') + 1);
     if (path.startsWith(id + '/curator/')) continue;
-    if (isMemberInbox(path) && !path.toLowerCase().endsWith('.md')) continue;
     const match = /^100(?:644|755) blob ([a-f0-9]{40,64}) +(\d+)\t(.+)$/s.exec(entry);
     if (!match) throw new InvalidWikiTree('正式知识只支持普通文件。');
     const name = match[3]!;

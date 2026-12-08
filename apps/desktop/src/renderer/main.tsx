@@ -9,6 +9,7 @@ import { ProjectHome } from './ProjectHome';
 import { Shell } from './Shell';
 import { Curator } from './Curator';
 import { Onboarding, Welcome } from './Onboarding';
+import { SkillSetup } from './ProjectSkill';
 import { Settings } from './ProjectSettings';
 import { WikiEditor, editorLoader } from './WikiEditor';
 import { Knowledge } from './Knowledge';
@@ -74,7 +75,14 @@ const router = createMemoryRouter([
         Component: () => null,
         loader: async () => {
           const home = await api.home();
-          return redirect(home.project ? '/home' : home.team ? '/settings' : '/welcome');
+          const offer = sessionStorage.getItem('offerProjectSkill');
+          sessionStorage.removeItem('offerProjectSkill');
+          if (
+            home.project &&
+            offer === JSON.stringify([home.project.dir, home.project.repo, home.project.projectId])
+          )
+            return redirect('/setup-skill');
+          return redirect(home.project ? '/home' : '/welcome');
         },
       },
       {
@@ -85,6 +93,7 @@ const router = createMemoryRouter([
       },
       { path: 'ask', Component: KnowledgeChat },
       { path: 'home', Component: ProjectHome },
+      { path: 'setup-skill', Component: SkillSetup },
       { path: 'welcome', Component: Welcome },
       { path: 'create', Component: Onboarding },
       { path: 'editor', Component: WikiEditor, loader: editorLoader },

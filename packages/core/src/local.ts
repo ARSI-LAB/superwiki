@@ -133,7 +133,13 @@ export interface Project {
   memberLogin?: string;
 }
 export async function projectRoot(cwd: string) {
-  const root = await command('git', ['-C', resolve(cwd), 'rev-parse', '--show-toplevel']);
+  const root = await command('git', ['-C', resolve(cwd), 'rev-parse', '--show-toplevel']).catch((error) => {
+    if (/not a git repository/i.test(String(error)))
+      throw new SuperWikiError('PROJECT_NOT_JOINED', '请选择 Git 代码目录，或使用 --project <代码目录>。', {
+        cause: error,
+      });
+    throw error;
+  });
   return realpath(root.toString().replace(/[\r\n]+$/, ''));
 }
 
@@ -143,23 +149,30 @@ export async function findBinding(cwd: string): Promise<Project | null> {
 }
 
 export async function readBinding(projectDir: string): Promise<Project | null> {
-  const config = await readJson<{ repo?: string; projectId?: string; memberLogin?: string }>(
-    await checked(projectDir, '.superwiki/config.json'),
-  );
-  if (!config?.projectId) return null;
-  if (typeof config.repo !== 'string') throw new Error('本地项目配置缺少 Wiki 仓库地址。');
-  if (config.memberLogin && !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin))
-    throw new Error('无效的本地成员账号。');
-  return {
-    projectDir,
-    memberLogin: config.memberLogin,
-    repo: repoSlug(config.repo),
-    projectId: projectId(config.projectId),
-    skillPath: join(projectDir, skillRelative),
-  };
+  const bytes = await maybeRead(await checked(projectDir, '.superwiki/config.json'));
+  if (!bytes) return null;
+  try {
+    const config = JSON.parse(bytes.toString());
+    if (typeof config?.repo !== 'string' || !config.projectId) return null;
+    if (
+      config.memberLogin !== undefined &&
+      (typeof config.memberLogin !== 'string' || !/^[a-z\d][a-z\d-]*$/.test(config.memberLogin))
+    )
+      return null;
+    return {
+      projectDir,
+      memberLogin: config.memberLogin as string | undefined,
+      repo: repoSlug(config.repo),
+      projectId: projectId(config.projectId),
+      skillPath: join(projectDir, skillRelative),
+    };
+  } catch (cause) {
+    if (cause instanceof SyntaxError || cause instanceof SuperWikiError) return null;
+    throw cause;
+  }
 }
 
-type BoundSelection = { repo: string; projectId: string; dir: string | null };
+type BoundSelection = { repo: string; projectId: string; dir: string };
 const selection = new AsyncLocalStorage<BoundSelection>();
 export function withProjectSelection<T>(bound: BoundSelection, action: () => T) {
   return selection.run(bound, action);
@@ -169,7 +182,7 @@ export async function binding(cwd: string): Promise<Project> {
   if (!project)
     throw new SuperWikiError(
       'PROJECT_NOT_JOINED',
-      '本项目尚未加入团队知识库，请先执行 superwiki project join。',
+      '本项目尚未加入团队知识库，先用 superwiki wiki projects <owner/repo> 查询标识，再执行 superwiki project join <owner/repo> --project-id <标识>。',
     );
   const expected = selection.getStore();
   if (

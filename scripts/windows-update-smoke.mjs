@@ -151,26 +151,14 @@ async function smoke(root, legacy) {
     await mkdir(data, { recursive: true });
     const workspace = path.join(data, 'project-workspaces.json');
     let repo = 'update-smoke/project-' + runId;
+    const checkout = path.join(dist, 'update-smoke-checkout');
+    await run('git', ['init', '-q', checkout]);
+    const dir = await realpath(checkout);
     const fixture = (name) => ({
       version: 3,
-      teams: [{ repo: name, projectId: 'storefront', dirs: [], notified: [] }],
-      active: null,
+      teams: [{ repo: name, projectId: 'storefront', dirs: [dir], notified: [] }],
+      active: { repo: name, projectId: 'storefront', dir },
     });
-    function verifyBaseline(settings) {
-      const expected = fixture(repo);
-      if (settings.active !== null) expected.active = { repo, projectId: 'storefront', dir: null };
-      const prompt = settings.teams?.[0]?.prompt;
-      if (prompt !== undefined) {
-        assert.ok(
-          typeof prompt === 'string' &&
-            prompt.includes(
-              'superwiki project join https://github.com/' + repo + ' --project-id PROJECT_ID --json',
-            ),
-        );
-        expected.teams[0].prompt = prompt;
-      }
-      assert.deepEqual(settings, expected, '工作台必须属于本次安装验收。');
-    }
     try {
       await writeFile(workspace, JSON.stringify(fixture(repo)), { flag: 'wx' });
     } catch (error) {
@@ -178,8 +166,14 @@ async function smoke(root, legacy) {
       const existing = JSON.parse(await readFile(workspace, 'utf8'));
       repo = existing.teams?.[0]?.repo ?? '';
       assert.match(repo, /^update-smoke\/project-[0-9a-f-]{36}$/);
-      verifyBaseline(existing);
+      assert.deepEqual(existing, fixture(repo), '工作台必须属于本次安装验收。');
     }
+    const binding = path.join(dir, '.superwiki');
+    await mkdir(binding, { recursive: true });
+    await writeFile(
+      path.join(binding, 'config.json'),
+      JSON.stringify({ repo, projectId: 'storefront', memberLogin: 'demo' }),
+    );
     await writeFile(configPath, config);
     const requireDesktop = createRequire(path.resolve(import.meta.dirname, '../apps/desktop/package.json'));
     const { _electron: electron } = requireDesktop('playwright-core');
@@ -197,16 +191,14 @@ async function smoke(root, legacy) {
     await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 45_000 });
     const status = await page.evaluate(() => globalThis.superwiki.desktopUpdate());
     assert.equal(status.version, fromVersion);
-    assert.deepEqual((await page.evaluate(() => globalThis.superwiki.home())).teams, [
-      { repo, projectId: 'storefront', dirs: [] },
-    ]);
+    assert.equal((await page.evaluate(() => globalThis.superwiki.home())).project?.dir, dir);
     const beforeUpdate = JSON.parse(await readFile(workspace, 'utf8'));
-    verifyBaseline(beforeUpdate);
+    assert.deepEqual(beforeUpdate, fixture(repo));
     console.log('旧版读取工作台', JSON.stringify({ ...status, repo }));
     const region = () => page.getByRole('region', { name: legacy ? '应用更新' : '新版提示', exact: true });
     const install = () => region().getByRole('button', { name: '安装并重启', exact: true });
     if (legacy) {
-      await page.getByRole('button', { name: '添加项目', exact: true }).click();
+      await page.getByRole('button', { name: '项目设置', exact: true }).click();
       await region().getByRole('button', { name: '检查更新', exact: true }).click();
       await region().getByRole('button', { name: '下载更新', exact: true }).click();
     }
@@ -267,7 +259,7 @@ async function smoke(root, legacy) {
       home: await globalThis.superwiki.home(),
     }));
     assert.equal(restored.status.version, toVersion);
-    assert.deepEqual(restored.home.teams, [{ repo, projectId: 'storefront', dirs: [] }]);
+    assert.deepEqual(restored.home.project, { repo, projectId: 'storefront', dir });
     console.log(
       '已验证从同一安装目录再次启动并通过 renderer IPC 恢复工作台',
       JSON.stringify({ pid: app.process().pid, version: restored.status.version, userData, repo }),

@@ -6,7 +6,8 @@ import { defineCommand } from './command.js';
 export const projectCommands = [
   defineCommand({
     name: 'project join',
-    flags: ['project-id', 'keep-local-skill'],
+    requiredFlags: ['project-id'],
+    flags: ['keep-local-skill'],
     argument: '<owner/repo>',
     description: '按 --project-id 绑定 Wiki 项目，安装 Skill 并同步',
     run: ({ project, argument, values }) =>
@@ -35,6 +36,7 @@ export const projectCommands = [
   }),
   defineCommand({
     name: 'wiki projects',
+    globalFlags: ['json', 'help', 'version'],
     argument: '<owner/repo>',
     description: '列出 Wiki 可绑定的项目',
     run: ({ argument }) => core.listWikiProjects(argument),
@@ -45,14 +47,24 @@ export const projectCommands = [
   }),
   defineCommand({
     name: 'wiki add-project',
+    requiredFlags: ['project-id'],
+    globalFlags: ['json', 'help', 'version'],
     argument: '<owner/repo>',
-    flags: ['project-id', 'title'],
+    flags: ['title'],
     description: '在现有 Wiki 创建项目',
     run: ({ argument, values }) =>
       core.addWikiProject(argument, core.projectId(values['project-id']), values.title),
+    format: (r) =>
+      '已创建项目 ' +
+      r.title +
+      '\n在本地代码目录执行 superwiki project join ' +
+      r.repo +
+      ' --project-id ' +
+      r.projectId,
   }),
   defineCommand({
     name: 'wiki init',
+    globalFlags: ['json', 'help', 'version'],
     argument: '<owner/repo>',
     description: '初始化团队 Wiki 仓库的公共文件',
     run: ({ argument }) => core.init(argument),
@@ -65,7 +77,7 @@ export const projectCommands = [
     description: '同步正式知识快照',
     run: ({ project }) => core.sync(project),
     format(result) {
-      return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo} / ${result.projectId}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}`;
+      return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo} / ${result.projectId}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}${result.syncError ? '\n同步失败  ' + result.syncError + '\n重试  superwiki wiki sync' : ''}`;
     },
   }),
   defineCommand({
@@ -95,15 +107,20 @@ export const projectCommands = [
     name: 'draft list',
     description: '列出待分享的 Markdown 和 Skill',
     async run({ project }) {
+      const { drafts, warnings } = await personal.draftListing(project);
       return {
-        drafts: (await personal.listDrafts(project)).map(({ id, title, file }) => ({ id, title, file })),
+        ...(warnings.length && { warnings }),
+        drafts: drafts.map(({ id, title, file }) => ({ id, title, file })),
       };
     },
     format(result) {
       const { drafts } = result;
-      return drafts.length
-        ? drafts.map((draft) => draft.title + '\n  ' + draft.file).join('\n')
-        : '没有待分享的草稿';
+      return [
+        drafts.length
+          ? drafts.map((draft) => draft.title + '\n  ' + draft.file).join('\n')
+          : '没有待分享的草稿',
+        ...(result.warnings ?? []),
+      ].join('\n');
     },
   }),
   defineCommand({
@@ -141,6 +158,7 @@ export const projectCommands = [
       return [
         result.stale ? '活动暂未刷新' : '项目活动',
         result.error,
+        result.limited && '历史记录已截断，可按编号运行 superwiki question show 查看更早的问题。',
         ...lines,
         items.length ? '' : '尚无活动记录',
       ]
@@ -193,7 +211,24 @@ export const projectCommands = [
     argument: '<JSON 文件>',
     description: '确认将文件中的 title 和自由格式的 body 发布为团队 Issue',
     async run({ project, argument }) {
-      const draft = JSON.parse(await readFile(argument, 'utf8'));
+      const source = await readFile(argument, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT')
+          throw new core.SuperWikiError('INVALID_ARGUMENT', '问题文件不存在，请检查路径：' + argument);
+        throw new core.SuperWikiError('INVALID_ARGUMENT', '无法读取问题文件，请检查路径与权限：' + argument);
+      });
+      let draft;
+      try {
+        draft = JSON.parse(source.replace(/^\uFEFF/, ''));
+      } catch {
+        throw new core.SuperWikiError('INVALID_ARGUMENT', '问题文件 JSON 语法无效：' + argument);
+      }
+      if (
+        typeof draft?.title !== 'string' ||
+        !draft.title.trim() ||
+        typeof draft.body !== 'string' ||
+        !draft.body.trim()
+      )
+        throw new core.SuperWikiError('INVALID_ARGUMENT', '问题文件需要非空文本字段 title 和 body。');
       return { url: await core.createBounty(project, draft) };
     },
     format(result) {

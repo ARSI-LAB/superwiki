@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   assignedBountyNumbers,
+  ensureHumanLabel,
   assistantBounty,
   command,
   currentLogin,
@@ -18,7 +19,14 @@ import { projectIssueTools } from './project-tools.js';
 import { openAgentTools, tool, type AgentTools } from './agent-tools.js';
 import { agentFailure, codexCommand } from './agent.js';
 import { digest } from './runtime-files.js';
-import { configAt, changeReplies, repliesAt, type MemberPaths } from './member-state.js';
+import {
+  active,
+  configAt,
+  changeReplies,
+  repliesAt,
+  type MemberPaths,
+  type ReportMemberStep,
+} from './member-state.js';
 
 async function ask(p: MemberPaths, task: string, signal: AbortSignal, tools: AgentTools) {
   const project = await getProject(p.project.projectDir);
@@ -129,8 +137,9 @@ async function runAgent(
   }
 }
 
-export async function sharePending(p: MemberPaths, signal: AbortSignal) {
-  if (!(await configAt(p)).autoShare) return '';
+export async function sharePending(p: MemberPaths, signal: AbortSignal, report: ReportMemberStep) {
+  if (!(await configAt(p)).autoShare) return;
+  let failed = false;
   const outcomes: string[] = [];
   let shared = 0;
   for (const draft of await listDrafts(p.project.projectDir)) {
@@ -138,6 +147,7 @@ export async function sharePending(p: MemberPaths, signal: AbortSignal) {
     const policy = await configAt(p);
     if (!policy.autoShare) break;
     try {
+      await report('正在核对待分享草稿 · ' + draft.id);
       const selection = await preview(p.project.projectDir, draft.file);
       if (
         selection.repo !== p.project.repo ||
@@ -183,14 +193,17 @@ export async function sharePending(p: MemberPaths, signal: AbortSignal) {
       if (!latest.autoShare) break;
       if (latest.sensitiveCheck && !policy.sensitiveCheck) continue;
       signal.throwIfAborted();
-      await publish(selection);
+      await report('正在分享草稿 · ' + (selection.pr?.title ?? draft.id));
+      const { number, url, title } = await publish(selection);
+      await report('已分享 PR #' + number, { kind: 'PR', number, url, title });
       shared++;
     } catch (error) {
       signal.throwIfAborted();
+      failed = true;
       outcomes.push(draft.id + ' 自动分享失败：' + (error as Error).message);
     }
   }
-  return ['已自动分享 ' + shared + ' 份', ...outcomes].join(' · ');
+  return { message: ['已自动分享 ' + shared + ' 份', ...outcomes].join(' · '), failed };
 }
 
 export async function verifyMember(p: MemberPaths, signal?: AbortSignal) {
@@ -214,27 +227,28 @@ function discussionVersion(
       (c) =>
         !(
           c.author?.login?.toLowerCase() === login &&
-          /<!-- superwiki:member-reply [a-f0-9]{64} -->$/.test(c.body.trimEnd())
+          /<!-- superwiki:member-(?:reply|handoff) [a-f0-9]{64} -->$/.test(c.body.trimEnd())
         ),
     ),
   ]);
 }
 export async function prepareReply(p: MemberPaths, number: number, login: string, signal: AbortSignal) {
   const detail = await assistantBounty(p.project.repo, p.project.projectId, number, login, signal);
+  const title = detail.thread.title;
   if (!detail.eligible) {
     if ((await repliesAt(p))[number]?.status === 'ready')
       await changeReplies(p, async (rows) => {
         if (rows[number]?.status === 'ready') rows[number].status = 'dismissed';
       });
-    return;
+    return { title, outcome: '已跳过，无需跟进' };
   }
   const commit = (await getProject(p.project.projectDir)).snapshot?.commit;
   const version = discussionVersion(detail, login, commit);
   const previous = (await repliesAt(p))[number];
   if (previous?.version === version) {
-    if (previous.status === 'ready' && previous.autoSend && (await configAt(p)).autoReply)
+    if (previous.status === 'ready' && previous.autoSend && active(await configAt(p), 'scan'))
       await reviewReply(p, number, version, previous.body, 'send', signal);
-    return;
+    return { title, outcome: '已检查现有讨论' };
   }
   const record = async (body: string, status: 'ready' | 'dismissed', autoSend = false) => {
     signal.throwIfAborted();
@@ -267,54 +281,105 @@ export async function prepareReply(p: MemberPaths, number: number, login: string
       false,
     ),
   };
-  if ((await configAt(p)).autoReply)
+  let handedOff = false;
+  if (active(await configAt(p), 'scan')) {
+    tools.request_human = tool(
+      '将需要本人操作的当前提问交给成员，并公开说明原因。',
+      { reason: '请成员完成的具体动作、原因和所需证据' },
+      async ({ reason }) => {
+        if (!reason.trim() || reason.length > 30000) throw Error('请填写人工处理原因。');
+        const repo = p.project.repo;
+        const check = async () => {
+          signal.throwIfAborted();
+          if (!active(await configAt(p), 'scan')) throw Error('成员已关闭自动跟进。');
+          const latest = await assistantBounty(repo, p.project.projectId, number, login, signal);
+          if (!latest.eligible || discussionVersion(latest, login, commit) !== version)
+            throw Error('讨论或分派已更新。');
+          return latest;
+        };
+        const marker = '<!-- superwiki:member-handoff ' + version + ' -->';
+        const latest = await check();
+        await ensureHumanLabel(repo);
+        if (!latest.comments.some((c) => c.author?.login?.toLowerCase() === login && c.body.endsWith(marker)))
+          await github(repo, ['issue', 'comment', String(number), '--body-file', '-'], {
+            input: reason.trim() + '\n\n完成后请在原帖说明结果并移除 needs-human。\n\n' + marker,
+            signal,
+          });
+        await check();
+        await github(repo, ['issue', 'edit', String(number), '--add-label', 'needs-human'], { signal });
+        handedOff = true;
+        return { url: detail.thread.url };
+      },
+      false,
+    );
     tools.send_reply = tool(
       '直接在当前分派的 Issue 回复或追问。',
       { body: '可以公开给该团队的回复' },
       async ({ body }) => {
-        if (!(await configAt(p)).autoReply) throw Error('成员已关闭自动回复。');
+        if (!active(await configAt(p), 'scan')) throw Error('成员已关闭自动回复。');
         await record(body, 'ready', true);
         await reviewReply(p, number, version, body, 'send', signal);
         return { url: detail.thread.url };
       },
       false,
     );
+  }
   await ask(
     p,
-    '根据以下团队提问和全部对话自行判断还有什么要做。收到、承诺稍后验证、实际解决、出现新追问有不同含义。可以准备答复、通过已启用的工具直接回复，或在没有新进展时结束。此前成员保存的回复也应考虑。\n' +
+    '根据以下团队提问和全部对话自行判断还有什么要做。收到、承诺稍后验证、实际解决、出现新追问有不同含义。有依据且提供 send_reply 时直接回复或追问；需要成员亲自验证或决策且提供 request_human 时，调用它说明原因并转为人工待办。手动预览时可以准备待审答复，没有新进展时结束。此前成员保存的回复也应考虑。\n' +
       JSON.stringify({ detail, previous }),
     signal,
     tools,
   );
-  if ((await repliesAt(p))[number]?.version !== version) await record('', 'dismissed');
+  const reply = (await repliesAt(p))[number];
+  if (!handedOff && reply?.version !== version) await record('', 'dismissed');
+  const outcome = handedOff
+    ? '已转交成员'
+    : reply?.version !== version
+      ? '无需回复'
+      : reply.status === 'sent'
+        ? '已回复'
+        : reply.status === 'ready'
+          ? '待确认回复'
+          : '无需回复';
+  return { title, outcome };
 }
 
-export async function scanBounties(p: MemberPaths, numbers: number[] | undefined, signal: AbortSignal) {
+export async function scanBounties(p: MemberPaths, signal: AbortSignal, report: ReportMemberStep) {
   const login = await verifyMember(p, signal);
-  const targets =
-    numbers ?? (await assignedBountyNumbers(p.project.repo, p.project.projectId, login, signal));
+  const targets = await assignedBountyNumbers(p.project.repo, p.project.projectId, login, signal);
   if (targets.length) await sync(p.project.projectDir);
-  if (!numbers) {
-    const assigned = new Set(targets);
-    const outdated = Object.values(await repliesAt(p)).filter(
-      (row) => row.status === 'ready' && !assigned.has(row.number),
-    );
-    if (outdated.length)
-      await changeReplies(p, async (rows) => {
-        for (const row of outdated)
-          if (rows[row.number]?.version === row.version) rows[row.number].status = 'dismissed';
-      });
-  }
+  const assigned = new Set(targets);
+  const outdated = Object.values(await repliesAt(p)).filter(
+    (row) => row.status === 'ready' && !assigned.has(row.number),
+  );
+  if (outdated.length)
+    await changeReplies(p, async (rows) => {
+      for (const row of outdated)
+        if (rows[row.number]?.version === row.version) rows[row.number].status = 'dismissed';
+    });
   const errors: string[] = [];
-  for (const n of targets) {
+  for (const [index, n] of targets.entries()) {
     signal.throwIfAborted();
+    const message = '正在检查 Issue #' + n + '（' + (index + 1) + '/' + targets.length + '）';
+    const issue = {
+      kind: 'Issue' as const,
+      number: n,
+      url: 'https://github.com/' + p.project.repo + '/issues/' + n,
+      title: '',
+    };
+    await report(message, issue);
     try {
-      await prepareReply(p, n, login, signal);
+      const outcome = await prepareReply(p, n, login, signal);
+      await report('已检查 Issue #' + n, { ...issue, ...outcome });
     } catch (e) {
+      signal.throwIfAborted();
+      await report('检查 Issue #' + n + ' 失败', { ...issue, outcome: '检查失败' });
       errors.push('#' + n + ' ' + String(e));
     }
   }
   if (errors.length) throw Error(errors.join('\n'));
+  return targets.length;
 }
 
 export async function reviewReply(
@@ -361,7 +426,7 @@ export async function reviewReply(
         )
           throw Error('分派或讨论已变化，请重新检查团队提问。');
         automatic?.throwIfAborted();
-        if (automatic && !(await configAt(p)).autoReply) return;
+        if (automatic && !active(await configAt(p), 'scan')) return;
         await github(p.project.repo, ['issue', 'comment', String(number), '--body-file', '-'], {
           input: body.trim() + '\n\n' + marker,
         });

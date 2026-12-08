@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
-import { memberInbox, projectId, validWikiSegment } from './wiki-format.js';
+import { memberDirectory, projectId, validWikiSegment } from './wiki-format.js';
 
 export const experienceDigest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const experienceBranch = /^(pe-[0-9a-f]{24}|pc-[0-9a-f]{24})(?:-([0-9a-f]{12})|-inbox)$/;
 export function personalPage(project: string, login: string, name: string) {
   if (
     !/^[a-z\d][a-z\d-]*$/i.test(login) ||
@@ -14,7 +13,7 @@ export function personalPage(project: string, login: string, name: string) {
     ['skill.md', 'index.md'].includes(name.toLowerCase())
   )
     throw Error('无效的成员经验文件名。');
-  return memberInbox(project, login) + '/' + name;
+  return memberDirectory(project, login) + '/' + name;
 }
 export interface ExperienceConflict {
   id: string;

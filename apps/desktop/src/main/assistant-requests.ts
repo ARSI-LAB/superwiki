@@ -1,4 +1,4 @@
-import { listProjectSessions } from '@superwiki/collector';
+import { recentProjectSessions, summarizeProjectSession } from '@superwiki/collector';
 import { repoSlug } from '@superwiki/core';
 import {
   configureCurator,
@@ -9,7 +9,6 @@ import {
   memberStatus,
   rememberReviewProject,
   requestMemberTask,
-  reviewSelectedSessions,
   reviewSkillStatus,
   setCuratorTask,
   startCurator,
@@ -55,8 +54,6 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
     },
     status: (repo) => curatorStatus(allowedTeam(repo), activeTeam()),
     reviewSkillStatus: () => reviewSkillStatus(activeTeam()),
-    listDreamSessions: () => listProjectSessions(current()),
-    dreamSessions: (ids) => reviewSelectedSessions(current(), ids),
     assistant: () => memberStatus(current()),
     configureAssistant: async (enabled, options) => {
       const dir = current();
@@ -64,6 +61,8 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
       await refreshTray();
       return state;
     },
+    recentSessions: (limit) => recentProjectSessions(current(), limit),
+    summarizeSession: (id) => summarizeProjectSession(current(), id),
     requestAssistant: (task) => requestMemberTask(current(), task),
     assistantReply: (number, version, body, action) => memberReply(current(), number, version, body, action),
   } satisfies Partial<DesktopHandlers>;

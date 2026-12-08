@@ -29,7 +29,7 @@ export function TaskPanel({
   error?: string;
   detail: string;
   children?: ReactNode;
-  actions: ReactNode;
+  actions?: ReactNode;
 }) {
   return (
     <section className="assistant-task" aria-labelledby={id + '-heading'} data-task={id}>
@@ -53,7 +53,7 @@ export function TaskPanel({
       </header>
       <div className="assistant-once">
         <p>{detail}</p>
-        <div className="actions">{actions}</div>
+        {actions && <div className="actions">{actions}</div>}
         {lastManualAt !== undefined && (
           <p>
             上次手动启动　
@@ -73,9 +73,6 @@ export function TaskPanel({
 }
 
 export function ScheduleFields({
-  label,
-  webhook = true,
-  intervalLabel = '轮询间隔（分钟）',
   mode,
   time,
   minutes,
@@ -83,30 +80,30 @@ export function ScheduleFields({
   changeMode,
   changeTime,
   changeMinutes,
-  children,
+  runOnce,
+  runDisabled = disabled,
+  runPending = false,
 }: {
-  label: string;
-  webhook?: boolean;
-  intervalLabel?: string;
-  mode: 'daily' | 'poll' | 'webhook';
+  runOnce(): void;
+  runDisabled?: boolean;
+  runPending?: boolean;
+  mode: 'daily' | 'poll';
   time: string;
   minutes: number | string;
   disabled: boolean;
-  changeMode(mode: 'daily' | 'poll' | 'webhook'): void;
+  changeMode(mode: 'daily' | 'poll'): void;
   changeTime(time: string): Promise<boolean>;
   changeMinutes(minutes: string): Promise<boolean>;
-  children?: ReactNode;
 }) {
   return (
     <div className="assistant-fields">
       <TriggerModes
-        label={label}
+        label="运行频率"
         value={mode}
         disabled={disabled}
         choices={[
           ['daily', '每天'],
-          ['poll', '定时任务'],
-          ...(webhook ? [['webhook', 'GitHub Webhook'] as const] : []),
+          ['poll', '按间隔'],
         ]}
         change={changeMode}
       />
@@ -115,14 +112,22 @@ export function ScheduleFields({
       )}
       {mode === 'poll' && (
         <ScheduleInput
-          label={intervalLabel}
+          label="间隔（分钟）"
           type="number"
           value={String(minutes)}
           disabled={disabled}
           commit={changeMinutes}
         />
       )}
-      {mode === 'webhook' && children}
+      <button
+        type="button"
+        className="secondary run-once"
+        disabled={runDisabled || runPending}
+        aria-busy={runPending || undefined}
+        onClick={runOnce}
+      >
+        {runPending ? '运行中…' : '运行一次'}
+      </button>
     </div>
   );
 }
@@ -170,7 +175,7 @@ function ScheduleInput({
             return;
           }
           if (!event.currentTarget.validity.valid) {
-            setError(type === 'time' ? '请填写有效的本机时间。' : '请输入 1 到 10080 的整数分钟。');
+            setError(type === 'time' ? '请选择每天运行的时间。' : '请输入 1 到 10080 的整数分钟。');
             return;
           }
           if (await commit(draft)) setDraft((current) => (current === draft ? undefined : current));
@@ -182,108 +187,5 @@ function ScheduleInput({
         </span>
       )}
     </label>
-  );
-}
-
-type WebhookPatch = { port?: number; publicUrl?: string; secret?: string };
-
-export function WebhookSettings({
-  port,
-  publicUrl,
-  hasSecret,
-  disabled,
-  commit,
-}: {
-  port: number;
-  publicUrl?: string;
-  hasSecret: boolean;
-  disabled: boolean;
-  commit(patch: WebhookPatch): Promise<boolean>;
-}) {
-  const [draft, setDraft] = useState<{ port?: string; publicUrl?: string; secret?: string }>({});
-  const [error, setError] = useState('');
-  const team = publicUrl !== undefined;
-  const edit = (patch: typeof draft) => {
-    setDraft({ ...draft, ...patch });
-    setError('');
-  };
-  async function save() {
-    const patch: WebhookPatch = {};
-    if (draft.port !== undefined && Number(draft.port) !== port) {
-      const value = Number(draft.port);
-      if (!Number.isInteger(value) || value < 1 || value > 65535) {
-        setError('监听端口须为 1 到 65535 的整数。');
-        return;
-      }
-      patch.port = value;
-    }
-    if (draft.publicUrl !== undefined && draft.publicUrl.trim() !== publicUrl) {
-      const value = draft.publicUrl.trim();
-      const url = URL.parse(value);
-      if (value && (url?.protocol !== 'https:' || url.username || url.password || url.hash)) {
-        setError('请填写有效的公网 HTTPS 回调地址。');
-        return;
-      }
-      patch.publicUrl = value;
-    }
-    if (draft.secret?.trim()) patch.secret = draft.secret;
-    if ((!hasSecret && !patch.secret) || !Object.keys(patch).length) return;
-    if (await commit(patch)) setDraft((current) => (current === draft ? {} : current));
-  }
-
-  return (
-    <div
-      className="assistant-webhook-fields"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) void save();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.target.blur();
-      }}
-    >
-      {team && (
-        <label>
-          公网 HTTPS 回调地址
-          <input
-            data-save-setting
-            type="url"
-            disabled={disabled}
-            value={draft.publicUrl ?? publicUrl}
-            onChange={(event) => edit({ publicUrl: event.currentTarget.value })}
-          />
-        </label>
-      )}
-      <label>
-        {team ? '本机监听端口' : '监听端口'}
-        <input
-          data-save-setting
-          type="number"
-          min={1}
-          max={65535}
-          disabled={disabled}
-          value={draft.port ?? port}
-          onChange={(event) => edit({ port: event.currentTarget.value })}
-        />
-      </label>
-      <label>
-        {team ? '签名密钥' : 'Webhook 密钥'}
-        <input
-          data-save-setting
-          type="password"
-          autoComplete="new-password"
-          disabled={disabled}
-          placeholder={hasSecret ? '已设置，留空沿用' : ''}
-          value={draft.secret ?? ''}
-          onChange={(event) => edit({ secret: event.currentTarget.value })}
-        />
-      </label>
-      {error ? (
-        <span className="assistant-setting-error" role="alert">
-          {error}
-        </span>
-      ) : (
-        !hasSecret && <p>填写签名密钥后将自动保存 Webhook 设置。</p>
-      )}
-    </div>
   );
 }

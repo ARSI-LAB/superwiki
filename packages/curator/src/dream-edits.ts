@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import type Token from 'markdown-it/lib/token.mjs';
-import { isMemberInbox, git, readGitBlobs, readWikiTree } from '@superwiki/core';
+import { isMemberFile, git, readGitBlobs, readWikiTree } from '@superwiki/core';
 
 import { redactExperienceText } from '@superwiki/collector';
 import { evidenceAt, fixedSource } from './dream-evidence.js';
@@ -46,7 +46,7 @@ export async function validateDreamTree(
   const inspect = [...files].filter(
     ([path]) =>
       path.endsWith('.md') &&
-      !isMemberInbox(path) &&
+      !isMemberFile(path) &&
       (changed.has(path) || deleted.size || revisedSources.size),
   );
   const fixedPrefix = 'https://github.com/' + repo + '/blob/';
@@ -81,7 +81,7 @@ export async function validateDreamTree(
     }
   }
   const sourceModes = new Set(
-    originals.filter((v) => isMemberInbox(v.split('\t')[1] ?? '')).map((v) => v.split('\t')[0]),
+    originals.filter((v) => isMemberFile(v.split('\t')[1] ?? '')).map((v) => v.split('\t')[0]),
   );
   for (const path of changed) {
     const blob = files.get(path);

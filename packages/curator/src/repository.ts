@@ -1,20 +1,6 @@
 import { mkdir, access } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import {
-  git,
-  gitBytes,
-  readGitBlobs,
-  conflictPath,
-  checkConflict,
-  personalPage,
-  experienceBranch,
-  readWikiTree,
-  submissionBranch,
-  memberInbox,
-  legacyMemberInbox,
-  checkWikiPath,
-  InvalidWikiTree,
-} from '@superwiki/core';
+import { git, readGitBlobs, readWikiTree, memberDirectory, InvalidWikiTree } from '@superwiki/core';
 import type { Meta, Pull } from './github.js';
 
 const shaPattern = /^[a-f0-9]{40,64}$/;
@@ -82,120 +68,34 @@ export async function wikiAt(dir: string, commit: string, projectId: string, que
   return { pages, omitted: entries.length - Object.keys(pages).length };
 }
 /** Check the final PR diff against its common ancestor, including author amendments. */
-export async function archivePath(dir: string, pr: Pull, base: string) {
-  const head = checkSha(pr.head.sha);
-  const parent = checkSha(await git(dir, ['merge-base', base, head]));
-  const branch = submissionBranch(pr.head.ref);
-  if (!branch || branch.id.toLowerCase() === 'index') return;
-  const root = memberInbox(branch.projectId, branch.login!) + '/' + branch.id;
-  const changes = (await git(dir, ['diff', '--no-renames', '--name-status', '-z', parent, head])).split('\0');
-  changes.pop();
-  const paths = changes.filter((_, i) => i % 2 === 1);
-  const managed = experienceBranch.exec(branch.id);
-  if (managed) {
-    const id = managed[1],
-      login = branch.login!.toLowerCase();
-    if (!paths.length) return;
-    if (managed[2]) {
-      // Pre-consolidation branches carry the first submitted tree's prefix. Keep the original
-      // commit reachable when the member amends the same PR, and validate the whole current diff below.
-      const trees = await git(dir, ['log', '--format=%T', parent + '..' + head]);
-      if (!trees.split('\n').some((tree) => tree.startsWith(managed[2]))) return;
-    }
-    const dispute = id.startsWith('pc-');
-    try {
-      if (dispute) {
-        const path = conflictPath(branch.projectId, login, id);
-        if (
-          paths.length !== 1 ||
-          paths[0] !== path ||
-          changes[0] !== 'A' ||
-          (await git(dir, ['ls-tree', base, '--', path]))
-        )
-          return;
-        if (!/^100644 blob /.test(await git(dir, ['ls-tree', head, '--', path]))) return;
-        const bytes = await gitBytes(dir, ['show', head + ':' + path]);
-        if (bytes.length > 240000) return;
-        checkConflict(
-          branch.projectId,
-          JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
-          login,
-          id,
-        );
-        return path;
-      }
-      const legacy = legacyMemberInbox(branch.projectId, login);
-      if (
-        await git(dir, [
-          'diff',
-          '--name-only',
-          parent,
-          base,
-          '--',
-          memberInbox(branch.projectId, login),
-          legacy,
-        ])
-      )
-        return;
-      for (let i = 0; i < paths.length; i++) {
-        const path = paths[i];
-        if (
-          (personalPage(branch.projectId, login, posix.basename(path)) !== path &&
-            !(changes[i * 2] === 'D' && path === legacy + '/' + posix.basename(path))) ||
-          !['A', 'M', 'D'].includes(changes[i * 2])
-        )
-          return;
-        if (changes[i * 2] === 'D') {
-          if (
-            path.startsWith(legacy + '/') &&
-            (await git(dir, ['ls-tree', parent, '--', legacy + '/SKILL.md']))
-          )
-            return;
-          if (!/^100644 blob /.test(await git(dir, ['ls-tree', parent, '--', path]))) return;
-          continue;
-        }
-        if (!/^100644 blob /.test(await git(dir, ['ls-tree', head, '--', path]))) return;
-        const bytes = await gitBytes(dir, ['show', head + ':' + path]);
-        if (
-          !bytes.length ||
-          bytes.length > 240000 ||
-          bytes.includes(0) ||
-          !new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim()
-        )
-          return;
-      }
-      await readWikiTree(dir, head, branch.projectId);
-      return paths.find((_, i) => changes[i * 2] !== 'D') ?? paths[0];
-    } catch {
-      return;
-    }
-  }
-  if (!paths.length || changes.some((v, i) => i % 2 === 0 && v !== 'A')) return;
-  const bundle = paths.every((path) => path.startsWith(root + '/'));
-  const entry = bundle ? root + '/SKILL.md' : root + '.md';
-  if (!paths.includes(entry) || (!bundle && paths.length !== 1)) return;
-  if (await git(dir, ['ls-tree', base, '--', root, root + '.md'])) return;
-  const files = (await git(dir, ['ls-tree', '-rzl', head, '--', bundle ? root : entry]))
+export async function memberChanges(dir: string, pr: Pull, base: string, projectId: string) {
+  const prefix = memberDirectory(projectId, pr.user!.login) + '/';
+  const parent = await git(dir, ['merge-base', base, pr.head.sha]);
+  const paths = (await git(dir, ['diff', '--no-renames', '--name-only', '-z', parent, pr.head.sha, '--']))
     .split('\0')
     .filter(Boolean);
-  const seen = new Map<string, string>();
-  for (const file of files) {
-    const match = /^(100644|100755) blob [a-f0-9]+ +(\d+)\t(.+)$/s.exec(file);
-    if (!match || (match[3] === entry && Number(match[2]) > 120000)) return;
-    try {
-      checkWikiPath(match[3], seen);
-    } catch (error) {
-      if (error instanceof InvalidWikiTree) return;
-      throw error;
-    }
-  }
+  if (!paths.length || !paths.every((path) => path.startsWith(prefix))) return;
   try {
-    const body = new TextDecoder('utf-8', { fatal: true }).decode(
-      await gitBytes(dir, ['show', head + ':' + entry]),
-    );
-    if (!body.trim() || body.includes('\0')) return;
-  } catch {
-    return;
+    let tree = pr.head.sha;
+    if (parent !== base) {
+      try {
+        tree = (await git(dir, ['merge-tree', '--write-tree', base, pr.head.sha])).split('\n')[0]!;
+      } catch (error) {
+        if ((error as Error & { cause?: { code?: number } }).cause?.code === 1) return;
+        throw error;
+      }
+      const mergedPaths = (await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, tree]))
+        .split('\0')
+        .filter(Boolean);
+      if (!mergedPaths.every((p) => p.startsWith(prefix))) return;
+    }
+    const files = await readWikiTree(dir, tree, projectId);
+    return {
+      entry:
+        paths.find((path) => files.has(path) && path.endsWith('/SKILL.md')) ??
+        paths.find((path) => files.has(path)),
+    };
+  } catch (error) {
+    if (!(error instanceof InvalidWikiTree)) throw error;
   }
-  return entry;
 }

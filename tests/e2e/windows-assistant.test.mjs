@@ -45,22 +45,22 @@ test(
       await button('关闭个人自动化').waitFor({ timeout: 20000 });
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
       const error = page
-        .getByRole('region', { name: '本地 Dreaming' })
+        .getByRole('region', { name: '从 Agent 会话整理经验' })
         .locator('details.assistant-task-error');
       await error.locator('summary').click({ timeout: 15000 });
       assert.match(await error.innerText(), /503/);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
       await page.getByText(/已准备 1 份经验草稿/).waitFor();
       assert.equal(model.requests.length, 2);
-      await button('预览草稿 PR').click();
+      await button('查看待分享草稿').click();
       await button('预览分享').click();
       assert.match(
-        await page.getByRole('article', { name: '草稿预览' }).innerText(),
+        await page.getByRole('dialog').getByRole('region', { name: 'PR 文件差异' }).innerText(),
         /恢复前先核对检查点[\s\S]*fixture-thread/,
       );
       await button('继续编辑').click();
       await button('个人自动化').click();
-      await page.getByLabel('整理后自动分享草稿').check();
+      await page.getByLabel('整理后自动提交全部待分享内容').check();
       await page.waitForFunction(async () => (await window.superwiki.assistant()).config.autoShare);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
       await page.getByText(/退出状态 2/).waitFor();

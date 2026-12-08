@@ -4,7 +4,6 @@ import { writeGitTree, type TreeEdit } from './git-tree.js';
 import { git, gitBytes } from './adapters.js';
 import { binding, local, locked, readJson, writeJson } from './local.js';
 import { checkWikiPath } from './wiki-tree.js';
-import { isMemberInbox } from './wiki-format.js';
 import { mirror, snapshotState } from './knowledge.js';
 import { publishWikiRevision, type WikiRevision } from './wiki-publish.js';
 
@@ -135,8 +134,6 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
     validPath(target);
     if (![target, change.path].every((p) => p.startsWith(s.projectId + '/')))
       throw Error('只能编辑当前项目。');
-    if ([target, change.path].some(isMemberInbox))
-      throw Error('成员目录中的投稿保留原文，请通过待分享提交补充。');
     if (
       change.kind !== 'remove' &&
       files.some(
@@ -151,7 +148,7 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
       // Compare the new name against the remaining paths, including directory prefixes.
       if (target !== source?.path) {
         for (const file of files) {
-          if (file.path !== source?.path && !isMemberInbox(file.path)) checkWikiPath(file.path, keys);
+          if (file.path !== source?.path) checkWikiPath(file.path, keys);
         }
       }
       checkWikiPath(target, keys);
@@ -198,10 +195,6 @@ export function publishWikiEdit(projectDir: string, revision: string, title: str
     verify(s, revision);
     const original = await git(dir, ['rev-parse', s.base + '^{tree}']);
     if (original === s.tree) throw Error('工作区没有改动。');
-    const changed = (await git(dir, ['diff', '--no-renames', '--name-only', '-z', s.base, s.tree])).split(
-      '\0',
-    );
-    if (changed.some(isMemberInbox)) throw Error('普通编辑不能修改归档材料，请通过待分享提交补充。');
     const receipt = await publishWikiRevision(dir, s, {
       title,
       target: pushRepo,
