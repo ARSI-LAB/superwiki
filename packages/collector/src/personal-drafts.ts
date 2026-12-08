@@ -7,7 +7,7 @@ import { redact } from './privacy.js';
 
 function paths(p: Project, g: Group) {
   return g.conflict
-    ? [core.conflictPath(p.projectId, p.memberLogin!, g.id)]
+    ? ['GitHub Issue · ' + p.repo + ' · ' + p.projectId]
     : g.changes.map((c) => core.personalPage(p.projectId, p.memberLogin!, c.name));
 }
 function archiveSummary(p: Project, summary: string) {
@@ -74,10 +74,13 @@ async function view(p: Project, g: Group): Promise<Preview> {
     base: g.base,
     hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
     pr: {
-      title: g.title.slice(0, 230),
+      ...(g.conflict ? { kind: 'issue' as const } : {}),
+      title: (g.conflict ? '裁决：' + g.conflict.question : g.title).slice(0, 230),
       path: targets.join('\n'),
       login: p.memberLogin!,
-      body: archiveSummary(p, g.reason) + '\n\n' + targets.map((f) => '• ' + f).join('\n'),
+      body: g.conflict
+        ? core.conflictIssueBody(p.projectId, g.conflict).split('\n\n<!-- superwiki:decision ')[0]!
+        : archiveSummary(p, g.reason) + '\n\n' + targets.map((f) => '• ' + f).join('\n'),
     },
   };
 }
@@ -247,25 +250,42 @@ export async function publish(
     const login = (await core.currentLogin()).toLowerCase();
     if (login !== p.memberLogin || v.pr?.login !== login) throw Error('当前 GitHub 账号与成员经验不匹配。');
     if (redact(v.body) !== v.body) throw Error('待分享经验包含敏感内容。');
+    if (g.conflict) {
+      const dispute = core.checkConflict(p.projectId, g.conflict, login, g.id);
+      if (
+        Object.values(dispute)
+          .flat()
+          .some((s) => typeof s === 'string' && redact(s) !== s)
+      )
+        throw Error('争议材料包含敏感内容。');
+      const issue = await core.shareConflictIssue(p.repo, p.projectId, dispute, login);
+      const receipt = {
+        repo: p.repo,
+        id: g.id,
+        number: issue.number,
+        url: issue.html_url,
+        title: v.title,
+        branch: '',
+        hash: v.hash,
+        kind: 'issue' as const,
+      };
+      g.published = receipt;
+      await core.writeJson(path, l);
+      await core.writeJson(
+        await core.local(p, 'state', 'submissions', 'inbox.' + login + '.' + g.id + '.json'),
+        receipt,
+      );
+      return receipt;
+    }
     if (!g.intent) {
       for (const change of v.changes ?? []) {
         const archive = await core.local(p, 'cache', snapshot.commit, change.path);
         if (((await core.maybeRead(archive))?.toString('utf8') ?? null) !== change.before)
           throw Error('成员原文在复核时已变化，请重新预览。');
       }
-      const edits: TreeEdit[] = g.conflict
-        ? [
-            {
-              path: core.conflictPath(p.projectId, login, g.id),
-              body: JSON.stringify(g.conflict, null, 2) + '\n',
-              mode: '100644',
-            },
-          ]
-        : (v.changes ?? []).map((c) =>
-            c.after === null
-              ? { path: c.path, remove: true }
-              : { path: c.path, mode: '100644', body: c.after },
-          );
+      const edits: TreeEdit[] = (v.changes ?? []).map((c) =>
+        c.after === null ? { path: c.path, remove: true } : { path: c.path, mode: '100644', body: c.after },
+      );
       const tree = await core.writeGitTree(mirror, snapshot.commit, edits);
       g.intent = { base: snapshot.commit, tree, hash: v.hash };
       await core.writeJson(path, l);

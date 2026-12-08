@@ -113,17 +113,20 @@ export const projectCommands = [
     run: ({ project, argument }) => personal.previewForPublish(project, argument),
     format(result) {
       const { pr } = result;
-      const details = pr ? '\nPR 标题  ' + pr.title + '\nPR 说明  ' + pr.body + '\n投稿路径  ' + pr.path : '';
+      const channel = pr?.kind === 'issue' ? 'Issue' : 'PR';
+      const details = pr
+        ? '\n' + channel + ' 标题  ' + pr.title + '\n' + channel + ' 说明  ' + pr.body + '\n目标  ' + pr.path
+        : '';
       return `目标仓库  ${result.repo}${details}\n草稿  ${result.id}\nSHA-256  ${result.hash}\n\n${result.changes?.length ? result.changes.map((c) => c.path + '\n' + c.reason + '\n修改前\n' + (c.before ?? '（尚未归档）') + (c.localBefore ? '\n本地原稿\n' + c.localBefore : '') + '\n修改后\n' + (c.after ?? '（撤回）')).join('\n\n') : result.files ? JSON.stringify(result.files, null, 2) : result.body}`;
     },
   }),
   defineCommand({
     name: 'draft publish',
     argument: '<文件、目录或变更组 ID>',
-    description: '将已确认的预览版本提交为 PR',
+    description: '分享已确认的经验或争议',
     run: ({ project, argument }) => personal.publish(project, argument),
     format(result) {
-      return `分享 PR #${result.number} · ${result.repo}\n${result.url}`;
+      return `分享 ${result.kind === 'issue' ? 'Issue' : 'PR'} #${result.number} · ${result.repo}\n${result.url}`;
     },
   }),
   defineCommand({

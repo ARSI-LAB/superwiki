@@ -8,6 +8,7 @@ export interface Comment {
   updated_at: string;
 }
 export interface Issue {
+  user?: { login: string } | null;
   number: number;
   title: string;
   body: string | null;
@@ -65,6 +66,15 @@ export function isSubmission(p: Pull, repo: string, projectId: string) {
         p.base.repo.full_name.toLowerCase() === repo.toLowerCase(),
     )
   );
+}
+export async function maintainsWiki(repo: string, login: string) {
+  const permission = JSON.parse(
+    await github(repo, [
+      'api',
+      'repos/' + repo + '/collaborators/' + encodeURIComponent(login) + '/permission',
+    ]),
+  );
+  return ['maintain', 'admin'].includes(permission.role_name) || permission.permission === 'admin';
 }
 export function makeHost(repo: string, projectId: string): Host {
   const endpoint = 'repos/' + repo;

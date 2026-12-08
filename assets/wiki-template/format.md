@@ -11,6 +11,5 @@
 | memory/ | 项目特有的机制、配置关系、限制、失败教训及决策背景，区分实测与待核验内容 |
 | members/index.md | 本项目成员索引 |
 | members/<账号>/ | index.md 是成员首页，经验 Markdown 和完整 Skill 直接按成员归档 |
-| curator/memory.md | 本项目的 Curator 整理手册 |
 
 整理后的正文引用固定提交上的原材料。同一份原稿可以支撑多个条目。团队 Dreaming 保留成员投稿原件。成员可以另写补充稿，也可以通过个人经验管理器为本人已归档的 Markdown 提交修订或撤回 PR。历史正文可通过固定提交查阅。各项目独立运行 Dreaming。

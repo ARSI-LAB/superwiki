@@ -27,7 +27,7 @@ export const curatorCommands = [
   defineCommand({
     name: 'curator conflicts',
     flags: ['repo', 'project-id'],
-    description: '调查已归档的个人经验争议，按授权人的回复更新裁决 PR',
+    description: '处理项目争议 Issue，按授权决定提交正文修订 PR',
     async run(ctx) {
       const target = await repo(ctx);
       return { conflicts: await workers.reviewExperienceConflicts(target.repo, target) };

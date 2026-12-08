@@ -120,6 +120,29 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       const { draftPath } = await collect(cwd, id);
       assert.equal(path.relative(checkout, draftPath).split(path.sep)[0], '.superwiki');
     }
+    const previousHost = await readFile(env.GH_STATE, 'utf8');
+    try {
+      model.managerResponses.push({
+        files: {},
+        conflicts: {
+          'decision.md':
+            '# 标识符保留前导零？\n范围：个人\n## 双方观察\n- 文本保留\n- 数值丢失\n## 依据\n- 记录 A\n- 记录 B\n## 可选方案\n- 文本\n- 数值',
+        },
+      });
+      const {
+        conflicts: [dispute],
+      } = await collect(checkout, 'conflicting-observations');
+      const preview = await call(checkout, 'draft', 'preview', dispute.id);
+      assert.equal(preview.pr.kind, 'issue');
+      assert.equal(await readFile(env.GH_STATE, 'utf8'), previousHost);
+      const shared = await call(checkout, 'draft', 'publish', dispute.id);
+      assert.equal(shared.kind, 'issue');
+      assert.equal((await call(checkout, 'draft', 'publish', dispute.id)).url, shared.url);
+      assert.equal(JSON.parse(await readFile(env.GH_STATE, 'utf8')).issues.length, 1);
+      assert.equal(await git(bare, 'rev-parse', 'main'), first);
+    } finally {
+      await writeFile(env.GH_STATE, previousHost);
+    }
     const calls = model.requests.length;
     await assert.rejects(collect(moved, 'moved'), (err) => {
       assert.match(JSON.parse(err.stderr).error, /多个已接入的检出/);
@@ -134,10 +157,13 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     });
     assert.equal(model.requests.length, calls);
   });
+  assert.deepEqual(
+    (await git(bare, 'ls-tree', '--name-only', first + ':storefront')).split('\n').map((s) => s.trim()),
+    ['PROJECT.md', 'members', 'memory', 'rule', 'skill', 'workflow'],
+  );
   for (const file of [
     'format.md',
     'storefront/PROJECT.md',
-    'storefront/curator/memory.md',
     'storefront/rule/index.md',
     'storefront/workflow/index.md',
     'storefront/skill/index.md',
@@ -317,6 +343,9 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.equal(await git(remote, 'show', 'HEAD:format.md'), '# 团队收录约定');
     assert.deepEqual(await call(a, 'wiki', 'projects', slug), []);
     await call(a, 'wiki', 'add-project', slug, '--project-id', 'client');
+    const memberIndex = await git(remote, 'show', 'HEAD:client/members/index.md');
+    assert.ok(memberIndex.includes('<成员登录名>/<经验文件名>.md'));
+    assert.equal(await git(remote, 'ls-tree', 'HEAD', '--', 'client/members/inbox'), '');
     assert.equal(await git(remote, 'show', 'HEAD:.github/ISSUE_TEMPLATE/client.yml'), 'name: 跟进 client');
     await git(remote, 'cat-file', '-e', 'HEAD:templates/member/index.md');
     const head = await git(remote, 'rev-parse', 'HEAD');

@@ -56,7 +56,7 @@ export async function validateDreamTree(
         link.startsWith('https://github.com/' + repo + '/') &&
         (link.includes('/curator/decisions/') ||
           link.includes('/curator/conflicts/team/tc-') ||
-          /\/pull\/\d+#issuecomment-\d+$/.test(link)),
+          /\/(?:pull|issues)\/\d+#issuecomment-\d+$/.test(link)),
     );
   const retained = new Set<string>();
   const removedAuthorities = new Set<string>();
@@ -106,6 +106,7 @@ export async function validateDreamTree(
       if (previous) {
         const old = markdownLinks(await git(dir, ['show', base + ':' + entry.path]));
         const authority = decisionLinks(old);
+        if (authority.some((link) => links.has(link))) supported = true;
         if (authority.some((link) => !links.has(link)))
           throw Error('已有人工裁决的来源须保留，改变裁决请提交团队争议：' + entry.path);
       }

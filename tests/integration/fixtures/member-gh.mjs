@@ -59,6 +59,10 @@ switch (command) {
     break;
   }
   case 'api --paginate': {
+    if (/\/issues\?per_page=100&state=(all|open)$/.test(args[3] ?? '')) {
+      emit([state.issues ?? []]);
+      break;
+    }
     if (args[2] === '--slurp' && args[3]?.includes('/issues?state=all&labels=bounty,project:')) {
       emit([state.issues.map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);
       break;
@@ -142,6 +146,22 @@ switch (command) {
     emit(matching(state.issues || []).filter((issue) => issue.number !== state.unindexedIssue));
     break;
   case 'api --method': {
+    if (args[2] === 'POST' && args[3] === 'repos/' + process.env.SUPERWIKI_TEST_REPO + '/issues') {
+      const data = JSON.parse(readFileSync(0, 'utf8')),
+        issues = (state.issues ??= []),
+        number = issues.length + 1;
+      const row = {
+        ...data,
+        number,
+        state: 'open',
+        user: { login },
+        html_url: 'https://github.com/' + process.env.SUPERWIKI_TEST_REPO + '/issues/' + number,
+      };
+      issues.push(row);
+      writeFileSync(store, JSON.stringify(state));
+      emit(row);
+      break;
+    }
     const pr = Object.values(state.pulls).find(
       (p) => args[3] === 'repos/' + process.env.SUPERWIKI_TEST_REPO + '/pulls/' + p.number,
     );

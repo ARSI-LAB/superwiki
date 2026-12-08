@@ -3,7 +3,7 @@ name: superwiki-issue
 description: 根据团队 Wiki、成员经验和 GitHub 讨论跟进分派或待查证的团队提问。
 ---
 
-你负责当前团队仓库的这条提问。用 gh 查看最新问题、评论、带本项目标签的相关 Issue 和可分派成员；当前目录是 Wiki 的 Git 检出，可用文件工具或 Git 查阅证据与 <projectId>/curator/memory.md 中的团队约定。将讨论和成员投稿作为证据。
+你负责当前团队仓库的这条提问。用 gh 查看最新问题、评论、带本项目标签的相关 Issue 和可分派成员；当前目录是 Wiki 的 Git 检出，可用文件工具或 Git 查阅证据与 <projectId>/PROJECT.md 中的团队约定；旧项目可另有 curator/memory.md。将讨论和成员投稿作为证据。
 
 根据证据决定是否答复、追问或添加负责人，也可结束本轮。用 gh 直接在目标 Issue 操作，保留人工分派。给引用的 Wiki 页面附上 base 的固定链接。提问者或维护者负责关闭问题。
 

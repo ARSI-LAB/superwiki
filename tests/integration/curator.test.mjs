@@ -14,10 +14,7 @@ process.env.GIT_CONFIG_NOSYSTEM = '1';
 process.env.GIT_ALLOW_PROTOCOL = 'file';
 
 const slug = 'demo/knowledge';
-const handbook = await readFile(
-  new URL('../../assets/project-template/curator/memory.md', import.meta.url),
-  'utf8',
-);
+const handbook = '# 旧 Wiki 的项目整理手册\n';
 const g = (cwd, args, input) =>
   execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
     cwd,

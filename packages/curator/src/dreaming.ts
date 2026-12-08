@@ -1,6 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { commitGitTree, git, locked, writeGitTree } from '@superwiki/core';
+import {
+  commitGitTree,
+  git,
+  locked,
+  shareConflictIssue,
+  writeGitTree,
+  type ExperienceConflict,
+} from '@superwiki/core';
 import type { Host } from './github.js';
 import { checkout } from './repository.js';
 import { digest, readJson, storeJson } from './state.js';
@@ -8,7 +15,7 @@ import { withTeamCheckout, type TeamAgent } from './team-agent.js';
 import { bindDreamDirectories, dreamRepositories } from './dream-repositories.js';
 import { validateDreamTree } from './dream-edits.js';
 
-import { deliverQuestions, readDreamActions, retainTeamCases, type DreamQuestion } from './dream-actions.js';
+import { deliverQuestions, readDreamActions, type DreamQuestion } from './dream-actions.js';
 import { dreamDiscussions, dreamingInstructions, materialDiff, strategyVersion } from './dream-material.js';
 import { checkNewEntrypoints } from './dream-navigation.js';
 import { runDreamAgent } from './dream-workspace.js';
@@ -31,6 +38,7 @@ interface Pending {
   report: Checkpoint;
   questions?: DreamQuestion[];
   cases?: string[];
+  disputes?: ExperienceConflict[];
 }
 type DreamHost = Pick<Host, 'meta' | 'login' | 'teamIssues' | 'comments' | 'createQuestion'>;
 function publicReport(saved: DreamReport): DreamReport {
@@ -134,6 +142,13 @@ export function dream(
     async function finish(item: Pending, current: string) {
       const questions = await deliverQuestions(host, projectId, item.questions ?? []);
       if (questions.length) item.report.questions = questions;
+      if (item.disputes?.length) {
+        const login = await host.login();
+        item.report.conflicts = [];
+        for (const dispute of item.disputes)
+          item.report.conflicts.push((await shareConflictIssue(repo, projectId, dispute, login)).html_url);
+        await storeJson(join(root, 'experience-conflicts.json'), { repo, open: true });
+      }
       if (item.cases?.length) {
         await storeJson(join(root, 'experience-conflicts.json'), { repo, open: true });
         const resolved = await reconcileConflicts(
@@ -162,7 +177,8 @@ export function dream(
     const saved = await readJson<Checkpoint>(done);
     const instructions = await dreamingInstructions();
     const strategy = await strategyVersion(mirror, base, projectId, instructions);
-    const discussions = await dreamDiscussions(host);
+    const pendingTargets = new Set<string>();
+    const discussions = await dreamDiscussions(host, repo, projectId, pendingTargets);
     const issues = Object.fromEntries(discussions.map((d) => [d.number, digest(d)]));
     const discussionVersion = digest(issues);
     const prior =
@@ -208,9 +224,9 @@ export function dream(
       await storeJson(join(audit, 'input.json'), task);
       async function inspectEdits() {
         const staged = await stageWiki(mirror, dir, base, projectId);
-        let official = await bindDreamDirectories(mirror, base, staged, repo, repositories);
+        let official = staged;
         const actions = await readDreamActions(dir, projectId, repo, base, links);
-        const held = [...new Set(actions.cases.flatMap((c) => c.targets))];
+        const held = [...new Set([...pendingTargets, ...actions.cases.flatMap((c) => c.targets)])];
         const restore = [];
         for (const path of held) {
           if (!(await git(mirror, ['diff', '--name-only', base, official, '--', path]))) continue;
@@ -221,6 +237,7 @@ export function dream(
           } else restore.push({ path, remove: true as const });
         }
         if (restore.length) official = await writeGitTree(mirror, official, restore);
+        official = await bindDreamDirectories(mirror, base, official, repo, repositories);
         await validateDreamTree(
           mirror,
           base,
@@ -246,8 +263,7 @@ export function dream(
       const latest = await checkout(mirror, meta, projectId);
       if (latest !== base) throw Error('默认分支已更新，下轮从新提交重新整理。');
       const { official, actions } = await inspectEdits();
-      const caseEdits = await retainTeamCases(mirror, projectId, base, official, actions.cases);
-      const tree = caseEdits.length ? await writeGitTree(mirror, official, caseEdits) : official;
+      const tree = official;
       const commit =
         tree === (await git(mirror, ['rev-parse', base + '^{tree}']))
           ? base
@@ -262,7 +278,7 @@ export function dream(
         base,
         report,
         questions: actions.questions,
-        cases: actions.cases.map((c) => c.id),
+        disputes: actions.cases,
       };
       await writeFile(
         join(audit, 'knowledge.diff'),

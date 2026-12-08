@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { reviewExperienceConflicts } from './experience-conflicts.js';
 import { listenForCommands } from './curator-mailbox.js';
-import { repoSlug } from '@superwiki/core';
+import { repoSlug, conflictIssues } from '@superwiki/core';
 import { dailySlot, kinds, taskSelection, readConfig, scheduleFor, validateWebhook } from './config.js';
 import { controlCurator, residentSince } from './curator-control.js';
 import { curatorStatus, pollInterval, scheduleStatus } from './curator-status.js';
@@ -210,12 +210,17 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       )?.open;
       if (
         tasks.includes('dreaming') ||
-        (pendingConflicts &&
-          (hadItems || tasks.includes('submission') || (!opts.once && now >= nextConflictCheck)))
+        (pendingConflicts && (hadItems || (!opts.once && now >= nextConflictCheck))) ||
+        tasks.includes('submission')
       ) {
         nextConflictCheck = Date.now() + 60_000;
         try {
-          await reviewExperienceConflicts(repo, opts);
+          if (
+            pendingConflicts ||
+            tasks.includes('dreaming') ||
+            (await conflictIssues(repo, opts.projectId, 'open')).length
+          )
+            await reviewExperienceConflicts(repo, opts);
         } catch (error) {
           failed.add('submission');
           errors.push((error as Error).message);

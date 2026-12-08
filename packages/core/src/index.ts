@@ -1,3 +1,9 @@
+export {
+  conflictIssues,
+  readConflictBody,
+  shareConflictIssue,
+  conflictIssueBody,
+} from './conflict-issues.js';
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
 export { SuperWikiError } from './errors.js';
 export { hasLabel, submissionBranch, isSubmissionPull } from './github-items.js';
@@ -86,6 +92,7 @@ export {
   githubCodeName,
   repositoryDirectories,
   repositoryIndex,
+  readRepositoryIndex,
   type CodeProject,
 } from './code-repositories.js';
 export type { Draft, Preview } from './drafts.js';

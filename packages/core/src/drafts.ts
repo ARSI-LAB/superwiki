@@ -42,7 +42,7 @@ export interface Preview extends Draft {
   projectDir: string;
   repo: string;
   hash: string;
-  pr?: { title: string; path: string; body: string; login: string };
+  pr?: { kind?: 'issue'; title: string; path: string; body: string; login: string };
   files?: { path: string; size: number; mode: string; hash: string; text?: string }[];
 }
 

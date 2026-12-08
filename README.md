@@ -159,7 +159,7 @@ Personal Experience Manager 通过 Codex CLI 使用同一个 Collector 模型服
 
 `collect` 返回的 `changeSets` 列出改动的文件和理由，`conflicts` 列出可独立分享的争议。单文件另有可编辑的 `draftPath`。用 `superwiki draft preview <变更组ID>` 查看整组旧文、改稿和来源，确认后用 `superwiki draft publish <变更组ID>` 提交一个 PR。投稿前程序复核当前成员目录和本地文件；差异有变化时需再预览。文件命令结束在本地，个人助手按成员的自动分享设置执行。
 
-已归档的本人经验可在原路径修订；查看原投稿时使用归档提交的固定链接。Curator 会调查已分享的争议，通过裁决 PR 听取成员或维护者意见，按回复修改同一 PR，再由人审核合并。维护者可运行 `superwiki curator conflicts --repo <owner/wiki> --project-id <项目标识>` 立即处理。
+已归档的本人经验可在原路径修订；查看原投稿时使用归档提交的固定链接。个人经验与团队知识的争议在项目 Issue 中讨论。成员或维护者在 Issue 给出授权决定；需要修改正文时，Curator 提交关联 PR 供审核，合并后关闭 Issue。维护者可运行 `superwiki curator conflicts --repo <owner/wiki> --project-id <项目标识>` 立即处理。
 
 在桌面「待分享」点「生成经验模版」，即可新建本地草稿。填写经验标题、适用场景、做法和验证结果后，可以预览分享，确认后才会创建分享 PR。
 选中草稿后，也可以点「删除草稿」并确认，将 Markdown 文件或整个 Skill 目录移到系统废纸篓。

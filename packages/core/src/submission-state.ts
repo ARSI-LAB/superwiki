@@ -2,6 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { local, readJson, type Project } from './local.js';
 
 export interface Submission {
+  kind?: 'issue';
   repo: string;
   id: string;
   number: number;
