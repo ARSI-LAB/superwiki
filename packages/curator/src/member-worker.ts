@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { withProjectSelection, findBinding, locked, writeJson } from '@superwiki/core';
+import { withProjectSelection, binding, locked, writeJson } from '@superwiki/core';
 import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
 import { collectRecentSessions } from '@superwiki/collector';
@@ -53,13 +53,8 @@ async function runOwnedMember(
 ) {
   const worker = workerPaths(p, task);
   async function verifyBinding() {
-    const bound = await findBinding(p.project.projectDir);
-    if (
-      bound?.repo !== p.project.repo ||
-      bound.projectId !== p.project.projectId ||
-      bound.memberLogin !== config.login
-    )
-      throw Error('项目绑定已变化，请重新开启助手。');
+    const bound = await binding(p.project.projectDir);
+    if (bound.memberLogin !== config.login) throw Error('项目绑定已变化，请重新开启助手。');
   }
   const progress = await taskProgress(p, task);
   const controller = new AbortController();

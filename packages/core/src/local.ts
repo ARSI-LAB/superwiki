@@ -173,6 +173,13 @@ export async function readBinding(projectDir: string): Promise<Project | null> {
 }
 
 type BoundSelection = { repo: string; projectId: string; dir: string };
+export function matchesSelection(project: Project, expected: BoundSelection) {
+  return (
+    project.projectDir === expected.dir &&
+    project.projectId === expected.projectId &&
+    project.repo.toLowerCase() === expected.repo.toLowerCase()
+  );
+}
 const selection = new AsyncLocalStorage<BoundSelection>();
 export function withProjectSelection<T>(bound: BoundSelection, action: () => T) {
   return selection.run(bound, action);
@@ -185,13 +192,7 @@ export async function binding(cwd: string): Promise<Project> {
       '本项目尚未加入团队知识库，先用 superwiki wiki projects <owner/repo> 查询标识，再执行 superwiki project join <owner/repo> --project-id <标识>。',
     );
   const expected = selection.getStore();
-  if (
-    expected &&
-    (project.projectDir !== expected.dir ||
-      project.repo.toLowerCase() !== expected.repo.toLowerCase() ||
-      project.projectId !== expected.projectId)
-  )
-    throw Error('当前项目绑定已变化，请重新打开该操作。');
+  if (expected && !matchesSelection(project, expected)) throw Error('当前项目绑定已变化，请重新打开该操作。');
   return project;
 }
 

@@ -8,6 +8,7 @@ import {
   personalPage,
   readJson,
   snapshotState,
+  submissionStateFile,
   type Project,
 } from '@superwiki/core';
 import type { Group, Ledger, Page, View } from './personal-types.js';
@@ -23,7 +24,11 @@ export function ledgerPath(p: Project) {
 }
 export const active = (g: Group) => !g.obsolete && !g.closed && !g.published;
 export async function readLedger(path: string): Promise<Ledger> {
-  return (await readJson<Ledger>(path)) ?? { runs: {}, groups: {} };
+  const ledger = await readJson<Ledger>(path);
+  if (!ledger) return { runs: {}, groups: {}, sources: {} };
+  if (!ledger.sources || Object.values(ledger.groups).some((group) => !group.scope))
+    throw Error('个人经验账本格式已停用。请备份账本后移出该文件，再从原会话重新整理：' + path);
+  return ledger;
 }
 async function files(dir: string) {
   const items = await readdir(dir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
@@ -80,11 +85,10 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
       const managed = projections.get(file);
       if (managed?.changes.some((c) => c.name === name && c.after === body)) continue;
       const receipt = await readJson<{ repo: string }>(
-        await local(
+        await submissionStateFile(
           p,
-          'state',
-          'submissions',
-          (dir[0] === 'drafts' ? '' : 'member.' + login + '.') + basename(name, '.md') + '.json',
+          { id: basename(name, '.md'), draftLogin: dir[0] === 'drafts' ? undefined : login },
+          'receipt',
         ),
       );
       const remote = pages.get(name)?.remote ?? null;

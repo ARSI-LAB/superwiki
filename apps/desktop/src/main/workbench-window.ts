@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, nativeTheme } from 'electron';
 import path from 'node:path';
 import { appIcon } from './app-icon.js';
 import { keepWindowInTray } from './assistant-tray.js';
@@ -21,6 +21,12 @@ export function createWorkbenchWindow() {
     window?.show();
     window?.focus();
   }
+  function titleBarColors() {
+    return nativeTheme.shouldUseDarkColors
+      ? { color: '#20252d', symbolColor: '#eef2f6' }
+      : { color: '#eef0f5', symbolColor: '#222936' };
+  }
+  const backgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#191d23' : '#fbfcfc');
   async function createWindow() {
     window = new BrowserWindow({
       show: !backgroundTest,
@@ -31,12 +37,11 @@ export function createWorkbenchWindow() {
       minHeight: 520,
       title: 'SuperWiki',
       icon: appIcon,
-      backgroundColor: '#fbfcfc',
+      backgroundColor: backgroundColor(),
       titleBarStyle:
         process.platform === 'win32' ? 'hidden' : process.platform === 'darwin' ? 'hiddenInset' : 'default',
       titleBarOverlay: process.platform === 'win32' && {
-        color: '#eef0f5',
-        symbolColor: '#222936',
+        ...titleBarColors(),
         height: 40,
       },
       webPreferences: {
@@ -92,7 +97,13 @@ export function createWorkbenchWindow() {
         window?.hide();
       }
     });
+    function updateWindowColors() {
+      window?.setBackgroundColor(backgroundColor());
+      if (process.platform === 'win32') window?.setTitleBarOverlay(titleBarColors());
+    }
+    nativeTheme.on('updated', updateWindowColors);
     window.on('closed', () => {
+      nativeTheme.off('updated', updateWindowColors);
       waitingForSave = false;
       guardClose = false;
       window = null;

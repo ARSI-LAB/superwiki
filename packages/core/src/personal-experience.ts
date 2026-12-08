@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
-import { memberDirectory, projectId, validWikiSegment } from './wiki-format.js';
+import { memberDirectory, validWikiSegment } from './wiki-format.js';
 
 export const experienceDigest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -24,10 +24,6 @@ export interface ExperienceConflict {
   options: string[];
   sources: string[];
   targets: string[];
-}
-export function conflictPath(project: string, login: string, id: string) {
-  if (!/^[a-z0-9][a-z0-9-]*$/i.test(login) || !/^pc-[a-f0-9]{24}$/.test(id)) throw Error('无效的冲突编号。');
-  return projectId(project) + '/curator/conflicts/' + login.toLowerCase() + '/' + id + '.json';
 }
 export function checkConflict(project: string, value: ExperienceConflict, login: string, id: string) {
   const strings = (v: unknown, n: number) =>

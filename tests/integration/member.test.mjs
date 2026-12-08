@@ -505,7 +505,10 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.equal((await saveDraft(a, draft.file, body, draft.body)).body, body);
     await rm(draft.file);
   });
-  assert.equal(await projectPrompt(b), initialized.prompt);
+  const invitation = await projectPrompt(b);
+  assert.ok(invitation.includes('https://github.com/' + repo + '/blob/main/INSTALL.md'));
+  assert.match(invitation, /--project-id storefront --json/);
+  assert.doesNotMatch(invitation, /wiki projects|PROJECT_ID/);
   assert.match(await readFile(aJoin.skillPath, 'utf8'), /superwiki wiki sync/);
   assert.equal(
     await git(a, 'check-ignore', '.superwiki/projects/example/team-wiki/storefront/drafts/private.md'),

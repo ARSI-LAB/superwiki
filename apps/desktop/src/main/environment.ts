@@ -1,5 +1,4 @@
-import { command, currentLogin } from '@superwiki/core';
-import { codexCommand } from '@superwiki/curator';
+import { codexCommand, command, currentLogin } from '@superwiki/core';
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';

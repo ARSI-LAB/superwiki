@@ -257,7 +257,7 @@ test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
 });
 test('并发连接只登记一次，新连接使用同步版本中的成员接入说明', async (t) => {
   const fixture = await desktopFixture(t);
-  const team = await prepareWorkspace(fixture, { join: false });
+  await prepareWorkspace(fixture, { join: false });
   const { temp, repo, git, openProfile } = fixture;
 
   const profile = fixture.data;
@@ -293,9 +293,10 @@ test('并发连接只登记一次，新连接使用同步版本中的成员接�
   const stored = JSON.parse(await readFile(path.join(profile, 'project-workspaces.json'), 'utf8'));
   assert.deepEqual(stored.active, { dir: dirs[results.indexOf('fulfilled')], projectId: 'storefront', repo });
   await session.page.reload();
-  assert.equal(
-    await session.page.evaluate(() => window.superwiki.memberPrompt()),
-    team.prompt.replace(officialGuide, teamGuide),
+  const prompt = await session.page.evaluate(() => window.superwiki.memberPrompt());
+  assert.ok(prompt.includes(teamGuide));
+  assert.ok(
+    prompt.includes('superwiki project join https://github.com/' + repo + ' --project-id storefront --json'),
   );
   await assert.rejects(stat(path.join(dirs[results.indexOf('rejected')], '.superwiki')), { code: 'ENOENT' });
   await session.app.close();
@@ -570,13 +571,24 @@ test('在同一 Wiki 添加项目，切换本地绑定后草稿和整理开关�
   const { app, page } = await f.openProfile(f.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.evaluate(() => window.superwiki.createExampleDraft());
-  const backToPicker = async () => {
+  const backToPicker = async (id) => {
     await button('项目设置').click();
+    const instructions = page.getByRole('textbox', { name: '成员接入说明' });
+    for (const name of ['桌面客户端 + CLI', '仅 CLI']) {
+      await page.getByRole('tab', { name, exact: true }).click();
+      const prompt = await instructions.inputValue();
+      assert.ok(
+        prompt.includes(
+          'superwiki project join https://github.com/' + f.repo + ' --project-id ' + id + ' --json',
+        ),
+      );
+      assert.doesNotMatch(prompt, /wiki projects|PROJECT_ID/);
+    }
     const connection = page.getByRole('region', { name: '项目连接' });
     await connection.locator('header').getByRole('button', { name: '配置项目连接' }).click();
     await button('添加项目').waitFor();
   };
-  await backToPicker();
+  await backToPicker('storefront');
   await button('添加项目').click();
   await page.getByLabel('项目名称').fill('storefront');
   await button('创建项目').click();
@@ -610,7 +622,7 @@ test('在同一 Wiki 添加项目，切换本地绑定后草稿和整理开关�
   );
   assert.deepEqual(await page.evaluate(() => window.superwiki.drafts()), []);
   await page.evaluate((repo) => window.superwiki.setCuratorTask(repo, 'dreaming', true), f.repo);
-  await backToPicker();
+  await backToPicker(selectedId);
   await picker.click();
   assert.equal(
     await picker.evaluate((el) => getComputedStyle(el, '::picker(select)').appearance),

@@ -140,6 +140,23 @@ test(
       await page.getByRole('link', { name: repo }).getAttribute('href'),
       'https://github.com/' + repo,
     );
+    // Let Chromium report Electron's native theme instead of Playwright's default light scheme.
+    await page.emulateMedia({ colorScheme: null });
+    const appearance = page.getByRole('combobox', { name: '外观' });
+    assert.equal(await appearance.inputValue(), 'system');
+    for (const value of ['dark', 'system', 'light']) {
+      await appearance.selectOption(value);
+      await page.waitForFunction(
+        (value) => window.superwiki.appearance().then((mode) => mode === value),
+        value,
+      );
+      assert.equal(await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), value);
+      if (value !== 'system')
+        await page.waitForFunction(
+          (value) => getComputedStyle(document.documentElement).colorScheme === value,
+          value,
+        );
+    }
     await rm(skillDir);
     assert.equal((await page.evaluate(() => window.superwiki.projectSkillStatus())).needsInstall, true);
     await button('安装 Skill').click();
@@ -221,7 +238,7 @@ test(
         await invoke(`npm pack --offline --ignore-scripts --json "${cliDir}"`, download),
       );
       await invoke(`npm install --global --offline --ignore-scripts "./${archive.filename}"`, download);
-      const joined = JSON.parse(await invoke(joinCommand.replace('PROJECT_ID', 'storefront')));
+      const joined = JSON.parse(await invoke(joinCommand));
       const snapshot = joined.snapshot;
       assert.equal(joined.projectDir, await realpath(checkout));
       assert.equal(joined.repo, repo);
@@ -592,21 +609,9 @@ test(
       }, knowledgeWindowSize);
     }
     assert.match(await page.getByRole('group', { name: '当前项目' }).innerText(), /storefront/);
-    const firstLookup = page.getByRole('region', { name: '首次查阅团队经验' });
-    const citationPosition = await position(button('核对 Agent 引用'));
-    await firstLookup.getByRole('button', { name: '复制提示词' }).click();
-    await firstLookup.getByText('已复制提示词').waitFor();
-    assert.deepEqual(await position(button('核对 Agent 引用')), citationPosition);
-    assert.equal(
-      await app.evaluate(() => globalThis.desktopTestClipboard),
-      await firstLookup.locator('blockquote').innerText(),
-    );
-    await button('核对 Agent 引用').click();
-    await firstLookup.waitFor({ state: 'detached' });
-    assert.ok(await citationSearch.evaluate((element) => element === document.activeElement));
+    assert.equal(await page.getByRole('region', { name: '首次查阅团队经验' }).count(), 0);
     await refreshKnowledge.click();
     await ready();
-    await page.getByText('把 Agent 回复中的条目链接粘贴到上方搜索框', { exact: false }).waitFor();
     const wiki = (await page.evaluate(() => window.superwiki.project())).snapshot;
     const pinned = 'https://github.com/' + repo + '/blob/' + wiki.commit + '/storefront/rule/index.md';
     await citationSearch.fill(pinned);
@@ -1131,6 +1136,7 @@ test(
       const home = await session.page.evaluate(() => window.superwiki.home());
       assert.deepEqual(home.project, { dir: project, repo, projectId: 'storefront' });
       assert.deepEqual(home.team, configured.team);
+      assert.equal(await session.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'light');
       assert.equal(await readFile(draft, 'utf8'), last);
       await session.app.close();
     });

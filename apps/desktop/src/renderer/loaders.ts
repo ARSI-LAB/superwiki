@@ -11,7 +11,7 @@ export async function draftsLoader({ request }: LoaderFunctionArgs) {
 
 export async function settingsLoader() {
   const [info, prompt] = await Promise.allSettled([api.project(), api.memberPrompt()]);
-  return { info, prompt };
+  return { info, prompt, appearance: await api.appearance() };
 }
 
 export async function curatorLoader() {

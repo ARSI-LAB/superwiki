@@ -40,7 +40,7 @@ export interface Group {
   previousSubmission?: Submission;
   previousHead?: string;
   remoteChanges?: Change[];
-  scope?: string;
+  scope: string;
   closed?: boolean;
   rejected?: boolean;
   obsolete?: boolean;
@@ -50,7 +50,7 @@ export interface Group {
 }
 export interface Ledger {
   projections?: Record<string, { name: string; hash: string; group: string; source?: boolean }>;
-  sources?: Record<string, { integrated?: string | null; integratedVersion?: string; withdrawn?: boolean }>;
+  sources: Record<string, { integrated?: string | null; integratedVersion?: string; withdrawn?: boolean }>;
   runs: Record<string, { candidate: Candidate; groups: string[]; reason: string }>;
   groups: Record<string, Group>;
 }

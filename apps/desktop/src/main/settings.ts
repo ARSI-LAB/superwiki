@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { repoSlug, projectId as validateId } from '@superwiki/core';
-import type { ProjectSelection, Workspace } from '../shared.js';
+import type { Appearance, ProjectSelection, Workspace } from '../shared.js';
 
 interface TeamSettings {
   title?: string;
@@ -12,12 +12,17 @@ interface TeamSettings {
 }
 export interface Settings {
   version: 3;
+  appearance: Appearance;
   teams: TeamSettings[];
   active: ProjectSelection | null;
 }
 
 export function emptySettings(): Settings {
-  return { version: 3, teams: [], active: null };
+  return { version: 3, appearance: 'system', teams: [], active: null };
+}
+export function readAppearance(value: unknown): Appearance {
+  if (value === 'system' || value === 'light' || value === 'dark') return value;
+  throw Error('请选择有效的外观。');
 }
 function invalid(): never {
   throw Error('工作台配置格式无效。');
@@ -176,7 +181,12 @@ export function readSettings(value: unknown): Settings {
       ...(typeof team.title === 'string' && team.title.trim() ? { title: team.title } : {}),
     };
   });
-  const result: Settings = { version: 3, teams: teams.filter((team) => team.dirs.length), active: null };
+  const result: Settings = {
+    version: 3,
+    appearance: readAppearance(data.appearance ?? 'system'),
+    teams: teams.filter((team) => team.dirs.length),
+    active: null,
+  };
   const active = data.active === null ? null : object(data.active);
   if (!active || active.dir === null) return { ...result, active: firstSelection(result.teams) };
   return select(result, repoName(active.repo), validateId(active.projectId), directory(active.dir));

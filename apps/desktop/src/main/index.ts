@@ -1,4 +1,4 @@
-import { app, clipboard, dialog, Menu, powerMonitor, shell } from 'electron';
+import { app, clipboard, dialog, Menu, nativeTheme, powerMonitor, shell } from 'electron';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as personal from '@superwiki/collector';
@@ -16,6 +16,7 @@ import { environmentDiagnostics, ensureToolPath } from './environment.js';
 import { githubUrl } from './github-url.js';
 import { registerDesktopRequests } from './ipc.js';
 import { projectRequests, verifySelection } from './project-requests.js';
+import { readAppearance } from './settings.js';
 import { pageUrl } from './runtime.js';
 import { desktopUpdates } from './updates.js';
 import { createWorkbenchWindow } from './workbench-window.js';
@@ -65,6 +66,12 @@ function register() {
       ...projectRequests(session, persist),
       ...assistantRequests(session, refreshTray),
       ...edits.requests,
+      appearance: () => session.settings.appearance,
+      setAppearance: async (value) => {
+        const appearance = readAppearance(value);
+        await session.persist({ ...session.settings, appearance });
+        nativeTheme.themeSource = appearance;
+      },
       desktopUpdate: desktopUpdates.status,
       checkDesktopUpdate: desktopUpdates.check,
       downloadDesktopUpdate: desktopUpdates.download,
@@ -174,6 +181,7 @@ else {
               .catch((error) => console.warn('个人自动化未恢复', String(error)));
         }
       }
+      nativeTheme.themeSource = session.settings.appearance;
       restoreAutomation();
       powerMonitor.on('resume', restoreAutomation);
       await refreshTray();

@@ -140,7 +140,7 @@ jobs:
           merge-multiple: true
           path: assets-to-publish
       - name: 核对发行附件与 Windows 更新清单
-        run: ruby scripts/release-assets.rb "$GITHUB_REF_NAME" assets-to-publish
+        run: ruby scripts/release-assets.rb "$GITHUB_REF_NAME" assets-to-publish > "$RUNNER_TEMP/download-notes.md"
       - name: 上传草稿、验证 GitHub 摘要并公开
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,7 +166,7 @@ jobs:
               exit 0
             fi
           else
-            gh release create "$tag" --draft --verify-tag --generate-notes --title "$tag" --prerelease="$prerelease"
+            gh release create "$tag" --draft --verify-tag --generate-notes --notes-file "$RUNNER_TEMP/download-notes.md" --title "$tag" --prerelease="$prerelease"
           fi
           gh release upload "$tag" ./* --clobber
           verify_uploads

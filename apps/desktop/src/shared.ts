@@ -92,7 +92,11 @@ export type ChatResult = KnowledgeAnswer & {
   operations: { title: string; url?: string; file?: string }[];
 };
 
+export type Appearance = 'system' | 'light' | 'dark';
+
 export interface DesktopApi {
+  appearance(): Promise<Appearance>;
+  setAppearance(value: Appearance): Promise<void>;
   desktopUpdate(): Promise<DesktopUpdateStatus>;
   onDesktopUpdate(listener: (update: DesktopUpdate) => void): () => void;
   checkDesktopUpdate(): Promise<DesktopUpdate>;

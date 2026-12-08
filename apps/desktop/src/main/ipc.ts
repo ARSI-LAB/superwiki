@@ -5,6 +5,7 @@ import type { DesktopHandlers, DesktopRequests, ProjectSelection } from '../shar
 
 type Channel = keyof DesktopRequests;
 const workspaceChanges = new Set<Channel>([
+  'setAppearance',
   'create',
   'initialize',
   'addWikiProject',
@@ -45,6 +46,8 @@ export function registerDesktopRequests(project: ProjectSession, handlers: Deskt
         checkSender(event);
         if (
           channel !== 'home' &&
+          channel !== 'appearance' &&
+          channel !== 'setAppearance' &&
           channel !== 'enableCloseGuard' &&
           channel !== 'closeAfterSave' &&
           channel !== 'cancelClose'

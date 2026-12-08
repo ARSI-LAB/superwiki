@@ -9,6 +9,7 @@ export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki
 export { projectSkillStatus, installProjectSkill } from './member-skill.js';
 export { SuperWikiError } from './errors.js';
 export { ensureHumanLabel, hasLabel } from './github-items.js';
+export { agentIssues } from './agent-issues.js';
 export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
@@ -56,7 +57,6 @@ export { readProjectMemory } from './codex-memory.js';
 export {
   experienceDigest,
   personalPage,
-  conflictPath,
   checkConflict,
   type ExperienceConflict,
 } from './personal-experience.js';
@@ -77,6 +77,7 @@ export {
 } from './activity.js';
 export type { Snapshot } from './knowledge.js';
 export {
+  matchesSelection,
   withProjectSelection,
   binding,
   findBinding,
@@ -99,7 +100,7 @@ export {
   type CodeProject,
 } from './code-repositories.js';
 export type { Draft, Preview } from './drafts.js';
-export type { Submission } from './submission-state.js';
+export { submissionStateFile, type Submission } from './submission-state.js';
 export type { Activity, ActivityItem } from './activity.js';
 export {
   wikiEditor,

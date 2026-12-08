@@ -20,7 +20,7 @@ test('Agent 可以翻页搜索、改变用词并补读任意固定版本页面',
     'recovery.md',
   );
   assert.equal(
-    (await tools.search_wiki.call({ query: '排空队列', offset: '0' })).matches[0].path,
+    (await tools.search_wiki.call({ query: '发布 排空队列', offset: '0' })).matches[0].path,
     'recovery.md',
   );
   assert.equal(checked.size, 0);
