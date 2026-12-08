@@ -1370,8 +1370,12 @@ main h1[tabindex='-1']:focus-visible {
   font-size: 13px;
 }
 @container knowledge-header (max-width: 760px) {
+  .knowledge-header .heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
   .knowledge-search {
-    flex-basis: 120px;
+    width: 100%;
     min-width: 0;
   }
   .sync-status {
