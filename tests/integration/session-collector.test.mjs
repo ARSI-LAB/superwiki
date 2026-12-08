@@ -87,7 +87,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.equal(route, '/v1/responses');
   assert.equal(
     createHash('sha256').update(body.instructions).digest('hex'),
-    '25fd27496fb7f92d41ebc4c2be6291e54d19d9ce153019a888d95788021c5cc5',
+    'eb46a928c87352b1e636b06b31e3e901e55ed67cda97c0a2c7cf62a03e4bf870',
   );
   assert.deepEqual(body.text.format.schema.required, ['rollout_summary', 'rollout_slug']);
   assert.equal(body.store, false);
