@@ -140,8 +140,8 @@ test('批量整理本项目会话，重复整理复用内容指纹', async (t) =
     assert.equal(model.requests.length, 2);
     assert.equal(model.managerRequests.length, 1);
     assert.deepEqual(model.managerRequests[0].body.sources.map((source) => source.name).sort(), [
-      'first.md',
-      'second.md',
+      'first--verify-checkpoint.md',
+      'second--verify-checkpoint.md',
     ]);
   }
 });
