@@ -44,9 +44,20 @@ switch (command) {
       ),
     );
     break;
-  case 'pr view':
-    emit(Object.values(state.pulls).find((pr) => pr.number === Number(args[2])));
+  case 'pr view': {
+    const pr = Object.values(state.pulls).find(
+      (row) => row.number === Number(args[2]) || row.url === args[2],
+    );
+    if (!pr) process.exit(1);
+    if (value('--json')?.includes('headRefOid') && pr.state === 'OPEN') {
+      pr.headRefOid = execFileSync('git', ['rev-parse', 'refs/heads/' + pr.headRefName], {
+        cwd: process.env.GH_BARE,
+        encoding: 'utf8',
+      }).trim();
+    }
+    emit(pr);
     break;
+  }
   case 'api --paginate': {
     if (args[2] === '--slurp' && args[3]?.includes('/issues?state=all&labels=bounty,project:')) {
       emit([state.issues.map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);

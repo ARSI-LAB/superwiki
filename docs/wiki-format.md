@@ -88,7 +88,7 @@ superwiki project status --json
 
 Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwiki draft preview refund-timeout`。预览显示目标仓库、完整路径和内容。确认后执行 `superwiki draft publish refund-timeout`，PR 的目标文件是 `storefront/members/inbox/alice/refund-timeout.md`。Skill 使用同样的命令预览和发布整个目录。成员个人首页通过 `superwiki member share-profile` 单独提交。要补充已整理的个人经验，可在 Wiki 编辑器内编辑 `storefront/members/alice/支付联调环境.md` 并发起修订 PR。
 
-团队 Dreaming 保留成员投稿原件。成员可以通过个人经验管理器为自己已归档的 Markdown 经验提交修订或撤回 PR。合并后，原版本仍可通过固定提交查阅。整理者可以将同一份观察分别引用到成员环境说明和团队退款流程，以默认分支的固定提交链接标注来源。手写补充稿也可以引用原稿。GitHub 登录名恰好为 inbox 的成员使用 members/@inbox/ 存放正式资料，以保留成员投稿目录。两种本地投稿来源（草稿目录和成员个人目录的 inbox）在同一项目、同一账号下共用草稿标识。不同项目可使用相同标识。
+团队 Dreaming 保留成员投稿原件。成员可以通过个人经验管理器为自己已归档的 Markdown 经验提交修订或撤回 PR。一次投稿可同时编辑、改名或删除本项目内的多份本人经验。开放的投稿经成员重新预览后可继续修订。争议材料单独投到 `<projectId>/curator/conflicts/<login>/`，由 Curator 发起裁决。合并后，原版本仍可通过固定提交查阅。整理者可以将同一份观察分别引用到成员环境说明和团队退款流程，以默认分支的固定提交链接标注来源。手写补充稿也可以引用原稿。GitHub 登录名恰好为 inbox 的成员使用 members/@inbox/ 存放正式资料，以保留成员投稿目录。两种本地投稿来源（草稿目录和成员个人目录的 inbox）在同一项目、同一账号下共用草稿标识。不同项目可使用相同标识。
 
 ## 代码仓库与领域经验
 

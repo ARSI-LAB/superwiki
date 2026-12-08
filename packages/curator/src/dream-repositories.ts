@@ -14,6 +14,7 @@ import {
   git,
   writeGitTree,
 } from '@superwiki/core';
+import { fixedSource } from './dream-evidence.js';
 import { markdownLinks } from './dream-edits.js';
 
 type Files = Awaited<ReturnType<typeof readWikiTree>>;
@@ -136,15 +137,30 @@ export async function bindDreamDirectories(
   )
     .split('\0')
     .filter((path) => path !== indexPath && path.endsWith('.md') && files.has(path));
-  const prefix = 'https://github.com/' + repo + '/blob/' + base + '/';
   const pages = changed.map((path) => ({ path, ...files.get(path)! }));
   for await (const [entry, bytes] of readGitBlobs(dir, pages)) {
     const folder = entry.path.split('/')[2];
     if (!folder || entry.path.split('/').length < 4) continue;
-    const sources = [...markdownLinks(bytes.toString())]
-      .filter((link) => link.startsWith(prefix))
-      .map((link) => decodeURIComponent(link.slice(prefix.length).split('#')[0]!));
-    const evidence = sources.flatMap((source) => state.origins[source] ?? []);
+    const evidence: Attribution[] = [];
+    for (const link of markdownLinks(bytes.toString())) {
+      const source = fixedSource(repo, link);
+      if (!source || !isMemberInbox(source.path)) continue;
+      if (state.origins[source.path]) evidence.push(...state.origins[source.path]!);
+      else if (source.commit !== base && source.path.startsWith(project + '/')) {
+        if ((await git(dir, ['merge-base', source.commit, base])) !== source.commit)
+          throw Error('来源提交不在本项目历史中。');
+        const old = await gitBytes(dir, ['show', source.commit + ':' + source.path]);
+        const lookup = new CodeRepositories();
+        for (const remote of experienceRemotes(old.toString())) {
+          const known = Object.values(state.origins)
+            .flat()
+            .find((item) => item.remote === remote);
+          evidence.push(
+            known ?? { remote, project: await lookup.project(await lookup.lookup(remote), directories) },
+          );
+        }
+      }
+    }
     if (!evidence.length) continue;
     if (evidence.some((item) => !item.project))
       throw Error('来源的 GitHub 代码项目尚未核实，请保留待求证状态。');

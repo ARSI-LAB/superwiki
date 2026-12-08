@@ -29,18 +29,8 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
     '# 恢复说明\n中断时核对版本。',
   );
   model.managerResponses.push((input) => ({
-    phase: 'finish',
     reason: '分别补充安装与恢复时机',
-    queries: [],
-    conflicts: [],
-    edits: input.documents.map((d) => ({
-      target: d.ref,
-      action: 'update',
-      title: '核对检查点',
-      markdown: d.text + '\n新验证：记录产物版本。',
-      reason: '补上已验证的步骤',
-      evidence: [{ ref: 'candidate', quote: '临时项目回放检查通过。' }],
-    })),
+    files: Object.fromEntries(input.documents.map((d) => [d.name, d.text + '\n新验证：记录产物版本。'])),
   }));
   const file = await rollout(join(f.temp, 'desktop.jsonl'), f.project);
   const group = await call('collect', file);
@@ -108,6 +98,11 @@ test('手动 Dreaming 多选本项目会话，重复整理复用内容指纹', a
     await button('整理所选会话').click();
     await group.waitFor({ state: 'detached' });
     assert.equal(model.requests.length, 2);
+    assert.equal(model.managerRequests.length, 1);
+    assert.deepEqual(model.managerRequests[0].body.sources.map((source) => source.name).sort(), [
+      'first.md',
+      'second.md',
+    ]);
   }
 });
 

@@ -104,6 +104,13 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
   const { root, state, save, model } = await setup(t);
   const main = await checkout(root, 'main', rootRepo.full_name, 'anna');
   const dev = await checkout(root, 'dev', renamed.full_name);
+  const reader = await checkout(root, 'reader', rootRepo.full_name);
+  await mkdir(path.join(reader, '.superwiki'));
+  await writeFile(
+    path.join(reader, '.superwiki/config.json'),
+    JSON.stringify({ projectId: 'storefront', repo: 'team/wiki' }),
+  );
+  await rememberProjectLocation(reader);
   const folder = path.join(process.env.SUPERWIKI_CODEX_TRACE_HOME, 'sessions');
   const first = await session(folder, dev, 'first', renamed.full_name);
   const result = await collectSession(first);
@@ -148,14 +155,9 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
     ['anna-only'],
   );
   assert.equal((await collectSession(direct)).status, 'unchanged');
-  const compared = JSON.parse(
-    model.managerRequests
-      .at(-1)
-      .body.input.map((m) => m.content[0].text)
-      .join(''),
-  );
-  assert.ok(compared.directory.some((row) => row.name === path.basename(result.draftPath)));
-  assert.ok(!compared.directory.some((row) => row.name === unrelated));
+  const compared = model.managerRequests.at(-1).body;
+  assert.ok(compared.documents.some((row) => row.name === path.basename(result.draftPath)));
+  assert.ok(!compared.documents.some((row) => row.name === unrelated));
   const mirror = path.join(bob, '.superwiki/projects/other/wiki/storefront/wiki-git');
   await git(bob, 'init', '-q', mirror);
   await mkdir(path.join(mirror, 'storefront/repos'), { recursive: true });
@@ -180,13 +182,7 @@ test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔�
       '[Product/Edition](https://github.com/Product/Edition)（`github.com:301`）',
     ),
   );
-  const managerInput = JSON.parse(
-    model.managerRequests
-      .at(-1)
-      .body.input.map((m) => m.content[0].text)
-      .join(''),
-  );
-  assert.equal(managerInput.candidate.codeProject.id, 301);
+  assert.match(model.managerRequests.at(-1).body.diff, /Product\/Edition/);
   // A session from the root cannot be attached to this checkout after the explicit split.
   await assert.rejects(
     collectSession(await session(folder, bob, 'wrong-downstream', rootRepo.full_name)),

@@ -53,16 +53,34 @@ export function writeGitTree(dir: string, base: string, edits: TreeEdit[]) {
 
 export function commitGitTree(
   dir: string,
-  { tree, parent, title, login }: { tree: string; parent: string; title: string; login: string },
+  {
+    tree,
+    parent,
+    title,
+    login,
+    previous,
+  }: { tree: string; parent: string; title: string; login: string; previous?: string },
 ) {
   const email = login + '@users.noreply.github.com';
-  return git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', parent], {
-    input: title + '\n',
-    env: {
-      GIT_AUTHOR_NAME: login,
-      GIT_COMMITTER_NAME: login,
-      GIT_AUTHOR_EMAIL: email,
-      GIT_COMMITTER_EMAIL: email,
+  return git(
+    dir,
+    [
+      '-c',
+      'commit.gpgSign=false',
+      'commit-tree',
+      tree,
+      '-p',
+      parent,
+      ...(previous && previous !== parent ? ['-p', previous] : []),
+    ],
+    {
+      input: title + '\n',
+      env: {
+        GIT_AUTHOR_NAME: login,
+        GIT_COMMITTER_NAME: login,
+        GIT_AUTHOR_EMAIL: email,
+        GIT_COMMITTER_EMAIL: email,
+      },
     },
-  });
+  );
 }

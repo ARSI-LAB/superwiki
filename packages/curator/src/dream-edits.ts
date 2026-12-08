@@ -1,7 +1,11 @@
 import { posix } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import type Token from 'markdown-it/lib/token.mjs';
-import { isMemberInbox, git, gitBytes, readGitBlobs, readWikiTree } from '@superwiki/core';
+import { isMemberInbox, git, readGitBlobs, readWikiTree } from '@superwiki/core';
+
+import { redactExperienceText } from '@superwiki/collector';
+import { evidenceAt, fixedSource } from './dream-evidence.js';
+import { formalPath } from './dream-paths.js';
 
 const markdown = new MarkdownIt();
 export function markdownLinks(body: string) {
@@ -24,50 +28,111 @@ export async function validateDreamTree(
   tree: string,
   repo: string,
   projectId: string,
+  discussions: ReadonlySet<string> = new Set(),
+  revisedSources: ReadonlySet<string> = new Set(),
+  adjudicated: ReadonlySet<string> = new Set(),
 ) {
   const changed = new Set(
     (await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, tree, '--']))
       .split('\0')
       .filter(Boolean),
   );
-  if (!changed.size) return;
+  if (!changed.size && !revisedSources.size) return;
   for (const path of changed) {
-    if (!path.startsWith(projectId + '/') || isMemberInbox(path) || path.startsWith(projectId + '/curator/'))
-      throw Error('Dreaming 编辑超出正式知识范围：' + path);
+    if (!formalPath(projectId, path)) throw Error('Dreaming 编辑超出正式知识范围：' + path);
   }
   const files = await readWikiTree(dir, tree, projectId);
   const deleted = new Set([...changed].filter((path) => !files.has(path)));
   const inspect = [...files].filter(
-    ([path]) => path.endsWith('.md') && !isMemberInbox(path) && (changed.has(path) || deleted.size),
+    ([path]) =>
+      path.endsWith('.md') &&
+      !isMemberInbox(path) &&
+      (changed.has(path) || deleted.size || revisedSources.size),
   );
-  const fixedPrefix = 'https://github.com/' + repo + '/blob/' + base + '/';
+  const fixedPrefix = 'https://github.com/' + repo + '/blob/';
+  const decisionLinks = (old: Set<string>) =>
+    [...old].filter(
+      (link) =>
+        link.startsWith('https://github.com/' + repo + '/') &&
+        (link.includes('/curator/decisions/') ||
+          link.includes('/curator/conflicts/team/tc-') ||
+          /\/pull\/\d+#issuecomment-\d+$/.test(link)),
+    );
+  const retained = new Set<string>();
+  const removedAuthorities = new Set<string>();
+  for (const path of deleted) {
+    if (path.endsWith('.md') && !adjudicated.has(path)) {
+      const old = markdownLinks(await git(dir, ['show', base + ':' + path]));
+      for (const url of decisionLinks(old)) removedAuthorities.add(url);
+    }
+  }
+  const active = evidenceAt(dir, repo, projectId, base);
+  const originals = (await git(dir, ['ls-tree', '-r', '-z', base, '--', projectId + '/members/inbox'])).split(
+    '\0',
+  );
+  const renames = (
+    await git(dir, ['diff', '--name-status', '-M100%', '-z', base, tree, '--', projectId])
+  ).split('\0');
+  const moved = new Set<string>();
+  for (let i = 0; i < renames.length;) {
+    const status = renames[i++]!,
+      old = renames[i++]!;
+    if (status.startsWith('R')) {
+      const next = renames[i++]!;
+      if (formalPath(projectId, old)) moved.add(next);
+    }
+  }
+  const sourceModes = new Set(originals.map((v) => v.split('\t')[0]));
+  for (const path of changed) {
+    const blob = files.get(path);
+    if (!blob || (path.endsWith('.md') && !blob.executable)) continue;
+    const mode = (blob.executable ? '100755' : '100644') + ' blob ' + blob.oid;
+    const old = await git(dir, ['ls-tree', base, '--', path]);
+    if (!sourceModes.has(mode) && !old.startsWith(mode + '\t'))
+      throw Error('Skill 附件需要可核对的原始内容和执行权限：' + path);
+  }
   for await (const [entry, bytes] of readGitBlobs(
     dir,
     inspect.map(([path, f]) => ({ path, ...f })),
   )) {
-    for (const link of markdownLinks(bytes.toString())) {
-      if (link.startsWith(fixedPrefix) && changed.has(entry.path)) {
-        const [name, fragment] = link.slice(fixedPrefix.length).split('#');
-        const path = decodeURIComponent(name!);
-        if (!path.startsWith(projectId + '/')) continue;
-        const content = await gitBytes(dir, ['show', base + ':' + path]).catch(() => {
-          throw Error('来源文件不存在：' + link);
-        });
-        const range = /^L(\d+)(?:-L(\d+))?$/.exec(fragment ?? '');
-        if (range) {
-          const start = Number(range[1]),
-            end = Number(range[2] ?? range[1]);
-          const lines = content.length ? content.toString().replace(/\n$/, '').split('\n').length : 0;
-          if (start < 1 || end < start || end > lines) throw Error('来源行段无效：' + link);
-        }
-      } else if (!/^(?:[a-z][a-z\d+.-]*:|#|\/)/i.test(link)) {
+    const body = bytes.toString();
+    const edited = changed.has(entry.path);
+    if (edited && redactExperienceText(body) !== body) throw Error('正式页面含敏感值：' + entry.path);
+    let supported = false;
+    const links = markdownLinks(body);
+    if (edited) for (const url of links) retained.add(url);
+    if (edited && !adjudicated.has(entry.path)) {
+      const previous = await git(dir, ['ls-tree', base, '--', entry.path]);
+      if (previous) {
+        const old = markdownLinks(await git(dir, ['show', base + ':' + entry.path]));
+        const authority = decisionLinks(old);
+        if (authority.some((link) => !links.has(link)))
+          throw Error('已有人工裁决的来源须保留，改变裁决请提交团队争议：' + entry.path);
+      }
+    }
+    const dependent =
+      !!revisedSources.size &&
+      [...links].some((link) => {
+        if (!link.toLowerCase().startsWith(fixedPrefix.toLowerCase())) return false;
+        const ref = fixedSource(repo, link);
+        return ref && revisedSources.has(ref.path);
+      });
+    for (const link of links) {
+      if ((edited || dependent) && discussions.has(link)) {
+        supported = true;
+      } else if ((edited || dependent) && link.toLowerCase().startsWith(fixedPrefix.toLowerCase())) {
+        if ((await active(link)) && fixedSource(repo, link)?.path !== entry.path) supported = true;
+      } else if (!/^(?:[a-z][a-z\d+.-]*:|#|\/\/)/i.test(link)) {
         const relative = decodeURIComponent(link.split('#')[0]!);
         if (!relative) continue;
-        const target = posix.normalize(posix.join(posix.dirname(entry.path), relative));
+        const target = relative.startsWith('/')
+          ? posix.normalize(relative).slice(1)
+          : posix.normalize(posix.join(posix.dirname(entry.path), relative));
+        if (edited && (target.startsWith('../') || target === '..'))
+          throw Error('站内链接超出 Wiki：' + link);
         if (
           deleted.has(target) ||
           (changed.has(entry.path) &&
-            target.startsWith(projectId + '/') &&
             !files.has(target) &&
             !(await git(dir, ['cat-file', '-e', tree + ':' + target]).then(
               () => true,
@@ -77,5 +142,19 @@ export async function validateDreamTree(
           throw Error('站内链接目标不存在：' + entry.path + ' → ' + link);
       }
     }
+    if (
+      (edited || dependent) &&
+      !/(?:^|\/)(?:index|PROJECT|README)\.md$/i.test(entry.path) &&
+      !supported &&
+      !moved.has(entry.path) &&
+      !(
+        entry.path.endsWith('/SKILL.md') &&
+        sourceModes.has((entry.executable ? '100755' : '100644') + ' blob ' + entry.oid)
+      )
+    ) {
+      throw Error('正式知识缺少仍然有效的固定来源：' + entry.path);
+    }
   }
+  if ([...removedAuthorities].some((link) => !retained.has(link)))
+    throw Error('移除已有人工裁决的页面前请保留裁决依据，或提交团队争议。');
 }

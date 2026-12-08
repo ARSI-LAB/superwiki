@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { zstdCompressSync } from 'node:zlib';
-import { readSessionEvidence } from '../../packages/collector/dist/render.js';
+import { renderSession } from '../../packages/collector/dist/render.js';
 import { readSessionFile } from '../../packages/collector/dist/sessions.js';
 import { installGh } from './fixtures/install-gh.mjs';
 import {
@@ -162,9 +162,13 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   model.managerResponses.push(503);
   await assert.rejects(run(file), /503/);
   const pendingProgress = await readFile(progressPath, 'utf8');
-  const pending = JSON.parse(pendingProgress).pending;
-  assert.equal(pending.source.session, 'real-thread');
-  assert.match(pending.markdown, /第三次复测/);
+  const saved = JSON.parse(pendingProgress);
+  assert.ok(saved.sourceKey);
+  const rawFiles = await readdir(path.join(state, 'state', 'personal-experience'), { recursive: true });
+  const raw = rawFiles.find(
+    (n) => n.endsWith(path.join('raw-experiences', 'real-thread.md')) && !n.includes('runs'),
+  );
+  assert.match(await readFile(path.join(state, 'state', 'personal-experience', raw), 'utf8'), /第三次复测/);
   const extracted = model.requests.length;
   const supplement = await run(file);
   assert.equal(model.requests.length, extracted);
@@ -311,18 +315,39 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.equal(model.requests.length, count);
 });
 
-test('会话查询返回的偏移能逐字回读同一页并继续分页', async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), 'collector-evidence-offset-'));
+test('超出单项摘录的中段变化也会改变会话版本', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'collector-digest-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const pathOnDisk = await rollout(path.join(root, 'offset.jsonl'), root, 'offset-test', [
-    message('user', 'previous '.repeat(100)),
-    output('probe', 'marker near start ' + 'evidence '.repeat(1700)),
+  const file = path.join(root, 'long.jsonl');
+  const make = async (marker) => {
+    await rollout(file, root, 'long', [output('test', 'x'.repeat(30000) + marker + 'y'.repeat(30000))]);
+    return renderSession(await readSessionFile(file));
+  };
+  const a = await make('A'),
+    b = await make('B');
+  assert.equal(a.text, b.text);
+  assert.notEqual(a.version, b.version);
+});
+
+test('相同记录和心跳不会触发提取，下一轮相同措辞仍是有效发言', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'collector-repeat-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const use = (id) => ({ type: 'turn_context', payload: { turn_id: id } });
+  const user = message('user', '再检查一次');
+  const file = await rollout(path.join(root, 'repeat.jsonl'), root, 'repeat', [
+    use('first'),
+    user,
+    command('call', 'test'),
   ]);
-  const file = await readSessionFile(pathOnDisk);
-  const hit = await readSessionEvidence(file, 0, 'marker near start');
-  assert.ok(hit.offset > 0 && hit.next > hit.offset);
-  const page = await readSessionEvidence(file, hit.offset, '');
-  assert.equal(hit.text, page.text);
-  assert.equal(hit.next, page.next);
-  assert.ok((await readSessionEvidence(file, hit.next, '')).text.includes('evidence'));
+  const render = async () => renderSession(await readSessionFile(file));
+  const first = await render();
+  await appendFile(
+    file,
+    jsonl([user, command('call', 'test'), { type: 'event_msg', payload: { type: 'token_count' } }]),
+  );
+  assert.deepEqual(await render(), first);
+  await appendFile(file, jsonl([use('next'), user]));
+  const next = await render();
+  assert.notEqual(next.version, first.version);
+  assert.equal(next.text.match(/再检查一次/g).length, 2);
 });

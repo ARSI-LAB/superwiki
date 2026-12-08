@@ -94,11 +94,13 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
   if (managed) {
     const id = managed[1],
       login = branch.login!.toLowerCase();
-    if (
-      !paths.length ||
-      (await git(dir, ['rev-parse', head + '^{tree}'])).slice(0, 12) !== branch.id.slice(-12)
-    )
-      return;
+    if (!paths.length) return;
+    if (managed[2]) {
+      // Pre-consolidation branches carry the first submitted tree's prefix. Keep the original
+      // commit reachable when the member amends the same PR, and validate the whole current diff below.
+      const trees = await git(dir, ['log', '--format=%T', parent + '..' + head]);
+      if (!trees.split('\n').some((tree) => tree.startsWith(managed[2]))) return;
+    }
     const dispute = id.startsWith('pc-');
     try {
       if (dispute) {
@@ -127,9 +129,13 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
         const path = paths[i];
         if (
           personalPage(branch.projectId, login, posix.basename(path)) !== path ||
-          !['A', 'M'].includes(changes[i * 2])
+          !['A', 'M', 'D'].includes(changes[i * 2])
         )
           return;
+        if (changes[i * 2] === 'D') {
+          if (!/^100644 blob /.test(await git(dir, ['ls-tree', parent, '--', path]))) return;
+          continue;
+        }
         if (!/^100644 blob /.test(await git(dir, ['ls-tree', head, '--', path]))) return;
         const bytes = await gitBytes(dir, ['show', head + ':' + path]);
         if (
@@ -141,7 +147,7 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
           return;
       }
       await readWikiTree(dir, head, branch.projectId);
-      return paths[0];
+      return paths.find((_, i) => changes[i * 2] !== 'D') ?? paths[0];
     } catch {
       return;
     }

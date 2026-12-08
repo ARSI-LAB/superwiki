@@ -100,3 +100,4 @@ export {
   type WikiChange,
 } from './wiki-editor.js';
 export { shareProfile } from './member-profile.js';
+export { codexCommand } from './codex-command.js';

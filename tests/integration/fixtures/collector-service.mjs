@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 export const exampleExperience = {
   rollout_summary: '# 恢复前先核对检查点\n\n记录版本与产物一致时可以从检查点恢复。临时项目回放检查通过。',
   rollout_slug: 'verify-checkpoint',
@@ -20,45 +20,36 @@ export async function collectorService(t) {
       path: req.url,
       body: JSON.parse(Buffer.concat(parts).toString('utf8')),
     };
-    const manager = frame.body.text.format.name === 'personal_experience_decision';
+    const manager = req.url === '/test-editor';
     (manager ? managerRequests : requests).push(frame);
-    let result;
     if (manager) {
-      const input = JSON.parse(frame.body.input.map((m) => m.content[0].text).join(''));
-      const next = managerResponses.shift();
-      if (next !== undefined) result = typeof next === 'function' ? next(input) : next;
+      const input = frame.body,
+        next = managerResponses.shift();
+      let answer;
+      if (next !== undefined) answer = typeof next === 'function' ? next(input) : next;
       else {
-        const candidate = input.candidate.markdown,
-          old = input.documents.find(
-            (d) =>
-              d.text.includes('Codex 会话 `' + input.candidate.session + '`') ||
-              input.directory.find((row) => row.id === d.ref)?.name.startsWith('experience-'),
-          ),
-          first = candidate.split('\n')[0];
-        const reason = '已核对会话与现有经验。';
-        result = {
-          phase: 'finish',
-          reason,
-          queries: [],
-          conflicts: [],
-          edits: old?.text.includes(candidate.trim())
-            ? []
-            : [
-                {
-                  action: old ? 'update' : 'create',
-                  target: old?.ref ?? 'new-1',
-                  title: first.replace(/^#\s*/, ''),
-                  reason,
-                  markdown: old ? old.text + '\n\n' + candidate : candidate,
-                  evidence: [
-                    { ref: 'candidate', quote: first },
-                    ...(old ? [{ ref: old.ref, quote: old.text.split('\n')[0] }] : []),
-                  ],
-                },
-              ],
-        };
+        const files = {};
+        for (const item of input.sources.filter((s) => input.diff.includes(s.name))) {
+          const source = { ...item, text: item.text.replace(/^<!-- superwiki-source .*?-->\n/, '') };
+          const id = source.name.slice(0, -3);
+          const old = input.documents.find(
+            (d) => d.text.includes('Codex 会话 `' + id + '`') || d.name === 'experience-' + id + '.md',
+          );
+          const name = old?.name ?? 'experience-' + id + '.md';
+          if (!old?.text.includes(source.text.trim()))
+            files[name] = (old ? old.text.trimEnd() + '\n\n' : '') + source.text;
+        }
+        answer = { files, reason: '已核对会话与现有经验。' };
       }
-    } else result = responses.shift() ?? exampleExperience;
+      if (typeof answer === 'number') {
+        res.writeHead(answer);
+        res.end();
+        return;
+      }
+      res.end(JSON.stringify(answer));
+      return;
+    }
+    const result = responses.shift() ?? exampleExperience;
     if (typeof result === 'number') {
       res.writeHead(result);
       res.end();
@@ -79,12 +70,18 @@ export async function collectorService(t) {
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
   t.after(() => new Promise((ok) => server.close(ok)));
+  const bin = await mkdtemp(join(tmpdir(), 'superwiki-test-editor-'));
+  const script = join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  await mkdir(dirname(script), { recursive: true });
+  await copyFile(new URL('./workspace-editor.cjs', import.meta.url), script);
+  t.after(() => rm(bin, { recursive: true, force: true }));
   return {
     requests,
     responses,
     managerRequests,
     managerResponses,
     env: {
+      SUPERWIKI_COLLECTOR_CODEX_BIN: script,
       SUPERWIKI_COLLECTOR_BASE_URL: 'http://127.0.0.1:' + server.address().port + '/v1',
       SUPERWIKI_COLLECTOR_MODEL: 'fixture-model',
       SUPERWIKI_COLLECTOR_API_KEY: 'fixture-only-service-key-12345',

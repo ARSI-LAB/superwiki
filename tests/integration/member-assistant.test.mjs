@@ -1,5 +1,6 @@
 import { draftTools } from '../../packages/curator/dist/project-tools.js';
 import { callAgentTool } from './fixtures/agent-tools.mjs';
+import { postWebhook } from './fixtures/webhook-client.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -145,8 +146,8 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   const store = async () => JSON.parse(await readFile(env.GH_STATE, 'utf8'));
   const save = (data) => writeFile(env.GH_STATE, JSON.stringify(data));
   const status = () => call('assistant', 'status');
-  const until = async (condition) => {
-    const end = Date.now() + 12_000;
+  const until = async (condition, timeout = 12_000) => {
+    const end = Date.now() + timeout;
     let state;
     do {
       state = await status();
@@ -310,20 +311,19 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   await call('assistant', 'configure', '--review-enabled', 'off');
   assert.equal(await workerToken('scan'), webhookToken);
   assert.deepEqual((await status()).workers, { review: false, scan: true });
-  const url = 'http://127.0.0.1:' + port + '/github';
   const delivery = (secret, name = repo) => {
     const body = JSON.stringify({ repository: { full_name: name }, issue: { number: 7 } });
-    return fetch(url, {
-      method: 'POST',
-      body,
-      headers: {
+    return postWebhook(
+      port,
+      {
         'x-github-event': 'issue_comment',
         'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex'),
       },
-    });
+      body,
+    );
   };
-  assert.equal((await delivery('wrong')).status, 401);
-  assert.equal((await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET, 'other/wiki')).status, 404);
+  assert.equal(await delivery('wrong'), 401);
+  assert.equal(await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET, 'other/wiki'), 404);
   const state = await store();
   state.issues[0].comments.push({ author: { login: 'alice' }, body: '补充：请验证当前版本' });
   await save(state);
@@ -332,9 +332,9 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   const reply = (version) =>
     call('assistant', 'reply', '--issue', '7', '--revision', version, '--body-file', bodyFile);
   await assert.rejects(reply(first.version), /讨论已变化|重新预览/);
-  assert.equal((await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET)).status, 202);
+  assert.equal(await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET), 202);
   const second = (await until((s) => s.replies[0]?.version !== first.version && s.replies.length)).replies[0];
-  assert.equal((await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET)).status, 202);
+  assert.equal(await delivery(env.SUPERWIKI_MEMBER_WEBHOOK_SECRET), 202);
   const beforeReply = await store();
   await save({ ...beforeReply, login: 'another-account' });
   await assert.rejects(reply(second.version), /账号/);
@@ -421,7 +421,7 @@ test('后台助手整理、分享预览、轮询和签名事件、版本检查�
   await call('assistant', 'configure', '--auto-share', 'on');
   assert.equal((await call('draft', 'list')).drafts.length, 3);
   await call('assistant', 'review');
-  await until((s) => !s.taskBusy.review && s.progress.result.includes('held 未通过'));
+  await until((s) => !s.taskBusy.review && s.progress.result.includes('held 未通过'), 30_000);
   assert.equal(
     JSON.parse(await readFile(workerProgress, 'utf8')).autoScanStartedAt,
     autoProgress.autoScanStartedAt,

@@ -1,271 +1,408 @@
-import { basename, resolve } from 'node:path';
+import { dirname, basename, join, resolve } from 'node:path';
+import { rm } from 'node:fs/promises';
 import {
+  atomicWrite,
   binding,
-  checkConflict,
+  boundRepositoryDirectories,
+  CodeRepositories,
   experienceDigest,
+  experienceRemotes,
   local,
   locked,
   maybeRead,
-  personalPage,
-  repositoryFileUrl,
-  experienceOrigins,
+  projectRemote,
   writeJson,
   writeNewFile,
   type Project,
 } from '@superwiki/core';
 import { active, catalog, ledgerPath, overlay, readLedger, stageFile } from './personal-catalog.js';
-import { decide } from './personal-manager.js';
-import type { Candidate, Change, Decision, Group, Ledger, Page, View, Evidence } from './personal-types.js';
+import { inspectSubmission } from './personal-submission.js';
+import { integrateWorkspace, sourceMarkdown, type Material } from './personal-workspace.js';
+import type { Candidate, Change, Group, Ledger, Page } from './personal-types.js';
 
-const id = (prefix: string, value: unknown) => prefix + experienceDigest(value).slice(0, 24);
-export async function withLedger<T>(p: Project, fn: (ledger: Ledger, path: string) => Promise<T>) {
+export const scopeOf = (c: Pick<Candidate, 'repo' | 'codeProject'>) =>
+  c.codeProject
+    ? 'github-' + c.codeProject.id
+    : 'repo-' + experienceDigest(c.repo?.toLowerCase() ?? 'local').slice(0, 24);
+const sourceKey = (c: Candidate) => experienceDigest([scopeOf(c), c.thread]);
+export async function withLedger<T>(p: Project, fn: (l: Ledger, path: string) => Promise<T>) {
   const path = await ledgerPath(p);
-  return locked(path + '.lock', async () => fn(await readLedger(path), path));
+  return locked(path + '.lock', async () => {
+    const ledger = await readLedger(path);
+    if (!ledger.sources && Object.keys(ledger.runs).length) {
+      migrate(ledger);
+      for (const key of Object.keys(ledger.sources!)) {
+        const c = ledger.runs[key].candidate;
+        await atomicWrite(sourceFile(path, c), sourceMarkdown(c));
+      }
+      await writeJson(path, ledger);
+    }
+    return fn(ledger, path);
+  });
+}
+function migrate(l: Ledger) {
+  if (l.sources) return;
+  l.sources = {};
+  for (const run of Object.values(l.runs)) {
+    const c = run.candidate,
+      key = sourceKey(c);
+    l.sources[key] = { integrated: c.markdown, integratedVersion: c.version };
+    l.runs[key] = { ...run, candidate: { ...c, key } };
+  }
+}
+function materials(l: Ledger, scope: string): Material[] {
+  return Object.entries(l.sources ?? {})
+    .filter(([key]) => scopeOf(l.runs[key].candidate) === scope)
+    .map(([key, state]) => ({ candidate: l.runs[key].candidate, ...state }));
+}
+function needsIntegration(m: Material) {
+  return (m.withdrawn ? null : m.candidate.markdown) !== (m.integrated ?? null);
+}
+function sourceFile(path: string, c: Candidate) {
+  if (!/^[a-z\d_-]{1,128}$/i.test(c.thread)) throw Error('无效的会话标识。');
+  return join(dirname(path), scopeOf(c), 'raw-experiences', c.thread + '.md');
+}
+export async function saveMaterial(p: Project, c: Candidate) {
+  return withLedger(p, async (l, path) => {
+    migrate(l);
+    const key = sourceKey(c);
+    c = { ...c, key };
+    const previous = l.runs[key];
+    l.runs[key] = { candidate: c, groups: previous?.groups ?? [], reason: previous?.reason ?? '' };
+    const state = (l.sources![key] ??= {});
+    if (state.integrated === c.markdown) state.integratedVersion = c.version;
+    if (!state.withdrawn) await atomicWrite(sourceFile(path, c), sourceMarkdown(c));
+    await writeJson(path, l);
+    return key;
+  });
+}
+async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
+  const source = await catalog(p, l),
+    scope = scopeOf(c),
+    repos = new CodeRepositories(),
+    rules = await boundRepositoryDirectories(p);
+  const groups = Object.values(l.groups).filter(
+    (g) => (g.scope ?? (l.runs[g.keys[0]] && scopeOf(l.runs[g.keys[0]].candidate))) === scope,
+  );
+  const known = new Map<string, string>();
+  for (const g of Object.values(l.groups))
+    for (const change of g.changes) {
+      const owner = g.scope ?? (l.runs[g.keys[0]] && scopeOf(l.runs[g.keys[0]].candidate));
+      if (owner) known.set(change.name, owner);
+    }
+  const pages = new Map<string, Page>();
+  for (const [name, page] of source.pages) {
+    if (known.has(name)) {
+      if (known.get(name) === scope) pages.set(name, page);
+      continue;
+    }
+    const origins = experienceRemotes(page.body);
+    const related = async (remote: string) =>
+      remote === 'github.com/' + c.repo?.toLowerCase() ||
+      (!!c.codeProject && (await repos.project(await repos.lookup(remote), rules))?.id === c.codeProject.id);
+    if (
+      origins.length
+        ? (await Promise.all(origins.map(related))).every(Boolean)
+        : (!!page.localFile ||
+            !c.repo ||
+            (rules.size === 1 && c.codeProject && rules.has(c.codeProject.id))) &&
+          new Set(Object.values(l.runs).map((r) => scopeOf(r.candidate))).size <= 1
+    )
+      pages.set(name, page);
+  }
+  const basis = experienceDigest(
+    [...pages]
+      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null])
+      .sort(([a], [b]) => String(a).localeCompare(String(b))),
+  );
+  const base = { ...source, pages, fingerprint: basis };
+  return {
+    all: source.pages,
+    base,
+    visible: overlay(
+      base,
+      groups
+        .filter((g) => !g.closed)
+        .flatMap((g) =>
+          g.id !== omit
+            ? [g]
+            : g.remoteChanges
+              ? [{ ...g, published: undefined, changes: g.remoteChanges }]
+              : [],
+        ),
+    ),
+  };
 }
 async function install(g: Group) {
   if (g.selected && active(g) && g.changes[0]?.after) await writeNewFile(g.selected.file, g.changes[0].after);
 }
-function citation(c: Candidate, ref: string, docs: Page[], p: Project, base: string | null) {
-  if (ref === 'candidate' || ref.startsWith('session:'))
-    return 'Codex 会话 \x60' + (ref === 'candidate' ? c.session : ref.slice(8).split('@')[0]) + '\x60';
-  const [doc, revision] = ref.split('@'),
-    d = docs.find((item) => item.id === doc);
-  if (!d) throw Error('未知经验引用。');
-  const commit = revision && /^[a-f0-9]{40}$/.test(revision) ? revision : base;
-  return commit &&
-    ((revision && /^[a-f0-9]{40}$/.test(revision)) || (d.remote !== null && d.body === d.remote))
-    ? '[' +
-        d.name +
-        '](' +
-        repositoryFileUrl(p.repo, commit, personalPage(p.projectId, p.memberLogin!, d.name)) +
-        ')'
-    : d.name + '（本地版本 ' + experienceDigest(d.body).slice(0, 12) + '）';
-}
-function withSources(body: string, old: string, sources: string[], candidate: Candidate) {
-  const session = candidate.session;
-  const origins = [...experienceOrigins(old), ...experienceOrigins(candidate.markdown)].map(
-    (item) => item.line,
-  );
-  for (const origin of new Set(origins)) if (!body.includes(origin)) body = body.trimEnd() + '\n\n' + origin;
-  const refs = new Set(old.match(/https:\/\/[^\s)>\]]+|Codex 会话 \x60[a-z\d_-]+\x60/gi) ?? []);
-  const missing = [...refs].filter((s) => !body.includes(s));
-  for (const line of old.split('\n'))
-    if (line.includes(' — ') && line.length < 4000 && !body.includes(line)) missing.push(line);
-  if (!body.includes(session)) missing.push('来源：Codex 会话 \x60' + session + '\x60。');
-  if (missing.length) body = body.trimEnd() + '\n\n' + missing.join('\n\n');
-  for (const source of sources) if (!body.includes(source)) body = body.trimEnd() + '\n\n' + source;
-  return body.trimEnd() + '\n';
-}
-async function plan(
+export async function consolidate(
   p: Project,
-  c: Candidate,
-  ledger: Ledger,
-  view: View,
-  pages: Map<string, Page>,
-  decision: Decision,
-) {
-  const docs = [...pages.values()],
-    names = new Map(docs.map((d) => [d.id, d.name])),
-    used = new Set(docs.map((d) => d.name.toLowerCase()));
-  for (const e of decision.edits.filter((e) => e.action === 'create')) {
-    let n = 0,
-      name = '';
-    do {
-      name =
-        'experience-' +
-        experienceDigest([c.key, e.target, n++]).slice(0, 16) +
-        '-' +
-        c.slug.slice(0, 50) +
-        '.md';
-    } while (used.has(name.toLowerCase()));
-    used.add(name.toLowerCase());
-    names.set(e.target, name);
-  }
-  const login = p.memberLogin!,
-    changes = new Map<string, Change>(),
-    related = new Set<Group>();
-  const cite = (e: Evidence) => citation(c, e.ref, docs, p, view.base) + ' — ' + e.quote;
-  const sole = decision.edits.length === 1 ? decision.edits[0] : undefined;
-  const intact =
-    sole?.action === 'create' &&
-    !decision.conflicts.length &&
-    sole.evidence.every((item) => item.ref === 'candidate');
-  for (const e of decision.edits) {
-    const name = names.get(e.target)!,
-      d = pages.get(name),
-      prior = d?.group && ledger.groups[d.group];
-    if (prior && active(prior)) related.add(prior);
-    const content = e.markdown.replace(/\]\(experience:([^)]+)\)/g, (_match, target: string) => {
-      const path = names.get(target);
-      if (!path) throw Error('经验中有未分配的链接。');
-      return '](' + encodeURIComponent(path) + ')';
-    });
-    // Keep former inbound links and make retractions explicit to readers of old bookmarks.
-    const forward =
-      e.action === 'retract'
-        ? decision.edits
-            .filter((other) => other.action !== 'retract')
-            .map((other) => '[' + other.title + '](' + encodeURIComponent(names.get(other.target)!) + ')')
-            .join(' · ')
-        : '';
-    // The extractor has already scoped a self-contained experience. A filing decision
-    // backed only by that same candidate cannot introduce new instructions or findings.
-    const body = intact
-      ? c.markdown
-      : e.action === 'retract'
-        ? '# ' + e.title + '\n\n已撤回。' + e.reason + (forward ? '\n\n相关经验：' + forward : '')
-        : content;
-    const after = intact
-      ? c.markdown.trimEnd() + '\n'
-      : withSources(body, d?.body ?? '', e.evidence.map(cite), c);
-    if (after !== d?.body)
-      changes.set(name, {
-        name,
-        before: d?.remote ?? null,
-        localBefore: d && d.body !== d.remote ? d.body : undefined,
-        after,
-        reason: e.reason,
-        evidence: e.evidence,
-      });
-  }
-  const groups: Group[] = [];
-  if (changes.size) {
-    const keys = [...new Set([...related].flatMap((g) => g.keys).concat(c.key))].sort();
-    const group: Group = {
-      id: id('pe-', keys),
-      keys,
-      title: intact ? (c.markdown.match(/^#\s+(.+)$/m)?.[1] ?? c.slug) : decision.edits[0].title,
-      reason: decision.reason,
-      changes: [],
-      base: view.base,
-      basis: view.fingerprint,
-    };
-    for (const g of related)
-      for (const old of g.changes) if (!changes.has(old.name)) changes.set(old.name, old);
-    group.changes = [...changes.values()];
-    if (group.changes.length === 1) {
-      const change = group.changes[0],
-        inbox = await local(p, 'members', login, 'inbox', change.name);
-      const existing = await maybeRead(inbox);
-      const file =
-        (existing === null && change.before === null) || existing?.toString('utf8') === change.after
-          ? inbox
-          : await stageFile(p, group.id + '-' + experienceDigest(change.after).slice(0, 12), change.name);
-      group.selected = { file };
-    }
-    groups.push(group);
-  }
-  for (const dispute of decision.conflicts) {
-    const conflictId = id('pc-', [
-      c.key,
-      dispute.scope,
-      [...dispute.targets].sort(),
-      decision.conflicts.indexOf(dispute),
-    ]);
-    if (ledger.groups[conflictId]?.published) continue;
-    const conflict = checkConflict(
-      p.projectId,
-      {
-        id: conflictId,
-        login,
-        scope: dispute.scope,
-        question: dispute.question,
-        observations: dispute.observations,
-        options: dispute.options,
-        sources: dispute.evidence.map(cite),
-        targets: dispute.targets.map((ref) => personalPage(p.projectId, login, names.get(ref)!)),
-      },
-      login,
-      conflictId,
-    );
-    groups.push({
-      id: conflictId,
-      keys: [c.key],
-      title: conflict.question,
-      reason: decision.reason,
-      changes: [],
-      base: view.base,
-      basis: view.fingerprint,
-      conflict,
-    });
-  }
-  return { groups, related };
-}
-export async function adjudicate(
-  p: Project,
-  c: Candidate,
-  ledger: Ledger,
+  l: Ledger,
   path: string,
-  signal?: AbortSignal,
+  scope: string,
   force = false,
+  signal?: AbortSignal,
+  refresh?: Group,
+  onlyKeys?: Set<string>,
 ) {
-  if (!force && ledger.runs[c.key]) {
-    for (const id of ledger.runs[c.key].groups) {
-      const g = ledger.groups[id];
-      if (g) await install(g);
-    }
-    return ledger.runs[c.key];
+  migrate(l);
+  const all = materials(l, scope).flatMap((m) => {
+    if (!onlyKeys || onlyKeys.has(m.candidate.key)) return [m];
+    return m.integrated
+      ? [
+          {
+            ...m,
+            withdrawn: false,
+            candidate: {
+              ...m.candidate,
+              markdown: m.integrated,
+              version: m.integratedVersion ?? m.candidate.version,
+            },
+          },
+        ]
+      : [];
+  });
+  const changed = all.filter(needsIntegration);
+  if (!all.length || (!force && !changed.length)) {
+    for (const group of Object.values(l.groups).filter(active)) await install(group);
+    return [];
   }
-  const view = await catalog(p, ledger),
-    pages = overlay(view, Object.values(ledger.groups));
-  const { decision, queries, sources } = await decide(p, c, pages, view.base, ledger, signal);
-  const { groups, related } = await plan(p, c, ledger, view, pages, decision);
-  const bindingNow = await binding(p.projectDir);
+  for (const group of Object.values(l.groups)) {
+    if (
+      !group.published ||
+      group.closed ||
+      (group.scope ?? (l.runs[group.keys[0]] && scopeOf(l.runs[group.keys[0]].candidate))) !== scope ||
+      group.conflict
+    )
+      continue;
+    await inspectSubmission(p, group);
+  }
+  const { base, visible, all: allPages } = await scoped(p, l, all[0].candidate, refresh?.id);
+  const keys = changed.length
+    ? changed.map((m) => m.candidate.key)
+    : (refresh?.keys ?? all.map((m) => m.candidate.key));
+  const context = [
+    '# 本次个人经验整合',
+    '项目 ' +
+      (all[0].candidate.codeProject?.name ?? all[0].candidate.repo ?? '本地项目') +
+      '，成员 ' +
+      p.memberLogin,
+    ...changed.map((m) => (m.withdrawn ? '撤回' : m.integrated ? '修订' : '新增') + ' ' + m.candidate.thread),
+    '若有待分享的成员改动，请保留独立于本次来源的正文和证据。',
+  ];
+  if (refresh)
+    context.push(
+      '已有待分享提议需要按当前 Inbox 重新判断。此前预览如下。',
+      ...refresh.changes.map((c) => c.name + '\n' + (c.after ?? '撤回')),
+    );
+  const result = await integrateWorkspace(
+    join(dirname(path), scope),
+    p.projectId,
+    p.memberLogin!,
+    scope,
+    all,
+    visible,
+    context.join('\n\n'),
+    signal,
+  );
+  const latest = await binding(p.projectDir);
   if (
-    bindingNow.repo !== p.repo ||
-    bindingNow.projectId !== p.projectId ||
-    bindingNow.memberLogin !== p.memberLogin
+    latest.repo !== p.repo ||
+    latest.projectId !== p.projectId ||
+    latest.memberLogin !== p.memberLogin ||
+    (await scoped(p, l, all[0].candidate, refresh?.id)).base.fingerprint !== base.fingerprint
   )
-    throw Error('成员或 Wiki 绑定已更改。');
-  if ((await catalog(p, ledger)).fingerprint !== view.fingerprint)
-    throw Error('调查期间个人经验发生了变化，请重试；候选已保存。');
-  const run = { candidate: c, groups: groups.map((g) => g.id), reason: decision.reason, queries, sources };
-  for (const old of related) {
-    old.obsolete = true;
-    for (const key of old.keys) {
-      const r = ledger.runs[key];
-      if (r) r.groups = [...new Set(r.groups.flatMap((i) => (i === old.id ? [groups[0].id] : [i])))];
-    }
+    throw Error('整理期间个人经验或项目绑定已改变，材料已保存，请重试。');
+  const related = new Set<Group>();
+  if (refresh && !refresh.conflict) related.add(refresh);
+  for (const edit of result.edits) {
+    if (
+      !visible.has(edit.name) &&
+      [...allPages.keys()].some((name) => name.toLowerCase() === edit.name.toLowerCase()) &&
+      !base.pages.has(edit.name)
+    )
+      throw Error('文件名与另一项目经验冲突：' + edit.name);
+    for (const g of Object.values(l.groups))
+      if (
+        !g.obsolete &&
+        !g.closed &&
+        (!g.scope || g.scope === scope) &&
+        g.changes.some((c) => c.name === edit.name) &&
+        (!g.published || visible.get(edit.name)?.group === g.id)
+      )
+        related.add(g);
   }
-  for (const g of groups) {
-    ledger.groups[g.id] = g;
-    if (g.selected)
-      (ledger.projections ??= {})[g.selected.file] = {
-        name: g.changes[0].name,
-        hash: experienceDigest(g.changes[0].after),
-        group: g.id,
+  const edits = new Map<string, Change>(result.edits.map((c) => [c.name, c]));
+  // Preserve changes in linked batches. During a refresh only re-proposed or manually edited text survives.
+  for (const g of related)
+    for (const c of g.changes) {
+      if (edits.has(c.name)) continue;
+      const page = base.pages.get(c.name);
+      if (page?.localFile && page.body !== (page.remote ?? null))
+        edits.set(c.name, { ...c, before: page.remote, after: page.body });
+      else if (g !== refresh) edits.set(c.name, { ...c });
+    }
+  const groupKeys = [...new Set([...keys, ...[...related].flatMap((g) => g.keys)])];
+  const ordinary = [...edits.values()].filter((c) => c.after !== c.before);
+  const rejected = Object.values(l.groups).some(
+    (g) =>
+      g.closed &&
+      g.rejected &&
+      g.scope === scope &&
+      g.changes.length === ordinary.length &&
+      g.changes.every((c) =>
+        ordinary.some((e) => e.name === c.name && e.before === c.before && e.after === c.after),
+      ),
+  );
+  if (rejected) ordinary.length = 0;
+  const groups: Group[] = [];
+  if (ordinary.length) {
+    const prior = [...related].find((g) => g.previousSubmission || g.published) ?? [...related][0];
+    const id =
+      prior?.id ??
+      'pe-' +
+        experienceDigest([
+          p.projectId,
+          scope,
+          base.base,
+          groupKeys,
+          ordinary.map((c) => [c.name, c.after]),
+        ]).slice(0, 24);
+    const g: Group = {
+      id,
+      scope,
+      keys: groupKeys,
+      reason: result.summary,
+      title: ordinary[0].after?.match(/^#\s+(.+)$/m)?.[1] ?? '修订个人经验',
+      changes: ordinary,
+      base: base.base,
+      basis: base.fingerprint,
+      memberEdit:
+        !result.edits.length && ordinary.some((c) => base.pages.get(c.name)?.localFile) ? true : undefined,
+      previousSubmission: prior?.published ?? prior?.previousSubmission,
+      previousHead: prior?.previousHead,
+    };
+    if (ordinary.length === 1 && ordinary[0].after !== null) {
+      const c = ordinary[0],
+        file = await local(p, 'members', p.memberLogin!, 'inbox', c.name);
+      const current = await maybeRead(file);
+      g.selected = {
+        file:
+          (!current && !c.before) || current?.toString('utf8') === c.after
+            ? file
+            : await stageFile(p, id + '-' + experienceDigest(c.after).slice(0, 12), c.name),
       };
-    for (const change of g.changes) {
-      const original = pages.get(change.name);
+    }
+    groups.push(g);
+  }
+  for (const conflict of result.conflicts)
+    if (!l.groups[conflict.id]?.published)
+      groups.push({
+        id: conflict.id,
+        scope,
+        keys,
+        conflict,
+        changes: [],
+        base: base.base,
+        basis: base.fingerprint,
+        reason: result.summary,
+        title: conflict.question,
+      });
+  if (refresh?.conflict) related.add(refresh);
+  for (const g of related) g.obsolete = true;
+  for (const g of groups) {
+    l.groups[g.id] = g;
+    for (const c of g.changes) {
+      const original = visible.get(c.name);
       if (original?.localFile)
-        (ledger.projections ??= {})[original.localFile] = {
-          name: change.name,
+        (l.projections ??= {})[original.localFile] = {
+          name: c.name,
           hash: experienceDigest(original.body),
           source: true,
           group: g.id,
         };
     }
+    if (g.selected)
+      (l.projections ??= {})[g.selected.file] = {
+        name: g.changes[0].name,
+        hash: experienceDigest(g.changes[0].after),
+        group: g.id,
+      };
   }
-  const former = ledger.runs[c.key];
-  if (former)
-    for (const groupId of former.groups) {
-      const g = ledger.groups[groupId];
-      if (!g || run.groups.includes(groupId)) continue;
-      if (g.published) run.groups.push(groupId);
-      else if (force && g.keys.every((key) => key === c.key)) g.obsolete = true;
-    }
-  ledger.runs[c.key] = run;
-  if (!force) {
-    await writeJson(path, ledger);
-    for (const g of groups) await install(g);
+  for (const key of groupKeys) {
+    const r = l.runs[key];
+    if (!r) continue;
+    r.groups = [
+      ...new Set([
+        ...(keys.includes(key) ? [] : r.groups.filter((id) => !l.groups[id]?.obsolete)),
+        ...groups.map((g) => g.id),
+      ]),
+    ];
+    r.reason = result.summary;
   }
-  return run;
+  for (const m of changed) {
+    const state = l.sources![m.candidate.key];
+    state.integrated = m.withdrawn ? null : m.candidate.markdown;
+    state.integratedVersion = m.candidate.version;
+  }
+  await writeJson(path, l);
+  for (const g of groups) await install(g);
+  return groups;
 }
-export async function manageCandidate(p: Project, c: Candidate, signal?: AbortSignal) {
+export async function consolidateScope(p: Project, scope: string, keys: Set<string>, signal?: AbortSignal) {
   return withLedger(p, async (l, path) => {
-    const r = await adjudicate(p, c, l, path, signal);
-    return outcome(l, r);
+    migrate(l);
+    const pending = materials(l, scope).filter((m) => keys.has(m.candidate.key) && needsIntegration(m));
+    await consolidate(p, l, path, scope, false, signal, undefined, keys);
+    return new Set(pending.map((m) => m.candidate.key));
   });
+}
+export async function consolidateProject(dir: string, thread?: string, withdrawn?: boolean) {
+  const p = await binding(dir);
+  if (!p.memberLogin) throw Error('请以成员身份接入项目。');
+  const remote = await projectRemote(p.projectDir),
+    repos = new CodeRepositories(),
+    codeProject = await repos.project(await repos.lookup(remote), await boundRepositoryDirectories(p));
+  const scope = scopeOf({ repo: remote?.replace(/^github\.com\//, '') ?? null, codeProject });
+  return withLedger(p, async (l, path) => {
+    migrate(l);
+    if (thread) {
+      const m = materials(l, scope).find((x) => x.candidate.thread === thread);
+      if (!m) throw Error('本项目没有该会话来源。');
+      const state = l.sources![m.candidate.key];
+      state.withdrawn = withdrawn;
+      if (withdrawn) await rm(sourceFile(path, m.candidate), { force: true });
+      else await atomicWrite(sourceFile(path, m.candidate), sourceMarkdown(m.candidate));
+      await writeJson(path, l);
+    }
+    const groups = await consolidate(p, l, path, scope, !thread);
+    return {
+      changeSets: groups.filter((g) => !g.conflict).map((g) => g.id),
+      conflicts: groups.filter((g) => g.conflict).map((g) => g.id),
+    };
+  });
+}
+export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group) {
+  if (g.obsolete || g.closed) return g;
+  migrate(l);
+  const candidate = l.runs[g.keys[0]]?.candidate;
+  if (!candidate) return g;
+  const remoteChanged = await inspectSubmission(p, g);
+  if (g.closed) {
+    await writeJson(path, l);
+    return g;
+  }
+  if (!remoteChanged && (await scoped(p, l, candidate)).base.fingerprint === g.basis) return g;
+  if (g.published) {
+    g.previousSubmission = g.published;
+    delete g.published;
+    delete g.intent;
+  }
+  const rebuilt = await consolidate(p, l, path, scopeOf(candidate), true, undefined, g);
+  const next = rebuilt.find((item) => !!item.conflict === !!g.conflict);
+  if (!next) throw Error('复核最新个人经验后，此项已跳过或重新分组。请查看待分享列表。');
+  return next;
 }
 export function outcome(l: Ledger, r: Ledger['runs'][string]) {
   const groups = r.groups.map((id) => l.groups[id]).filter((g) => g && !g.obsolete);
@@ -282,62 +419,6 @@ export function outcome(l: Ledger, r: Ledger['runs'][string]) {
     conflicts: groups.flatMap((g) => (g.conflict ? [{ id: g.id, question: g.conflict.question }] : [])),
     reason: r.reason,
   };
-}
-export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group) {
-  if (!active(g) || g.intent) return g;
-  const current = await catalog(p, l);
-  if (current.fingerprint === g.basis) return g;
-  // Re-evaluate original candidates in order, ignoring proposals invalidated by this snapshot.
-  const keys = g.keys.slice().sort((a, b) => Object.keys(l.runs).indexOf(a) - Object.keys(l.runs).indexOf(b));
-  // Work on a copy. A transient model failure leaves the last complete proposal and all candidates intact.
-  const next: Ledger = structuredClone(l);
-  next.groups[g.id].obsolete = true;
-
-  let last: string[] = [];
-  for (const key of keys) {
-    const run = await adjudicate(p, next.runs[key].candidate, next, path, undefined, true);
-    last = run.groups;
-  }
-  Object.assign(l, next);
-  let replacement = last.map((id) => l.groups[id]).find((x) => !!x.conflict === !!g.conflict);
-  if (!replacement && g.selected) {
-    const edited = (await maybeRead(g.selected.file))?.toString('utf8'),
-      previous = g.changes[0];
-    if (
-      edited &&
-      edited !== previous.after &&
-      ![...current.pages.values()].some((p) => p.remote?.trim() === edited.trim())
-    ) {
-      // A candidate may be redundant even when a member's independent edits still need a decision.
-      const retained: Group = {
-        ...g,
-        obsolete: false,
-        memberEdit: true,
-        previewHash: undefined,
-        reason: 'Manager 已跳过候选。请核对成员另外编辑的正文及远端版本，再决定是否分享。',
-        base: current.base,
-        basis: current.fingerprint,
-        changes: [
-          {
-            ...previous,
-            before: current.pages.get(previous.name)?.remote ?? null,
-            after: edited,
-            reason: '保留成员编辑的原文。',
-          },
-        ],
-      };
-      l.groups[g.id] = retained;
-      for (const key of g.keys) {
-        if (!l.runs[key].groups.includes(g.id)) l.runs[key].groups.push(g.id);
-      }
-      retained.basis = (await catalog(p, l)).fingerprint;
-      replacement = retained;
-    }
-  }
-  await writeJson(path, l);
-  for (const nextGroup of Object.values(l.groups).filter(active)) await install(nextGroup);
-  if (!replacement) throw Error('复核最新个人经验后，此项已跳过或重新分组。请查看待分享列表。');
-  return replacement;
 }
 export function selectGroup(l: Ledger, input: string, projectDir: string) {
   const live = Object.values(l.groups).filter((g) => !g.obsolete);

@@ -30,7 +30,7 @@ export interface ProcessOptions extends Options {
 }
 interface Journal {
   autoReview?: boolean;
-  archive?: { head: string; path: string; source: string };
+  archive?: { head: string; path: string; source: string; withdrawnAt?: string };
   bounty?: { completedInput: string; summary: string; owners: string[] };
   result?: Result;
   receiptIds?: number[];
@@ -217,8 +217,15 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     if (pr.merged) {
       if (archive && archive.head === pr.head.sha && pr.merge_commit_sha) {
         const sha = checkSha(pr.merge_commit_sha);
-        const url = entryLink(repo, sha, archive.path);
-        return report('merged', '材料已归档。' + url, pr.html_url, archive.source, archive.path, url);
+        const url = entryLink(repo, archive.withdrawnAt ?? sha, archive.path);
+        return report(
+          'merged',
+          (archive.withdrawnAt ? '撤回已归档，原文见 ' : '材料已归档。') + url,
+          pr.html_url,
+          archive.source,
+          archive.path,
+          url,
+        );
       }
       return recordTerminal('merged', '分享已合并');
     }
@@ -258,7 +265,8 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return manual('此投稿已被标记为人工审阅，请维护者确认。');
     if (path.startsWith(options.projectId + '/curator/conflicts/'))
       await storeJson(join(dirs.root, 'experience-conflicts.json'), { repo, open: true });
-    journal.archive = { head: pr.head.sha, path, source };
+    const withdrawnAt = (await git(dirs.checkout, ['ls-tree', pr.head.sha, '--', path])) ? undefined : base;
+    journal.archive = { head: pr.head.sha, path, source, withdrawnAt };
     await save();
     let merged;
     try {
@@ -274,8 +282,15 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return manual('GitHub 要求人工处理：' + (error as Error).message);
     }
     if (!merged.merged) return manual(merged.message);
-    const url = entryLink(repo, merged.sha, path);
-    return report('merged', '材料已归档。' + url, pr.html_url, source, path, url);
+    const url = entryLink(repo, withdrawnAt ?? merged.sha, path);
+    return report(
+      'merged',
+      (withdrawnAt ? '撤回已归档，原文见 ' : '材料已归档。') + url,
+      pr.html_url,
+      source,
+      path,
+      url,
+    );
   }
 }
 function mergeMethod(meta: Meta) {

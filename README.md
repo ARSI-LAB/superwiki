@@ -151,7 +151,11 @@ Collector 在本地按优先级筛选并脱敏，将用户发言、答复和执�
 
 成员可以直接克隆个人 fork。接入和采集时，SuperWiki 从 GitHub 读取并缓存源仓的仓库 ID，同一团队的成员 fork 共用一个代码项目。经验标出实际开发仓和会话头记录的起始提交；成员 Inbox 由本地 Wiki 绑定决定。首次跨 fork 选择另一个检出时还会核对当前 GitHub 账号。断网时可使用已核实的归属和成员绑定；首次离线且没有仓库元数据时，已绑定的原检出仍可保存标为待核实的经验。已有目录和独立下游仓的登记方法见[团队 Wiki 格式](docs/wiki-format.md#代码仓库与领域经验)。
 
-提取有结果时，Personal Experience Manager 比对当前成员在本项目中的已归档经验和本地待分享内容。它可以查询旧文、Git 历史和相关会话的脱敏证据。重复的测试会跳过；新证据可以补入一篇或多篇旧文。若双方实测仍有冲突，或需要人选择项目策略，输出会单列待决问题。整篇候选独立新增且引用均来自候选本身时，程序保留 Extractor 的标题和正文，避免把案例经过扩大成通用要求。候选先保存在本机，Manager 中断可直接重试。候选和调查记录可在项目的 `.superwiki/projects/<owner>/<wiki>/<projectId>/state/` 中核对。
+每个 Codex 线程的最新经验保存在项目的 `.superwiki/projects/<owner>/<wiki>/<projectId>/state/personal-experience/` 下，对应 `raw-experiences/<thread-id>.md`。追加测试输出会触发提取，重复会话可直接复用已保存的结果。提取返回空正文时，已有来源继续保留。
+
+Personal Experience Manager 通过 Codex CLI 使用同一个 Collector 模型服务。Windows 版 Codex 无法限制工作区外读取时，可使用 WSL 2。在所用发行版中安装 Linux 版 Codex（例如运行 `npm install --prefix ~/.local/share/superwiki/codex-runtime @openai/codex`）。SuperWiki 自动查找默认发行版，也可用 `SUPERWIKI_COLLECTOR_WSL_DISTRO` 指定。模型地址须能从该发行版访问。它先读 `experience_diff.md`，再对照本人的来源与现有 Inbox，直接编辑 Markdown。每次运行的脱敏材料、工具操作和 `inbox.diff` 留在本机。独立批次可分别预览和分享，关联同一待分享文档的修订一起预览。需要人选择的事项单独交给 Curator。
+
+在已绑定的项目执行 `superwiki assistant consolidate` 可重新整合已有来源。执行 `superwiki assistant source <thread-id> --withdraw` 可撤回一个来源，用 `--restore` 可恢复。撤回后仍有其他来源支持的经验会保留。成员用 `draft preview` 查看实际变动，通过 `draft publish` 确认分享。
 
 `collect` 返回的 `changeSets` 列出改动的文件和理由，`conflicts` 列出可独立分享的争议。单文件另有可编辑的 `draftPath`。用 `superwiki draft preview <变更组ID>` 查看整组旧文、改稿和来源，确认后用 `superwiki draft publish <变更组ID>` 提交一个 PR。投稿前程序复核当前成员目录和本地文件；差异有变化时需再预览。文件命令结束在本地，个人助手按成员的自动分享设置执行。
 

@@ -1,8 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createRequire } from 'node:module';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
+import { codexCommand } from '@superwiki/core';
 import { execFile, type ExecFileException } from 'node:child_process';
 import { openAgentTools, type AgentTools } from './agent-tools.js';
 
@@ -28,44 +27,13 @@ export function agentFailure(error: ExecFileException, stderr: string) {
   return '退出状态 ' + (error.code ?? error.signal ?? '未知') + '。';
 }
 
-export function codexCommand(): { file: string; prefix: string[] } {
-  if (process.platform !== 'win32') return { file: 'codex', prefix: [] };
-  for (const entry of (process.env.PATH ?? '').split(delimiter)) {
-    const dir = entry.replace(/^"(.*)"$/, '$1');
-    if (!isAbsolute(dir)) continue;
-    const executable = join(dir, 'codex.exe');
-    if (existsSync(executable)) return { file: executable, prefix: [] };
-    const root = join(dir, 'node_modules', '@openai', 'codex');
-    const script = join(root, 'bin', 'codex.js');
-    if (!existsSync(join(dir, 'codex.cmd')) || !existsSync(script)) continue;
-    // The npm launcher spawns a console process without windowsHide. Launch
-    // the packaged executable directly so Windows applies our window flags.
-    const arch = process.arch;
-    if (arch === 'x64' || arch === 'arm64') {
-      let vendor = join(root, 'vendor');
-      try {
-        const manifest = createRequire(script).resolve('@openai/codex-win32-' + arch + '/package.json');
-        vendor = join(dirname(manifest), 'vendor');
-      } catch {
-        // Older releases bundle vendor in the launcher package.
-      }
-      const target = arch === 'x64' ? 'x86_64-pc-windows-msvc' : 'aarch64-pc-windows-msvc';
-      for (const folder of ['bin', 'codex']) {
-        const binary = join(vendor, target, folder, 'codex.exe');
-        if (existsSync(binary)) return { file: binary, prefix: [] };
-      }
-    }
-    return { file: process.execPath, prefix: [script] };
-  }
-  throw new Error(
-    '找不到 Agent CLI。请确认已安装项目使用的 Agent CLI，并将其可执行文件所在目录加入 PATH 后重试。',
-  );
-}
+export { codexCommand };
 export async function runCodex<T>(
   instructions: string,
   properties: Record<string, unknown>,
   context: unknown,
   tools?: AgentTools,
+  options?: { timeout: number },
 ): Promise<T> {
   // Each invocation gets its own tools.
   const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));
@@ -101,6 +69,9 @@ export async function runCodex<T>(
       'web_search="disabled"',
       '-c',
       'project_doc_max_bytes=0',
+      ...(options
+        ? ['--disable', 'hooks', '--disable', 'plugins', '--enable', 'skip_host_skill_discovery']
+        : []),
       ...(endpoint?.args ?? []),
       '--output-schema',
       schema,
@@ -115,7 +86,7 @@ export async function runCodex<T>(
         [...prefix, ...args],
         {
           cwd,
-          timeout: 240000,
+          timeout: options?.timeout ?? 240000,
           maxBuffer: 8 * 1024 * 1024,
           windowsHide: true,
           env: {

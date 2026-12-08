@@ -585,6 +585,7 @@ test('Dreaming 发布真实 Git 编辑，并发更新后从人工版本重试', 
       page,
       '# 恢复\n[来源](https://github.com/' + slug + '/blob/' + base + '/' + source + '#L1-L2)',
     );
+    await put(dir, 'storefront/PROJECT.md', '# Wiki\n[恢复](repos/runner/resume.md)');
     g(dir, ['add', page]);
     g(dir, ['-c', 'user.name=Agent', '-c', 'user.email=agent@example.invalid', 'commit', '-m', '恢复']);
     return '整理了恢复步骤';
@@ -631,8 +632,13 @@ test('同仓其他项目的变更不会触发本项目的定时整理', async (t
 test('Dreaming 中断重启时核对远端提交，恢复已准备或已送达的发布', async (t) => {
   const f = await fixture(t);
   const base = g(f.repo, ['rev-parse', 'main']);
-  const published = await dream(slug, 'storefront', f.stateDir, f.host, false, async (dir) => {
-    await put(dir, 'storefront/rule/note.md', '已验证');
+  const published = await dream(slug, 'storefront', f.stateDir, f.host, false, async (dir, { base }) => {
+    await put(
+      dir,
+      'storefront/rule/note.md',
+      '已验证[依据](https://github.com/' + slug + '/blob/' + base + '/format.md)',
+    );
+    await put(dir, 'storefront/PROJECT.md', '# Wiki\n[说明](rule/note.md)');
     return '收录';
   });
   const saved = join(f.stateDir, 'dreaming.json'),
@@ -699,11 +705,42 @@ async function isolatedGh(t, f, issues = []) {
     read,
     host: {
       ...f.host,
-      teamIssues: async () => (await read()).issues.map((i) => ({ ...i, comments: i.comments.length })),
+      teamIssues: async () =>
+        (await read()).issues.map((i) => ({
+          ...i,
+          html_url: 'https://github.com/' + slug + '/issues/' + i.number,
+          comments: i.comments.length,
+        })),
+      comments: async (n) =>
+        (await read()).issues
+          .find((i) => i.number === n)
+          .comments.map((c, i) => ({
+            id: i + 1,
+            user: c.author,
+            body: c.body,
+            updated_at: '2026-12-01T00:00:00Z',
+          })),
+      createQuestion: async (title, body) => {
+        const data = await read();
+        const n = Math.max(60, ...data.issues.map((i) => i.number)) + 1;
+        const issue = {
+          number: n,
+          title,
+          body,
+          html_url: 'https://github.com/' + slug + '/issues/' + n,
+          state: 'open',
+          comments: [],
+          assignees: [],
+          labels: [{ name: 'bounty' }, { name: 'project:storefront' }],
+        };
+        data.issues.push(issue);
+        await writeFile(db, JSON.stringify(data));
+        return issue;
+      },
     },
   };
 }
-test('正式入口把 Skill 和真实检出交给 CLI，Issue 和 Wiki 的改动直接生效', async (t) => {
+test('团队 Dreaming 通过项目工具写入文件；其他 Issue Agent 沿用独立检出', async (t) => {
   const f = await fixture(t);
   const { read, host } = await isolatedGh(t, f, [{ ...f.issue, comments: [] }]);
   const bin = process.env.GH_CONFIG_DIR;
@@ -724,17 +761,25 @@ if(fs.existsSync(${JSON.stringify(outage)})){
   fs.writeFileSync(output,JSON.stringify({status:'tool_error',summary:'GitHub HTTP 503'}));
   process.exit(0);
 }
-assert.equal(args[args.indexOf('--sandbox')+1],'workspace-write');
-assert.ok(!args.some(a=>a.includes('mcp_servers')||a==='shell_tool'));
 const task=JSON.parse(input.trim().split('\\n').at(-1));
-assert.equal(process.env.GH_REPO,task.repo);
-assert.equal(cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),task.base);
 if(task.number){
+  assert.equal(args[args.indexOf('--sandbox')+1],'workspace-write');
+  assert.equal(process.env.GH_REPO,task.repo);
+  assert.equal(cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),task.base);
   assert.match(input,/name: superwiki-issue/);
   cp.execFileSync('gh',['issue','comment',String(task.number),'--body','已核实。\\n'+task.receipt]);
 }else{
   assert.match(input,/name: superwiki-dreaming/);
-  fs.writeFileSync('storefront/rule/evidence.md','# 已核实');
+  assert.equal(args[args.indexOf('--sandbox')+1],'read-only');
+  assert.ok(args.includes('shell_tool')); assert.ok(!process.env.GH_TOKEN);
+  const url=JSON.parse(args.find(a=>a.startsWith('mcp_servers.superwiki.url=')).split('=')[1]);
+  const call=async(name,arg)=>{const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+process.env.SUPERWIKI_AGENT_TOKEN},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:arg}})});return (await response.json()).result;};
+  (async()=>{const diff=await call('read_file',{path:'team_experience_diff.md',revision:'',start:'',count:''});assert.ok(diff.content[0].text.includes(task.base));
+  const denied=await call('write_file',{path:'storefront/members/inbox/demo/no.md',body:'私有'});assert.ok(denied.isError);
+  const saved=await call('write_file',{path:'storefront/rule/evidence.md',body:'# 已核实\\n[规范](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)'}); assert.ok(!saved.isError);
+  const nav=await call('write_file',{path:'storefront/PROJECT.md',body:'# Wiki\\n[验收](rule/evidence.md)'});assert.ok(!nav.isError);
+  fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'}));})().catch(e=>{console.error(e);process.exitCode=1;});
+  return;
 }
 fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'}));
 `,
@@ -761,23 +806,48 @@ fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'})
   assert.equal((await processIssue()).status, 'unassigned');
   assert.equal((await read()).issues[0].comments.length, 1);
   const report = await processWiki();
-  assert.equal(g(f.repo, ['show', report.commit + ':storefront/rule/evidence.md']), '# 已核实');
+  assert.match(
+    g(f.repo, ['show', report.commit + ':storefront/rule/evidence.md']),
+    /已核实[\s\S]+format\.md/,
+  );
 });
-test('直接通过 gh 发起求证后中断，按远端讨论继续', async (t) => {
+test('求证创建后回执中断，普通页面已发布；重试复用 Issue 并读取同一回复的修订', async (t) => {
   const f = await fixture(t);
-  const { read, host } = await isolatedGh(t, f);
-  let calls = 0;
-  const act = async (dir) => {
-    const gh = (...args) => execFileSync('gh', args, { cwd: dir, encoding: 'utf8' });
-    const issues = JSON.parse(gh('issue', 'list', '--json', 'number,title'));
-    if (!issues.some((i) => i.title === '版本'))
-      gh('issue', 'create', '--label', 'bounty', '--title', '版本', '--body', '请确认版本');
-    if (++calls === 1) throw Error('连接中断');
-    return '已发起求证';
+  const { read, host, db } = await isolatedGh(t, f);
+  const create = host.createQuestion;
+  host.createQuestion = async (...args) => {
+    await create(...args);
+    throw Error('回执丢失');
   };
-  await assert.rejects(dream(slug, 'storefront', f.stateDir, host, false, act), /连接中断/);
-  await dream(slug, 'storefront', f.stateDir, host, false, act);
+  const ask = async (dir, { base }) => {
+    const source = 'https://github.com/' + slug + '/blob/' + base + '/format.md#L1';
+    await put(dir, 'questions/timeout.md', '# 版本可以补测吗？\n\n[规范](' + source + ')\n请复测同一入口。');
+    await put(dir, 'storefront/memory/observed.md', '# 观察\n[规范](' + source + ')');
+    await put(dir, 'storefront/PROJECT.md', '# Wiki\n[观察](memory/observed.md)');
+    return '已整理';
+  };
+  await assert.rejects(dream(slug, 'storefront', f.stateDir, host, false, ask), /回执丢失/);
+  assert.match(g(f.repo, ['show', 'main:storefront/memory/observed.md']), /规范/);
   assert.equal((await read()).issues.length, 1);
+  host.createQuestion = () => assert.fail('不应再次创建');
+  await dream(slug, 'storefront', f.stateDir, host, false, async (_dir, task) => {
+    assert.deepEqual(task.issues, [61]);
+    return '收到已送达的问题';
+  });
+  const data = await read();
+  data.issues[0].comments.push({ author: { login: 'mei' }, body: '第一版实测' });
+  await writeFile(db, JSON.stringify(data));
+  await dream(slug, 'storefront', f.stateDir, host, false, async (_dir, task) => {
+    assert.deepEqual(task.issues, [61]);
+    return '读取回复';
+  });
+  data.issues[0].comments[0].body = '更正后的实测';
+  await writeFile(db, JSON.stringify(data));
+  await dream(slug, 'storefront', f.stateDir, host, false, async (_dir, task) => {
+    assert.deepEqual(task.issues, [61]);
+    return '读取修订';
+  });
+  await dream(slug, 'storefront', f.stateDir, host, false, () => assert.fail());
 });
 
 test(
@@ -857,6 +927,11 @@ test('Dreaming 中断重试、完整 Skill 附件、格式迁移以及防止损�
     await chmod(join(dir, script), 0o644);
     g(dir, ['add', '--chmod=+x', '--', script]);
 
+    await put(
+      dir,
+      'storefront/skill/index.md',
+      '[恢复](../workflow/recover.md)\n[检查](refund-check/SKILL.md)',
+    );
     if (++runs === 1) throw Error('任务中断');
     return '收录完整 Skill';
   };
@@ -925,7 +1000,7 @@ test('Dreaming 缺失格式、原件修改、越界引用和坏链接均不推�
 });
 
 test(
-  '真实 Codex + 本地 Git：冲突进入求证，个人经验独立收录，回复触发业务 Skill 更新',
+  '真实 Codex + 本地 Git：缺少版本的事实进入求证，回复触发业务 Skill 更新',
   { skip: !process.env.SUPERWIKI_TEST_REAL_DREAMING },
   async (t) => {
     const { dream } = await import('../../packages/curator/dist/dreaming.js');
@@ -939,7 +1014,7 @@ test(
       await writeFile(join(work, a), '# 退款\n当前生产 payments v2，网关超时自动重试一次。生效条件未记录。');
       await writeFile(
         join(work, b),
-        '# 退款\n当前生产 payments v2，同一网关超时自动重试三次。生效条件未记录。',
+        '# 退款\n另一次网关超时演练重试三次。尚未核对这次环境的版本，需要重放并确认版本。',
       );
       await writeFile(
         join(work, personal),
@@ -960,7 +1035,8 @@ test(
     await invoke();
     const stored = await read();
     assert.equal(stored.issues.length, 1);
-    assert.match(g(f.repo, ['show', 'main:storefront/members/lin/environment.md']), /bookstore-dev/);
+    assert.equal(g(f.repo, ['ls-tree', 'main', 'storefront/members/lin/environment.md']), '');
+    assert.match(g(f.repo, ['show', 'main:' + personal]), /bookstore-dev/);
     stored.issues[0].comments.push({
       author: { login: 'lin' },
       body: '与网关维护者一起重放验证：生产 v2 重试一次；另一份记录版本标签错误，实为 v3，重试三次。两份记录都确认同一网关。',
@@ -983,11 +1059,11 @@ test(
       await mkdir(join(work, 'storefront/members/inbox/lin'), { recursive: true });
       await writeFile(
         join(work, 'storefront/members/inbox/lin/environment.md'),
-        '# Lin 的本机\n联调沙盒名为 teal-sandbox-711。仅适用于 Lin。',
+        '# 测试报告复核\n受控验证发现：在 teal-sandbox-711 演练环境中先执行报告重建，再读回结果文件，可以发现归档报告缺失的采样行。',
       );
       await writeFile(
         join(work, 'format.md'),
-        '个人联调环境写入 storefront/members/lin/environment.md，固定版本引用原件。',
+        '本测试环境的报告复核经验归入 storefront/memory/report-check.md，固定版本引用原件。',
       );
     });
     await mkdir(f.stateDir, { recursive: true });
@@ -1006,7 +1082,12 @@ test(
       }),
     );
     assert.equal(result.dreaming.commit, g(f.repo, ['rev-parse', 'main']));
-    assert.match(g(f.repo, ['show', 'main:storefront/members/lin/environment.md']), /teal-sandbox-711/);
+    const page = g(f.repo, ['show', 'main:storefront/memory/report-check.md']);
+    assert.match(page, /重建/);
+    assert.match(page, /读回|回读|重新读取|读取/);
+    assert.match(page, /受控|演练|测试环境/);
+    assert.match(page, /\/blob\/[a-f0-9]{40}\/storefront\/members\/inbox\/lin\/environment\.md/);
+    assert.match(g(f.repo, ['show', 'main:storefront/members/inbox/lin/environment.md']), /teal-sandbox-711/);
   },
 );
 
@@ -1026,7 +1107,18 @@ test('Dreaming 同时触发仅发布一次，已处理来源被更正或撤回�
       if (e.code !== 'ENOENT') throw e;
       return '原记录已撤回。';
     });
-    await put(dir, page, text);
+    await put(
+      dir,
+      'storefront/PROJECT.md',
+      text === '原记录已撤回。' ? '# Wiki' : '# Wiki\n[配额](rule/limit.md)',
+    );
+    if (text === '原记录已撤回。') await rm(join(dir, page));
+    else
+      await put(
+        dir,
+        page,
+        text + '\n[实测](https://github.com/' + slug + '/blob/' + base + '/' + source + '#L2)',
+      );
     return '复核配额';
   };
   const invoke = () => dream(slug, 'storefront', f.stateDir, f.host, false, edit);
@@ -1048,5 +1140,120 @@ test('Dreaming 同时触发仅发布一次，已处理来源被更正或撤回�
   await invoke();
   await invoke();
   assert.equal(calls, 3);
-  assert.equal(g(f.repo, ['show', 'main:' + page]), '原记录已撤回。');
+  assert.equal(g(f.repo, ['ls-tree', 'main', '--', page]), '');
+});
+
+test('来源重命名和撤回后，历史固定链接仍可查，独立来源保留有效结论，策略升级触发全量复核', async (t) => {
+  const first = 'storefront/members/inbox/mei/probe.md',
+    second = 'storefront/members/inbox/lin/probe.md',
+    renamed = first.replace('probe.md', 'renamed.md');
+  const page = 'storefront/runbooks/check.md';
+  const f = await fixture(t, (dir) => put(dir, first, '# 原实验\n共同观察\n第一组特有结果\n'));
+  const input = g(f.repo, ['rev-parse', 'main']);
+  const url = (commit, path, range) =>
+    'https://github.com/' + slug + '/blob/' + commit + '/' + path + '#' + range;
+  const act = (manual, fn) => dream(slug, 'storefront', f.stateDir, f.host, manual, fn);
+  const advance = async (fn, title) => {
+    g(f.work, ['switch', 'main']);
+    g(f.work, ['pull', '--ff-only', 'origin', 'main']);
+    await fn();
+    g(f.work, ['add', '-A']);
+    g(f.work, ['commit', '-m', title]);
+    g(f.work, ['push', 'origin', 'main']);
+    return g(f.repo, ['rev-parse', 'main']);
+  };
+  await act(false, async (dir) => {
+    await put(dir, page, '# 检查报告\n共同观察，第一组特有结果。[首测](' + url(input, first, 'L2-L3') + ')');
+    await put(dir, 'storefront/PROJECT.md', '# Wiki\n[检查报告](runbooks/check.md)');
+    return '新增手册';
+  });
+  const another = await advance(() => put(f.work, second, '# 独立重建\n共同观察\n'), '独立复测');
+  await act(false, async (dir) => {
+    await put(
+      dir,
+      page,
+      (await readFile(join(dir, page), 'utf8')) + '\n[独立复测](' + url(another, second, 'L2') + ')',
+    );
+    return '补入第二个来源';
+  });
+  await advance(async () => g(f.work, ['mv', first, renamed]), '改名');
+  await act(false, async (dir) => {
+    assert.match(await readFile(join(dir, 'team_experience_diff.md'), 'utf8'), /R100/);
+    return '核对历史出处';
+  });
+  await advance(async () => g(f.work, ['rm', renamed]), '撤回第一组');
+  await act(false, async (dir) => {
+    const before = await readFile(join(dir, page), 'utf8');
+    assert.match(before, /第一组特有/);
+    await put(dir, page, '# 检查报告\n共同观察。[独立复测](' + url(another, second, 'L2') + ')');
+    return '保留第二组复现的观察，移除第一组独有结果';
+  });
+  assert.doesNotMatch(g(f.repo, ['show', 'main:' + page]), /第一组特有/);
+  assert.match(g(f.repo, ['show', input + ':' + first]), /第一组特有/);
+  const checkpoint = join(f.stateDir, 'dreaming.json'),
+    state = JSON.parse(await readFile(checkpoint, 'utf8'));
+  delete state.strategy;
+  await writeFile(checkpoint, JSON.stringify(state));
+  const review = await act(false, async (dir, task) => {
+    assert.equal(task.previousCommit, undefined);
+    assert.match(await readFile(join(dir, 'team_experience_diff.md'), 'utf8'), /全量复核/);
+    await put(dir, page, '# 检查报告\n只依赖已撤回来源。[过期](' + url(input, first, 'L2-L3') + ')');
+    return '过期证据';
+  }).catch((e) => e);
+  assert.match(review.message, /仍然有效/);
+  await advance(() => put(f.work, 'storefront/curator/memory.md', '整理手册更新。'), '调整策略');
+  const result = await act(false, async (_dir, task) => {
+    assert.equal(task.previousCommit, undefined);
+    return '更新策略后复核';
+  });
+  assert.equal((await act(false, () => assert.fail())).commit, result.commit);
+});
+
+test('团队与成员裁决保持独立权限；团队工具按项目和基线分页并拒绝读取其他项目', async (t) => {
+  const { dreamTools } = await import('../../packages/curator/dist/dream-workspace.js');
+  const { checkTeamCase, parseDreamAction } = await import('../../packages/curator/dist/dream-actions.js');
+  const { checkConflict } = await import('../../packages/core/dist/index.js');
+  const id = 'tc-' + 'a'.repeat(24);
+  const tc = {
+    id,
+    login: 'team',
+    scope: 'team',
+    sources: ['来源一', '来源二'],
+    observations: ['观察一', '观察二'],
+    options: ['甲', '乙'],
+    question: '如何选择？',
+    targets: ['storefront/runbooks/order.md'],
+  };
+  assert.equal(checkTeamCase('storefront', tc, id), tc);
+  for (const path of [
+    'storefront/members/inbox/lin/raw.md',
+    'storefront/curator/memory.md',
+    'other/workflow/note.md',
+  ])
+    assert.throws(() => checkTeamCase('storefront', { ...tc, targets: [path] }, id));
+  const pc = { ...tc, id: 'pc-' + 'a'.repeat(24), login: 'lin' };
+  assert.throws(() => checkConflict('storefront', pc, 'lin', pc.id));
+  const source = 'storefront/members/inbox/lin/raw.md';
+  const f = await fixture(t, (dir) => put(dir, source, '# 实测\n第一行\n第二行\n'));
+  const base = g(f.repo, ['rev-parse', 'main']);
+  const task = { repo: slug, projectId: 'storefront', base };
+  await dream(slug, 'storefront', f.stateDir, f.host, false, async (dir) => {
+    const tools = await dreamTools(dir, task, new Map([['team_experience_diff.md', '变化']]));
+    const read = await tools.read_file.call({ path: source, revision: base, start: '2', count: '1' });
+    assert.deepEqual(read.lines, ['第一行']);
+    await assert.rejects(
+      tools.read_file.call({ path: 'other/private.md', revision: base, start: '', count: '' }),
+      /超出/,
+    );
+    await assert.rejects(tools.write_file.call({ path: source, body: '覆盖' }), /只能修改/);
+    await assert.rejects(
+      tools.read_file.call({ path: source, revision: 'HEAD~1', start: '', count: '' }),
+      /历史提交/,
+    );
+    await assert.rejects(
+      parseDreamAction('questions/test.md', '# 求证\n请任选', task.projectId, async () => false),
+      /来源/,
+    );
+    return '只读核对';
+  });
 });

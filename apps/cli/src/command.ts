@@ -2,6 +2,8 @@ import { parseArgs } from 'node:util';
 import { SuperWikiError } from '@superwiki/core';
 
 export const options = {
+  withdraw: { type: 'boolean', hint: '撤回这个会话来源' },
+  restore: { type: 'boolean', hint: '恢复这个会话来源' },
   help: { type: 'boolean', hint: '显示帮助', short: 'h' },
   version: { type: 'boolean', hint: '显示版本', short: 'v' },
   project: { type: 'string', hint: '<目录>  选择本地代码检出' },

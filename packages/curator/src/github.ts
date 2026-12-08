@@ -46,6 +46,7 @@ export interface Host {
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   openBounties(): Promise<Issue[]>;
   teamIssues(): Promise<Issue[]>;
+  createQuestion(title: string, body: string): Promise<Issue>;
   openSubmissions(): Promise<Pull[]>;
   comment(n: number, body: string): Promise<Comment>;
   label(n: number, label: string): Promise<unknown>;
@@ -107,7 +108,14 @@ export function makeHost(repo: string, projectId: string): Host {
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
     openBounties: () => bounties('open'),
-    teamIssues: () => bounties('all'),
+    teamIssues: async () =>
+      (
+        await list<Issue>(
+          '/issues?per_page=100&state=all&labels=' + encodeURIComponent('project:' + projectId),
+        )
+      ).filter((i) => !i.pull_request && hasLabel(i, 'project:' + projectId)),
+    createQuestion: (title, body) =>
+      mutate<Issue>('POST', '/issues', { title, body, labels: ['bounty', 'project:' + projectId] }),
     openSubmissions: async () =>
       (await list<Pull>('/pulls?state=open&per_page=100')).filter((p) => isSubmission(p, repo, projectId)),
     comment: (n, body) => mutate<Comment>('POST', '/issues/' + n + '/comments', { body }),

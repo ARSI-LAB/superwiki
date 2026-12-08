@@ -133,55 +133,39 @@ async function* safeRows(file: SessionFile, signal?: AbortSignal) {
           ...(p.exit_code !== undefined ? { exit_code: p.exit_code } : {}),
         };
     } else continue;
+    // Keep an event's occurrence separate from its text: users may repeat a message on a later turn.
+    const occurrence =
+      event.ordinal ?? p.id ?? event.timestamp ?? (call || (turn && pair ? turn : undefined));
     yield {
       tier,
-      size: bytes(JSON.stringify(p)) + 1,
       pair,
+      occurrence: occurrence === undefined ? undefined : JSON.stringify([event.type, kind, occurrence]),
       fallback,
       payload: JSON.stringify(safeValue(payload)),
     };
   }
 }
-/** Absolute character offsets in the redacted stream. Query the middle of long outputs before budgeting. */
-export async function readSessionEvidence(
-  file: SessionFile,
-  offset: number,
-  query: string,
-  signal?: AbortSignal,
-) {
-  let cursor = 0,
-    output = '',
-    start = offset,
-    found = !query;
-  for await (const row of safeRows(file, signal)) {
-    const text = '[' + row.tier + ']\n' + row.payload + '\n',
-      end = cursor + text.length;
-    if (end > offset) {
-      if (!found) {
-        const match = text.toLowerCase().indexOf(query.toLowerCase(), Math.max(0, offset - cursor));
-        if (match >= 0) {
-          start = Math.max(offset, cursor, cursor + match - 300);
-          found = true;
-        }
-      }
-      if (found) {
-        const from = Math.max(0, start - cursor);
-        output += text.slice(from, from + 12000 - output.length);
-        if (output.length === 12000) return { text: output, offset: start, next: start + output.length };
-      }
-    }
-    cursor = end;
-  }
-  return found ? { text: output, offset: start, next: null } : { found: false };
-}
 export async function renderSession(file: SessionFile, signal?: AbortSignal) {
-  const rows: Row[] = [];
+  // Keep digests for the whole logical conversation, but retain only a bounded window of text.
+  const identities: { digest: string; pair?: string; fallback: boolean }[] = [];
+  const canonical = new Map<string, number>();
+  const occurrences = new Set<string>();
+  const rows: (Row & { ordinal: number })[] = [];
   let used = 0,
     head = 0;
   for await (const row of safeRows(file, signal)) {
-    const { tier, size, pair, fallback } = row;
+    const { tier, pair, fallback } = row;
+    const digest = createHash('sha256').update(tier).update(row.payload).digest('hex');
+    if (row.occurrence) {
+      const identity = row.occurrence + ':' + digest;
+      if (occurrences.has(identity)) continue;
+      occurrences.add(identity);
+    }
+    const ordinal = identities.push({ digest, pair, fallback }) - 1;
+    if (pair && !fallback) canonical.set(pair, (canonical.get(pair) ?? 0) + 1);
     const text = '[' + tier + ']\n' + trimMiddle(row.payload, tier === 'tool' && pair ? 7904 : 9904) + '\n';
-    rows.push({ tier, text, size, pair, fallback });
+    const size = bytes(text);
+    rows.push({ tier, text, size, pair, fallback, ordinal });
     used += size;
     while (used > recentBytes && head < rows.length) used -= rows[head++].size;
     if (head > 512 && head * 2 > rows.length) {
@@ -189,27 +173,44 @@ export async function renderSession(file: SessionFile, signal?: AbortSignal) {
       head = 0;
     }
   }
-  const recent = rows.slice(head);
-  // Codex often records one utterance both as event_msg and response_item. Keep
-  // the canonical copy, without collapsing equal utterances from separate turns.
-  const counterparts = new Map<string, number>();
-  for (const row of recent)
-    if (!row.fallback && row.pair) counterparts.set(row.pair, (counterparts.get(row.pair) ?? 0) + 1);
-  const unique = recent.filter((row) => {
-    if (!row.fallback || !row.pair) return true;
-    const count = counterparts.get(row.pair) ?? 0;
-    if (!count) return true;
-    counterparts.set(row.pair, count - 1);
-    return false;
-  });
+  const hash = createHash('sha256'),
+    duplicates = new Set<number>(),
+    seenOutputs = new Set<string>();
+  for (const [i, row] of identities.entries()) {
+    const count = row.pair && row.fallback ? (canonical.get(row.pair) ?? 0) : 0;
+    if (count) {
+      canonical.set(row.pair!, count - 1);
+      duplicates.add(i);
+      continue;
+    }
+    if (row.pair?.startsWith('output:')) {
+      const key = row.pair + row.digest;
+      if (seenOutputs.has(key)) {
+        duplicates.add(i);
+        continue;
+      }
+      seenOutputs.add(key);
+    }
+    hash.update(row.digest);
+  }
+  const unique = rows.slice(head).filter((r) => !duplicates.has(r.ordinal));
   let remaining = renderBytes - bytes(omitted);
   const selected = new Map<number, string>();
+  function take(i: number, budget: number) {
+    const item = trimMiddle(unique[i].text, budget);
+    selected.set(i, item);
+    remaining -= bytes(item) + bytes(omitted);
+  }
+  // Always leave room for the newest observations, even after a long sequence of user messages.
+  let tail = Math.floor(renderBytes / 8);
+  for (let i = unique.length - 1; i >= 0 && tail > 180; i--) {
+    if (unique[i].tier !== 'tool') continue;
+    take(i, tail - bytes(omitted));
+    tail -= bytes(selected.get(i)!) + bytes(omitted);
+  }
   for (const tier of priorities) {
     for (let i = unique.length - 1; i >= 0 && remaining > bytes(omitted) + 96; i--) {
-      if (unique[i].tier !== tier) continue;
-      const item = trimMiddle(unique[i].text, remaining - bytes(omitted));
-      selected.set(i, item);
-      remaining -= bytes(item) + bytes(omitted);
+      if (unique[i].tier === tier && !selected.has(i)) take(i, remaining - bytes(omitted));
     }
   }
   const chunks: string[] = [];
@@ -217,5 +218,5 @@ export async function renderSession(file: SessionFile, signal?: AbortSignal) {
     if (selected.has(i)) chunks.push(selected.get(i)!);
     else if (chunks.at(-1) !== omitted) chunks.push(omitted);
   }
-  return chunks.join('');
+  return { text: chunks.join(''), version: hash.digest('hex') };
 }

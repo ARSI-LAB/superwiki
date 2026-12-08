@@ -11,12 +11,7 @@ export interface Candidate {
   codeProject?: CodeProject | null;
   commit?: string | null;
 }
-export interface Evidence {
-  ref: string;
-  quote: string;
-}
 export interface Page {
-  id: string;
   name: string;
   body: string;
   remote: string | null;
@@ -29,7 +24,6 @@ export interface Change {
   localBefore?: string;
   after: string | null;
   reason: string;
-  evidence: Evidence[];
 }
 export interface Group {
   id: string;
@@ -42,6 +36,12 @@ export interface Group {
   conflict?: ExperienceConflict;
   selected?: { file: string };
   published?: Submission;
+  previousSubmission?: Submission;
+  previousHead?: string;
+  remoteChanges?: Change[];
+  scope?: string;
+  closed?: boolean;
+  rejected?: boolean;
   obsolete?: boolean;
   memberEdit?: boolean;
   previewHash?: string;
@@ -49,6 +49,7 @@ export interface Group {
 }
 export interface Ledger {
   projections?: Record<string, { name: string; hash: string; group: string; source?: boolean }>;
+  sources?: Record<string, { integrated?: string | null; integratedVersion?: string; withdrawn?: boolean }>;
   runs: Record<string, { candidate: Candidate; groups: string[]; reason: string }>;
   groups: Record<string, Group>;
 }
@@ -56,33 +57,4 @@ export interface View {
   pages: Map<string, Page>;
   base: string | null;
   fingerprint: string;
-}
-export interface Query {
-  kind: 'search' | 'document' | 'history' | 'session';
-  ref: string;
-  query: string;
-  offset: number;
-}
-export interface Proposal {
-  target: string;
-  action: 'create' | 'update' | 'retract';
-  title: string;
-  markdown: string;
-  reason: string;
-  evidence: Evidence[];
-}
-export interface Dispute {
-  scope: 'personal' | 'team';
-  question: string;
-  observations: string[];
-  options: string[];
-  targets: string[];
-  evidence: Evidence[];
-}
-export interface Decision {
-  phase: 'inspect' | 'finish';
-  reason: string;
-  queries: Query[];
-  edits: Proposal[];
-  conflicts: Dispute[];
 }
