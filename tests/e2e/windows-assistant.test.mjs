@@ -62,8 +62,9 @@ test(
       await page.getByLabel('整理后自动提交全部待分享内容').check();
       await page.waitForFunction(async () => (await window.superwiki.assistant()).config.autoShare);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
-      await error.locator('summary').click();
-      await error.getByText(/退出状态 2/).waitFor();
+      await review.getByText(/自动分享失败：.*退出状态 2/).waitFor();
+      const history = page.getByRole('region', { name: '任务运行历史' });
+      await history.getByText('部分失败', { exact: true }).waitFor();
 
       await writeFile(state + '.hold', '');
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
