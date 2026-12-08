@@ -442,7 +442,9 @@
   background: var(--hover);
 }
 .ide-save-status {
-  min-inline-size: calc(6em + 18px);
+  flex: none;
+  inline-size: calc(7em + 18px);
+  white-space: nowrap;
 }
 .ide-save-status .share-spinner {
   width: 13px;
