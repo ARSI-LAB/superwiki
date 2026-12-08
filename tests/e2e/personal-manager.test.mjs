@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { appendFile, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 import { collectorService, jsonl, message, rollout } from '../integration/fixtures/collector-service.mjs';
 
@@ -63,6 +63,12 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   const state = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
   await writeFile(f.env.GH_STATE, JSON.stringify({ ...state, failNextCreate: true }));
   await assert.rejects(call('draft', 'publish', id), /PR 暂时无法创建/);
+  await page.getByRole('button', { name: '预览分享', exact: true }).click();
+  await dialog.getByRole('button', { name: '确认分享并提交 PR' }).click();
+  await page
+    .getByRole('region', { name: '分享回执' })
+    .getByText(/已提交 PR #/)
+    .waitFor();
   const result = await call('draft', 'publish', id),
     again = await call('draft', 'publish', id);
   assert.deepEqual(again, result);
@@ -203,4 +209,74 @@ test('手选会话后首次自动扫描补齐遗漏，续写失败保留进度�
   assert.ok(retried.autoScanStartedAt > first.autoScanStartedAt);
   assert.equal(inputs().length, 4);
   assert.equal(inputs()[3], inputs()[2]);
+});
+
+test('争议从待分享进入 Issue，刷新后可从我的分享打开；团队整理显示裁决链接', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const model = await collectorService(t);
+  Object.assign(f.env, model.env);
+  model.managerResponses.push({
+    files: {},
+    conflicts: {
+      'identifier.md':
+        '# 标识符应保留前导零吗？\n范围：个人\n## 双方观察\n- 文本保留\n- 数值丢失\n## 依据\n- 记录 A\n- 记录 B\n## 可选方案\n- 文本\n- 数值',
+    },
+  });
+  const file = await rollout(join(f.temp, 'decision.jsonl'), f.project);
+  await promisify(execFile)(
+    process.execPath,
+    [fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url)), 'collect', file],
+    { cwd: f.project, env: f.env },
+  );
+  const base = (await f.git('--git-dir', f.gitdir, 'rev-parse', 'HEAD')).stdout.trim();
+  const reportDir = join(f.env.SUPERWIKI_CURATOR_HOME, f.repo, 'storefront');
+  await mkdir(reportDir, { recursive: true });
+  const reportLink = 'https://github.com/' + f.repo + '/issues/17';
+  await writeFile(
+    join(reportDir, 'dreaming.json'),
+    JSON.stringify({ commit: base, summary: '等待维护者决定', conflicts: [reportLink] }),
+  );
+  const { page, app } = await f.openProfile(f.data);
+  // Capture the URL passed to Electron without opening a browser on the host.
+  await app.evaluate(({ shell }) => {
+    globalThis.openedWikiLinks = [];
+    shell.openExternal = async (url) => {
+      globalThis.openedWikiLinks.push(url);
+    };
+  });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('待分享').click();
+  await button('预览分享').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '确认分享并创建 Issue' }).waitFor();
+  assert.match(await dialog.innerText(), /Issue 说明/);
+  assert.match(await dialog.innerText(), /数值丢失/);
+  assert.equal((JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).issues ?? []).length, 0);
+  await dialog.getByRole('button', { name: '确认分享并创建 Issue' }).click();
+  const receipt = page.getByRole('region', { name: '分享回执' });
+  await receipt.getByText(/已提交 Issue/).waitFor();
+  const state = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
+  assert.equal(state.issues.length, 1);
+  assert.equal(Object.keys(state.pulls).length, 0);
+  assert.equal((await f.git('--git-dir', f.gitdir, 'rev-parse', 'HEAD')).stdout.trim(), base);
+  const issue = state.issues[0];
+  await receipt.getByRole('button', { name: '查看分享进度' }).click();
+  assert.deepEqual(await app.evaluate(() => globalThis.openedWikiLinks), [issue.html_url]);
+  await button('我的分享').click();
+  await page.getByRole('button', { name: /标识符应保留前导零吗/ }).click();
+  await dialog.getByText(/争议 Issue #/).waitFor();
+  await dialog.getByRole('button', { name: '在 GitHub 中查看 Issue' }).click();
+  await dialog.getByRole('button', { name: '关闭详情' }).click();
+  issue.state = 'closed';
+  await writeFile(f.env.GH_STATE, JSON.stringify(state));
+  await button('刷新').click();
+  await page.getByRole('button', { name: /标识符应保留前导零吗.*已关闭/ }).waitFor();
+  await button('团队自动化').click();
+  await button('查看裁决 Issue #17').click();
+  assert.deepEqual(await app.evaluate(() => globalThis.openedWikiLinks), [
+    issue.html_url,
+    issue.html_url,
+    reportLink,
+  ]);
 });

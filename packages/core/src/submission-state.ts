@@ -3,6 +3,7 @@ import { local, readJson, type Project } from './local.js';
 
 export interface Submission {
   kind?: 'issue';
+  memberLogin?: string;
   repo: string;
   id: string;
   number: number;
@@ -41,7 +42,10 @@ export async function readSubmissions(p: Project): Promise<Submission[]> {
   const records: Submission[] = [];
   for (const name of names.filter((n) => /^(?:inbox\.[a-z\d-]+\.)?[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
     const record = await readJson<Submission>(await local(p, 'state/submissions', name));
-    if (record?.repo === p.repo) records.push(record);
+    if (record?.repo === p.repo) {
+      if (record.kind === 'issue') record.memberLogin = /^inbox\.([a-z\d-]+)\./i.exec(name)?.[1];
+      records.push(record);
+    }
   }
   return records;
 }

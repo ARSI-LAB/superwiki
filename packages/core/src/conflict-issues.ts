@@ -58,8 +58,13 @@ export function readConflictBody(project: string, body: string) {
   };
   if (conflictIssueBody(project, result) === block) return result;
 }
-export async function conflictIssues(repo: string, project: string, state: 'open' | 'all') {
-  const endpoint = 'repos/' + repo + '/issues?per_page=100&state=' + state;
+export async function conflictIssues(repo: string, project: string, state: 'open' | 'all', creator?: string) {
+  const endpoint =
+    'repos/' +
+    repo +
+    '/issues?per_page=100&state=' +
+    state +
+    (creator ? '&creator=' + encodeURIComponent(creator) : '');
   const pages: IssueRow[][] = JSON.parse(await github(repo, ['api', '--paginate', '--slurp', endpoint]));
   const found = [];
   for (const issue of pages.flat()) {

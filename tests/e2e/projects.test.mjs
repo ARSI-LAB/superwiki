@@ -577,6 +577,19 @@ test('在同一 Wiki 添加项目，切换本地绑定后草稿和整理开关�
   const picker = page.getByRole('combobox', { name: '知识库中的项目' });
   assert.equal(await picker.locator('option:checked').innerText(), '商家后台');
   const selectedId = await picker.inputValue();
+  const { stdout: tree } = await f.git('--git-dir', f.gitdir, 'ls-tree', '--name-only', 'HEAD:' + selectedId);
+  assert.deepEqual(tree.trim().split(/\r?\n/), [
+    'PROJECT.md',
+    'members',
+    'memory',
+    'rule',
+    'skill',
+    'workflow',
+  ]);
+  assert.match(
+    (await f.git('--git-dir', f.gitdir, 'show', 'HEAD:' + selectedId + '/PROJECT.md')).stdout,
+    /关联代码仓库/,
+  );
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, f.project);

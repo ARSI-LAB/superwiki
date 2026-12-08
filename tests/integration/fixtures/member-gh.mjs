@@ -59,8 +59,14 @@ switch (command) {
     break;
   }
   case 'api --paginate': {
-    if (/\/issues\?per_page=100&state=(all|open)$/.test(args[3] ?? '')) {
-      emit([state.issues ?? []]);
+    if (/\/issues\?per_page=100&state=(all|open)(?:&creator=[^&]+)?$/.test(args[3] ?? '')) {
+      emit([
+        (state.issues ?? []).filter(
+          (i) =>
+            !args[3].includes('&creator=') ||
+            i.user?.login === decodeURIComponent(args[3].split('&creator=')[1]),
+        ),
+      ]);
       break;
     }
     if (args[2] === '--slurp' && args[3]?.includes('/issues?state=all&labels=bounty,project:')) {
@@ -152,6 +158,11 @@ switch (command) {
         number = issues.length + 1;
       const row = {
         ...data,
+        labels: data.labels.map((name) => ({ name })),
+        author: { login },
+        assignees: [],
+        comments: [],
+        updated_at: new Date().toISOString(),
         number,
         state: 'open',
         user: { login },

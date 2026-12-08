@@ -22,6 +22,7 @@ export const curatorOwnerHint =
   '建议每个项目只由一位维护者在一台电脑上启用团队自动化，避免重复处理同一份分享或提问。';
 export const states: Record<string, string> = {
   submitted: '已提交',
+  open: '讨论中',
   processing: '整理中',
   'changes-requested': '需要修改',
   review: '待审阅',
