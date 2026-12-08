@@ -16,7 +16,7 @@ import {
   type Project,
 } from './local.js';
 
-import { markdownTitle } from './wiki-format.js';
+import { memberExperienceAuthor, markdownTitle } from './wiki-format.js';
 import { readWikiTree, type WikiBlob } from './wiki-tree.js';
 
 type WikiLocation = Pick<Project, 'projectDir' | 'repo' | 'projectId'>;
@@ -226,7 +226,15 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
       const body = await readFile(full, 'utf8');
       if (query && !(path + '\n' + body).toLowerCase().includes(query.toLowerCase())) continue;
-      const author = /^members\/inbox\/([^/]+)\//i.exec(path)?.[1];
+      let author = memberExperienceAuthor(p.projectId + '/' + path);
+      const nested = /^members\/inbox\/([^/]+)\//.exec(path);
+      if (
+        nested &&
+        (
+          await lstat(join(snapshot.root, 'members', 'inbox', nested[1], 'SKILL.md')).catch(() => null)
+        )?.isFile()
+      )
+        author = 'inbox';
       const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
       const title = markdownTitle(body, child.name);
       entries.push({

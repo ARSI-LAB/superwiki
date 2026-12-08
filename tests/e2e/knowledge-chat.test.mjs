@@ -189,7 +189,7 @@ const call=${callAgentTool};
   assert.equal(await question.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
   const archive = path.join(temp, 'archived');
-  const relativePath = 'storefront/members/inbox/mei/memory/rollout_summaries/session.md';
+  const relativePath = 'storefront/members/mei/memory/rollout_summaries/session.md';
   await fixture.git('clone', '-q', fixture.gitdir, archive);
   await mkdir(path.dirname(path.join(archive, relativePath)), { recursive: true });
   await writeFile(

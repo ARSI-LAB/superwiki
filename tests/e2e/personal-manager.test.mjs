@@ -69,8 +69,8 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
     .trim()
     .split(/\r?\n/);
   assert.deepEqual(paths.sort(), [
-    'storefront/members/inbox/demo/install.md',
-    'storefront/members/inbox/demo/recovery.md',
+    'storefront/members/demo/install.md',
+    'storefront/members/demo/recovery.md',
   ]);
 });
 

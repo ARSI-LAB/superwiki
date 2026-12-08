@@ -11,6 +11,7 @@ import {
   readWikiTree,
   submissionBranch,
   memberInbox,
+  legacyMemberInbox,
   checkWikiPath,
   InvalidWikiTree,
 } from '@superwiki/core';
@@ -85,7 +86,7 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
   const head = checkSha(pr.head.sha);
   const parent = checkSha(await git(dir, ['merge-base', base, head]));
   const branch = submissionBranch(pr.head.ref);
-  if (!branch) return;
+  if (!branch || branch.id.toLowerCase() === 'index') return;
   const root = memberInbox(branch.projectId, branch.login!) + '/' + branch.id;
   const changes = (await git(dir, ['diff', '--no-renames', '--name-status', '-z', parent, head])).split('\0');
   changes.pop();
@@ -123,16 +124,33 @@ export async function archivePath(dir: string, pr: Pull, base: string) {
         );
         return path;
       }
-      if (await git(dir, ['diff', '--name-only', parent, base, '--', memberInbox(branch.projectId, login)]))
+      const legacy = legacyMemberInbox(branch.projectId, login);
+      if (
+        await git(dir, [
+          'diff',
+          '--name-only',
+          parent,
+          base,
+          '--',
+          memberInbox(branch.projectId, login),
+          legacy,
+        ])
+      )
         return;
       for (let i = 0; i < paths.length; i++) {
         const path = paths[i];
         if (
-          personalPage(branch.projectId, login, posix.basename(path)) !== path ||
+          (personalPage(branch.projectId, login, posix.basename(path)) !== path &&
+            !(changes[i * 2] === 'D' && path === legacy + '/' + posix.basename(path))) ||
           !['A', 'M', 'D'].includes(changes[i * 2])
         )
           return;
         if (changes[i * 2] === 'D') {
+          if (
+            path.startsWith(legacy + '/') &&
+            (await git(dir, ['ls-tree', parent, '--', legacy + '/SKILL.md']))
+          )
+            return;
           if (!/^100644 blob /.test(await git(dir, ['ls-tree', parent, '--', path]))) return;
           continue;
         }

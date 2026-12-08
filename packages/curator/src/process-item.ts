@@ -249,7 +249,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     const base = await checkout(dirs.checkout, meta, options.projectId);
     await fetchSubmission(dirs.checkout, meta, pr);
     const path = await archivePath(dirs.checkout, pr, base);
-    if (!path) return manual('请核对本人 inbox 的分享路径、文件类型和变更范围。');
+    if (!path) return manual('请核对本人成员目录的投稿路径、文件类型和变更范围。');
     const latest = await host.pull(number);
     if (
       latest.head.sha !== pr.head.sha ||

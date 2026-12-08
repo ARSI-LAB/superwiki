@@ -112,7 +112,7 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   }
   const basis = experienceDigest(
     [...pages]
-      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null])
+      .map(([n, v]) => [n, v.remote, v.localFile ? v.body : null, v.legacy === true])
       .sort(([a], [b]) => String(a).localeCompare(String(b))),
   );
   const base = { ...source, pages, fingerprint: basis };

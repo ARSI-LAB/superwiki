@@ -251,12 +251,13 @@ export async function checkDraftIdentity(p: Project, draft: Preview, login: stri
 }
 
 export function submissionDescription(draft: Preview, login: string) {
+  if (draft.id.toLowerCase() === 'index') throw Error('index.md 用于成员首页，请给经验换一个文件名。');
   const path = memberInbox(draft.projectId, login) + '/' + draft.id + (draft.files ? '' : '.md');
   return {
     login,
     title: draft.title.slice(0, 240),
     path,
-    body: '来自成员的草稿 `' + path + '`。请将原始材料归档到此成员的 inbox。',
+    body: '来自成员的草稿 `' + path + '`。请将原始材料归档到此成员的目录。',
   };
 }
 

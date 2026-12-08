@@ -11,7 +11,7 @@ export function personalPage(project: string, login: string, name: string) {
     !validWikiSegment(name) ||
     !/^[^/\\]+\.md$/i.test(name) ||
     name.startsWith('.') ||
-    name.toLowerCase() === 'skill.md'
+    ['skill.md', 'index.md'].includes(name.toLowerCase())
   )
     throw Error('无效的成员经验文件名。');
   return memberInbox(project, login) + '/' + name;

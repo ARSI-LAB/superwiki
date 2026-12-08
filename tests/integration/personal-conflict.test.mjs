@@ -25,7 +25,7 @@ test('裁决 PR 在授权人回复前保留草稿；暂缓、追问、第三种�
   await git(dir, ['init', '-q', '-b', 'main']);
   await git(dir, ['init', '-q', '--bare', '-b', 'main', bare]);
   const id = 'pc-' + 'a'.repeat(24),
-    target = 'storefront/members/inbox/anna/catalog.md',
+    target = 'storefront/members/anna/catalog.md',
     record = conflictPath('storefront', 'anna', id);
   for (const [file, body] of [
     ['storefront/PROJECT.md', '# Wiki'],

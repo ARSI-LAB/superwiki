@@ -506,11 +506,11 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   const submitted = await git(bare, 'rev-parse', published.branch);
   assert.equal(
     await git(bare, 'diff', '--name-only', first, submitted),
-    'storefront/members/inbox/demo/test-draft.md',
+    'storefront/members/demo/test-draft.md',
   );
   assert.equal(
     (
-      await run('git', ['show', submitted + ':storefront/members/inbox/demo/test-draft.md'], {
+      await run('git', ['show', submitted + ':storefront/members/demo/test-draft.md'], {
         cwd: bare,
         env,
       })
@@ -531,7 +531,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await git(work, 'clone', '-q', bare, maint);
   await mkdir(path.join(maint, 'storefront/skill/sampling'), { recursive: true });
   await writeFile(path.join(maint, 'storefront/skill/sampling/checkpoint.md'), '# 检查点\n');
-  const pending = path.join(maint, 'storefront/members/inbox/demo');
+  const pending = path.join(maint, 'storefront/members/demo');
   await mkdir(path.join(pending, 'pending-skill'), { recursive: true });
   await writeFile(path.join(pending, 'draft.md'), '# Pending evidence');
   await writeFile(path.join(pending, 'pending-skill/SKILL.md'), '# Pending skill');
@@ -549,7 +549,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await git(maint, 'push', '-q', 'origin', 'main');
   const second = await call(b, 'wiki', 'sync');
   assert.notEqual(second.commit, first);
-  await access(path.join(second.root, 'members/inbox/demo/draft.md'));
+  await access(path.join(second.root, 'members/demo/draft.md'));
   const { listKnowledge } = await import('../../packages/core/dist/index.js');
   assert.equal((await listKnowledge(b, 'Pending evidence')).entries.length, 1);
   assert.equal(await readFile(path.join(second.root, 'skill/sampling/checkpoint.md'), 'utf8'), '# 检查点\n');
@@ -598,7 +598,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await assert.rejects(call(a, 'draft', 'publish', skill), /重新预览/);
     await writeFile(path.join(skill, 'assets/sample.bin'), attachment);
     const record = await call(a, 'draft', 'publish', skill);
-    const committed = 'storefront/members/inbox/demo/resume-run';
+    const committed = 'storefront/members/demo/resume-run';
     const tree = await git(bare, 'ls-tree', '-r', record.branch + ':' + committed);
     assert.match(tree, /^100755 blob .*\trun\.sh$/m);
     assert.match(tree, /^100755 blob .*\ttracked\.sh$/m);
@@ -640,9 +640,9 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     const draft = path.join(a, '.superwiki/projects/example/team-wiki/storefront/drafts', id + '.md');
     await writeFile(draft, body);
     await git(maint, 'switch', '-c', branch);
-    await mkdir(path.join(maint, 'storefront/members/inbox/demo'), { recursive: true });
-    await writeFile(path.join(maint, 'storefront/members/inbox/demo', id + '.md'), body);
-    await git(maint, 'add', 'storefront/members/inbox/demo');
+    await mkdir(path.join(maint, 'storefront/members/demo'), { recursive: true });
+    await writeFile(path.join(maint, 'storefront/members/demo', id + '.md'), body);
+    await git(maint, 'add', 'storefront/members/demo');
     await git(
       maint,
       '-c',
@@ -664,11 +664,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await t.test('个人首页确认发布后单独进入 PR；新检出沿用正式资料且不复制分享', async () => {
     await writeFile(path.join(aJoin.memberDir, 'inbox', 'private-note.md'), '等待确认的经验');
     const pr = await call(a, 'member', 'share-profile');
-    const expected = [
-      'storefront/members/demo/index.md',
-      'storefront/members/inbox/demo/.gitkeep',
-      'storefront/members/index.md',
-    ];
+    const expected = ['storefront/members/demo/index.md', 'storefront/members/index.md'];
     assert.deepEqual((await git(bare, 'diff', '--name-only', pr.base, pr.branch)).split('\n'), expected);
     assert.equal(
       await git(bare, 'show', pr.branch + ':storefront/members/demo/index.md'),
@@ -765,7 +761,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     }
   });
   await t.test('Skill 推送后建 PR 失败，重试能区分当前分享和默认分支已删除的同名旧稿', async () => {
-    const dir = 'storefront/members/inbox/demo/reused';
+    const dir = 'storefront/members/demo/reused';
     await mkdir(path.join(maint, dir), { recursive: true });
     await writeFile(path.join(maint, dir, 'SKILL.md'), '# Old skill');
     const commit = (title) =>
@@ -875,7 +871,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       const merchant = await pr();
       assert.equal(merchant.branch, 'submissions/demo/merchant-console/same-name');
       assert.equal(
-        await git(remote, 'show', merchant.branch + ':merchant-console/members/inbox/demo/same-name.md'),
+        await git(remote, 'show', merchant.branch + ':merchant-console/members/demo/same-name.md'),
         '后台经验',
       );
       await assert.rejects(bind('missing-project'), /PROJECT.md/);
@@ -886,11 +882,11 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       const storefront = await pr();
       assert.equal(storefront.branch, 'submissions/demo/storefront/same-name');
       assert.equal(
-        await git(remote, 'show', storefront.branch + ':storefront/members/inbox/demo/same-name.md'),
+        await git(remote, 'show', storefront.branch + ':storefront/members/demo/same-name.md'),
         '商城经验',
       );
       await assert.rejects(
-        git(remote, 'show', storefront.branch + ':merchant-console/members/inbox/demo/same-name.md'),
+        git(remote, 'show', storefront.branch + ':merchant-console/members/demo/same-name.md'),
       );
     } finally {
       Object.assign(env, before);

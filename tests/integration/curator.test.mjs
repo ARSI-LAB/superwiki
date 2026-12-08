@@ -61,8 +61,8 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
   g(work, ['switch', '-c', branch]);
   if (submit) await submit(work);
   else {
-    await mkdir(join(work, 'storefront/members/inbox/demo'), { recursive: true });
-    await writeFile(join(work, 'storefront/members/inbox/demo/abc.md'), '# 恢复实验\n原检查点验证通过。');
+    await mkdir(join(work, 'storefront/members/demo'), { recursive: true });
+    await writeFile(join(work, 'storefront/members/demo/abc.md'), '# 恢复实验\n原检查点验证通过。');
   }
   g(work, ['add', '.']);
   g(work, ['commit', '-m', '分享']);
@@ -228,7 +228,7 @@ test('从同一个分享 PR 合并，在合并后、回执前中断也只留一�
   assert.equal(f.state.proposalCount, 0);
   assert.equal(f.comments.length, 1);
   assert.equal(r1.entryUrl, r2.entryUrl);
-  assert.ok(r1.entryUrl.endsWith(f.state.mergeSha + '/storefront/members/inbox/demo/abc.md'));
+  assert.ok(r1.entryUrl.endsWith(f.state.mergeSha + '/storefront/members/demo/abc.md'));
   assert.equal(g(f.repo, ['rev-parse', head + '^{tree}']), g(f.repo, ['rev-parse', 'main^{tree}']));
   assert.equal((await f.host.pull()).head.sha, head);
 });
@@ -541,7 +541,7 @@ test('普通 PR 即使采用分享分支名，也须有分享标签才进入 Cur
 });
 
 test('修正后的最终材料可归档；最新 Wiki 的其他修改和完整 Skill 原样保留', async (t) => {
-  const root = 'storefront/members/inbox/demo/abc';
+  const root = 'storefront/members/demo/abc';
   const f = await fixture(t, undefined, async (work) => {
     await mkdir(join(work, root), { recursive: true });
     await writeFile(join(work, root, 'SKILL.md'), '# Skill');
@@ -575,7 +575,7 @@ async function put(dir, file, body) {
 test('Dreaming 发布真实 Git 编辑，并发更新后从人工版本重试', async (t) => {
   const f = await fixture(t);
   await processItem(slug, 'submission', 5, f.opts);
-  const source = 'storefront/members/inbox/demo/abc.md',
+  const source = 'storefront/members/demo/abc.md',
     page = 'storefront/repos/runner/resume.md';
   const result = await dream(slug, 'storefront', f.stateDir, f.host, false, async (dir, { base }) => {
     assert.equal(g(dir, ['rev-parse', 'HEAD']), base);
@@ -591,7 +591,7 @@ test('Dreaming 发布真实 Git 编辑，并发更新后从人工版本重试', 
     return '整理了恢复步骤';
   });
   assert.equal(g(f.repo, ['rev-parse', 'main']), result.commit);
-  assert.match(g(f.repo, ['show', 'main:' + page]), /inbox\/demo\/abc.md/);
+  assert.match(g(f.repo, ['show', 'main:' + page]), /members\/demo\/abc.md/);
   assert.equal(g(f.repo, ['rev-parse', 'main:' + source]), g(f.repo, ['rev-parse', f.branch + ':' + source]));
   assert.deepEqual(await dream(slug, 'storefront', f.stateDir, f.host, false, () => assert.fail()), result);
   await assert.rejects(
@@ -775,7 +775,7 @@ if(task.number){
   const url=JSON.parse(args.find(a=>a.startsWith('mcp_servers.superwiki.url=')).split('=')[1]);
   const call=async(name,arg)=>{const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+process.env.SUPERWIKI_AGENT_TOKEN},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:arg}})});return (await response.json()).result;};
   (async()=>{const diff=await call('read_file',{path:'team_experience_diff.md',revision:'',start:'',count:''});assert.ok(diff.content[0].text.includes(task.base));
-  const denied=await call('write_file',{path:'storefront/members/inbox/demo/no.md',body:'私有'});assert.ok(denied.isError);
+  const denied=await call('write_file',{path:'storefront/members/demo/no.md',body:'私有'});assert.ok(denied.isError);
   const saved=await call('write_file',{path:'storefront/rule/evidence.md',body:'# 已核实\\n[规范](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)'}); assert.ok(!saved.isError);
   const nav=await call('write_file',{path:'storefront/PROJECT.md',body:'# Wiki\\n[验收](rule/evidence.md)'});assert.ok(!nav.isError);
   fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实'}));})().catch(e=>{console.error(e);process.exitCode=1;});
@@ -855,10 +855,10 @@ test(
   { skip: !process.env.SUPERWIKI_TEST_REAL_DREAMING },
   async (t) => {
     const { dream } = await import('../../packages/curator/dist/dreaming.js');
-    const source = 'storefront/members/inbox/mei/retry.md',
+    const source = 'storefront/members/mei/retry.md',
       target = 'storefront/repos/payments/runbooks/retry.md';
     const f = await fixture(t, async (work) => {
-      await mkdir(join(work, 'storefront/members/inbox/mei'), { recursive: true });
+      await mkdir(join(work, 'storefront/members/mei'), { recursive: true });
       await writeFile(
         join(work, source),
         '# 演练记录\n' +
@@ -879,7 +879,7 @@ test(
     assert.deepEqual(await invoke(), first);
     g(f.work, ['switch', 'main']);
     g(f.work, ['pull', '--ff-only', 'origin', 'main']);
-    const update = 'storefront/members/inbox/mei/retry-v3.md';
+    const update = 'storefront/members/mei/retry-v3.md';
     await writeFile(
       join(f.work, update),
       '# 新版本已验证\npayments v3 值班手册更正。2026 年 12 月演练复现：恢复退款使用 retry-twice，重试两次后转人工。v2 仍使用 retry-once。',
@@ -899,7 +899,7 @@ test(
 
 test('Dreaming 中断重试、完整 Skill 附件、格式迁移以及防止损坏旧链接', async (t) => {
   const { dream } = await import('../../packages/curator/dist/dreaming.js');
-  const inbox = 'storefront/members/inbox/lin',
+  const inbox = 'storefront/members/lin',
     skillRoot = inbox + '/refund-check',
     dest = 'storefront/skill/refund-check';
   const src = skillRoot + '/SKILL.md',
@@ -967,10 +967,10 @@ test('Dreaming 中断重试、完整 Skill 附件、格式迁移以及防止损�
 
 test('Dreaming 缺失格式、原件修改、越界引用和坏链接均不推进进度', async (t) => {
   const { dream } = await import('../../packages/curator/dist/dreaming.js');
-  const src = 'storefront/members/inbox/demo/note.md',
+  const src = 'storefront/members/demo/note.md',
     page = 'storefront/rule/note.md';
   const f = await fixture(t, async (work) => {
-    await mkdir(join(work, 'storefront/members/inbox/demo'), { recursive: true });
+    await mkdir(join(work, 'storefront/members/demo'), { recursive: true });
     await writeFile(join(work, src), '# A\n实测');
   });
   const base = g(f.repo, ['rev-parse', 'main']);
@@ -1004,9 +1004,9 @@ test(
   { skip: !process.env.SUPERWIKI_TEST_REAL_DREAMING },
   async (t) => {
     const { dream } = await import('../../packages/curator/dist/dreaming.js');
-    const a = 'storefront/members/inbox/mei/retry.md',
-      b = 'storefront/members/inbox/lin/timeout.md',
-      personal = 'storefront/members/inbox/lin/env.md';
+    const a = 'storefront/members/mei/retry.md',
+      b = 'storefront/members/lin/timeout.md',
+      personal = 'storefront/members/lin/env.md';
     const entry = 'storefront/repos/payments/skill/check-refund/SKILL.md',
       ref = 'storefront/repos/payments/skill/check-refund/references/policy.md';
     const f = await fixture(t, async (work) => {
@@ -1056,9 +1056,9 @@ test(
   { skip: !process.env.SUPERWIKI_TEST_REAL_DREAMING },
   async (t) => {
     const f = await fixture(t, async (work) => {
-      await mkdir(join(work, 'storefront/members/inbox/lin'), { recursive: true });
+      await mkdir(join(work, 'storefront/members/lin'), { recursive: true });
       await writeFile(
-        join(work, 'storefront/members/inbox/lin/environment.md'),
+        join(work, 'storefront/members/lin/environment.md'),
         '# 测试报告复核\n受控验证发现：在 teal-sandbox-711 演练环境中先执行报告重建，再读回结果文件，可以发现归档报告缺失的采样行。',
       );
       await writeFile(
@@ -1086,17 +1086,17 @@ test(
     assert.match(page, /重建/);
     assert.match(page, /读回|回读|重新读取|读取/);
     assert.match(page, /受控|演练|测试环境/);
-    assert.match(page, /\/blob\/[a-f0-9]{40}\/storefront\/members\/inbox\/lin\/environment\.md/);
-    assert.match(g(f.repo, ['show', 'main:storefront/members/inbox/lin/environment.md']), /teal-sandbox-711/);
+    assert.match(page, /\/blob\/[a-f0-9]{40}\/storefront\/members\/lin\/environment\.md/);
+    assert.match(g(f.repo, ['show', 'main:storefront/members/lin/environment.md']), /teal-sandbox-711/);
   },
 );
 
 test('Dreaming 同时触发仅发布一次，已处理来源被更正或撤回时复核原页', async (t) => {
   const { dream } = await import('../../packages/curator/dist/dreaming.js');
-  const source = 'storefront/members/inbox/demo/limit.md',
+  const source = 'storefront/members/demo/limit.md',
     page = 'storefront/rule/limit.md';
   const f = await fixture(t, async (work) => {
-    await mkdir(join(work, 'storefront/members/inbox/demo'), { recursive: true });
+    await mkdir(join(work, 'storefront/members/demo'), { recursive: true });
     await writeFile(join(work, source), '# 配额\n版本 A 配额为 7。');
   });
   let calls = 0;
@@ -1144,8 +1144,8 @@ test('Dreaming 同时触发仅发布一次，已处理来源被更正或撤回�
 });
 
 test('来源重命名和撤回后，历史固定链接仍可查，独立来源保留有效结论，策略升级触发全量复核', async (t) => {
-  const first = 'storefront/members/inbox/mei/probe.md',
-    second = 'storefront/members/inbox/lin/probe.md',
+  const first = 'storefront/members/mei/probe.md',
+    second = 'storefront/members/lin/probe.md',
     renamed = first.replace('probe.md', 'renamed.md');
   const page = 'storefront/runbooks/check.md';
   const f = await fixture(t, (dir) => put(dir, first, '# 原实验\n共同观察\n第一组特有结果\n'));
@@ -1226,14 +1226,14 @@ test('团队与成员裁决保持独立权限；团队工具按项目和基线�
   };
   assert.equal(checkTeamCase('storefront', tc, id), tc);
   for (const path of [
-    'storefront/members/inbox/lin/raw.md',
+    'storefront/members/lin/raw.md',
     'storefront/curator/memory.md',
     'other/workflow/note.md',
   ])
     assert.throws(() => checkTeamCase('storefront', { ...tc, targets: [path] }, id));
   const pc = { ...tc, id: 'pc-' + 'a'.repeat(24), login: 'lin' };
   assert.throws(() => checkConflict('storefront', pc, 'lin', pc.id));
-  const source = 'storefront/members/inbox/lin/raw.md';
+  const source = 'storefront/members/lin/raw.md';
   const f = await fixture(t, (dir) => put(dir, source, '# 实测\n第一行\n第二行\n'));
   const base = g(f.repo, ['rev-parse', 'main']);
   const task = { repo: slug, projectId: 'storefront', base };

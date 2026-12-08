@@ -21,7 +21,7 @@ Windows PowerShell 5.1: read this file with `Get-Content -Raw -Encoding UTF8 .ag
 
 工作得到有证据的可复用结论，或现场验证表明旧条目需要更正时，先查看本次任务是否已有对应草稿，沿用其路径并保留成员的编辑。用 `superwiki project status --json` 取得当前绑定的 draftDir 和 memberDir。新草稿在 draftDir 下的 `<稳定标识>.md` 用 UTF-8 保存。只整理本次实际观察；若只有旧 Wiki、计划或历史记录，说明还需要核验什么。标识用 UUID 或简短英文、数字和短横线，可参照同目录的 [草稿模板](draft-template.md)。说明适用条件、实际做法和验证观察，更正时关联原条目。草稿只包含适合共享的观察，凭据、私有路径、会话和原始证据留在本地。若成员已在当前项目启用自动分享，下次运行本地 Dreaming 时个人自动化会按已保存的检查设置处理待分享草稿。回复末尾给出可打开的草稿路径，成员也可以回到 SuperWiki 桌面的「待分享」，点「刷新」后选择该标题，编辑、核对目标仓库、确认分享。
 
-分享可复用的 Skill 时，在 draftDir 的 `<skill-id>/` 准备 `SKILL.md` 和所需配套文件，预览整个目录。成员确认后，分享的文件进入自己在团队库的 `<projectId>/members/inbox/<login>/`。
+分享可复用的 Skill 时，在 draftDir 的 `<skill-id>/` 准备 `SKILL.md` 和所需配套文件，预览整个目录。成员确认后，分享的文件进入自己在团队库的 `<projectId>/members/<login>/`。
 
 遇到团队知识确实未解决的问题时，可在本地起草团队提问，按需要补充背景或参考资料，用 `superwiki question list` 和 `superwiki question show <编号>` 查阅已有讨论。新问题存为含标题 `title` 和自由格式正文 `body` 的 JSON 文件，成员要求提交时用 `superwiki question create <文件>` 提交到绑定仓库。成员明确交代查收待办时，查询该仓库中已分给自己的 Issue 并打开原讨论。
 

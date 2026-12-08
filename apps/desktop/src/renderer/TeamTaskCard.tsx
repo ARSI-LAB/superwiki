@@ -28,7 +28,7 @@ export function TeamTaskCard({
     submission: {
       title: '归档投稿',
       task: '归档',
-      detail: '将成员的记忆、手写经验和 Skill 归档到本人 inbox。',
+      detail: '将成员的记忆、手写经验和 Skill 归档到团队 Wiki 的本人成员目录。',
       run: '立即归档',
     },
     bounty: {

@@ -15,11 +15,27 @@ export function projectId(value: unknown): string {
 }
 
 export function isMemberInbox(path: string) {
-  return /^[^/]+\/members\/inbox(?:\/|$)/i.test(path);
+  return memberExperienceAuthor(path) !== undefined;
+}
+
+export function memberExperienceAuthor(path: string) {
+  const parts = path.split('/');
+  if (parts[1] !== 'members' || parts.length < 4) return;
+  const legacy = parts[2] === 'inbox' && parts.length >= 5;
+  const login = parts[legacy ? 3 : 2];
+  const relative = parts.slice(legacy ? 4 : 3).join('/');
+  if (!relative || (!legacy && relative.toLowerCase() === 'index.md')) return;
+  if (legacy && !/^[a-z0-9][a-z0-9-]*$/i.test(login)) return 'inbox';
+  if (!/^[a-z0-9][a-z0-9-]*$/i.test(login)) return;
+  return login;
+}
+
+export function legacyMemberInbox(project: string, login: string) {
+  return projectId(project) + '/members/inbox/' + login.toLowerCase();
 }
 
 export function memberInbox(project: string, login: string) {
-  return projectId(project) + '/members/inbox/' + login.toLowerCase();
+  return projectId(project) + '/members/' + login.toLowerCase();
 }
 
 export function validWikiSegment(segment: string) {

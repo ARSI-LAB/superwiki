@@ -67,9 +67,7 @@ export async function validateDreamTree(
     }
   }
   const active = evidenceAt(dir, repo, projectId, base);
-  const originals = (await git(dir, ['ls-tree', '-r', '-z', base, '--', projectId + '/members/inbox'])).split(
-    '\0',
-  );
+  const originals = (await git(dir, ['ls-tree', '-r', '-z', base, '--', projectId + '/members'])).split('\0');
   const renames = (
     await git(dir, ['diff', '--name-status', '-M100%', '-z', base, tree, '--', projectId])
   ).split('\0');
@@ -82,7 +80,9 @@ export async function validateDreamTree(
       if (formalPath(projectId, old)) moved.add(next);
     }
   }
-  const sourceModes = new Set(originals.map((v) => v.split('\t')[0]));
+  const sourceModes = new Set(
+    originals.filter((v) => isMemberInbox(v.split('\t')[1] ?? '')).map((v) => v.split('\t')[0]),
+  );
   for (const path of changed) {
     const blob = files.get(path);
     if (!blob || (path.endsWith('.md') && !blob.executable)) continue;

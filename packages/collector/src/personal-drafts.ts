@@ -38,13 +38,23 @@ function describe(p: Project, g: Group): Draft {
 async function view(p: Project, g: Group): Promise<Preview> {
   const d = describe(p, g),
     changed = paths(p, g);
-  const changes = g.changes.map((c, i) => ({
-    path: changed[i],
-    before: c.before,
-    localBefore: c.localBefore,
-    after: c.after,
-    reason: c.reason,
-  }));
+  const changes = g.changes.flatMap((c, i) => {
+    const update = {
+      path: changed[i],
+      before: c.before,
+      localBefore: c.localBefore,
+      after: c.after,
+      reason: c.reason,
+    };
+    if (!c.legacy) return [update];
+    const removal = {
+      ...update,
+      path: core.legacyMemberInbox(p.projectId, p.memberLogin!) + '/' + c.name,
+      after: null,
+    };
+    return c.after === null ? [removal] : [removal, { ...update, before: null }];
+  });
+  const targets = g.conflict ? changed : changes.map((change) => change.path);
   return {
     ...d,
     projectDir: p.projectDir,
@@ -55,9 +65,9 @@ async function view(p: Project, g: Group): Promise<Preview> {
     hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
     pr: {
       title: g.title.slice(0, 230),
-      path: changed.join('\n'),
+      path: targets.join('\n'),
       login: p.memberLogin!,
-      body: g.reason + '\n\n' + changed.map((f) => '• ' + f).join('\n'),
+      body: g.reason + '\n\n' + targets.map((f) => '• ' + f).join('\n'),
     },
   };
 }
@@ -228,13 +238,8 @@ export async function publish(
     if (login !== p.memberLogin || v.pr?.login !== login) throw Error('当前 GitHub 账号与成员经验不匹配。');
     if (redact(v.body) !== v.body) throw Error('待分享经验包含敏感内容。');
     if (!g.intent) {
-      for (const change of g.changes) {
-        const archive = await core.local(
-          p,
-          'cache',
-          snapshot.commit,
-          core.personalPage(p.projectId, login, change.name),
-        );
+      for (const change of v.changes ?? []) {
+        const archive = await core.local(p, 'cache', snapshot.commit, change.path);
         if (((await core.maybeRead(archive))?.toString('utf8') ?? null) !== change.before)
           throw Error('成员原文在复核时已变化，请重新预览。');
       }
@@ -246,10 +251,10 @@ export async function publish(
               mode: '100644',
             },
           ]
-        : g.changes.map((c) =>
+        : (v.changes ?? []).map((c) =>
             c.after === null
-              ? { path: core.personalPage(p.projectId, login, c.name), remove: true }
-              : { path: core.personalPage(p.projectId, login, c.name), mode: '100644', body: c.after },
+              ? { path: c.path, remove: true }
+              : { path: c.path, mode: '100644', body: c.after },
           );
       const tree = await core.writeGitTree(mirror, snapshot.commit, edits);
       g.intent = { base: snapshot.commit, tree, hash: v.hash };

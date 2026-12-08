@@ -5,7 +5,7 @@ export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './iss
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
-export { isMemberInbox, memberInbox, projectId, validWikiSegment } from './wiki-format.js';
+export { isMemberInbox, legacyMemberInbox, memberInbox, projectId, validWikiSegment } from './wiki-format.js';
 export {
   assetsRoot,
   command,

@@ -3,7 +3,7 @@ import { hasLabel, isSubmissionPull, submissionBranch } from './github-items.js'
 import { issueTimeline, assignmentReplies } from './issue-replies.js';
 import { command, currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, readJson, writeJson } from './local.js';
-import { isMemberInbox, memberInbox } from './wiki-format.js';
+import { isMemberInbox, legacyMemberInbox, memberInbox } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 import { readSubmissions, type Submission } from './submission-state.js';
 import { SuperWikiError } from './errors.js';
@@ -102,7 +102,7 @@ function submission(
     .map((f) => f.path)
     .filter((p) => p.startsWith(projectId + '/') && !isMemberInbox(p) && p.endsWith('.md'));
   let state = 'submitted',
-    next = '等待将原始材料归档到成员 inbox。';
+    next = '等待将原始材料归档到成员目录。';
   let entryUrl: string | undefined;
   if (pr.state === 'MERGED') {
     state = 'merged';
@@ -110,11 +110,14 @@ function submission(
     const entries = files.filter((p) => !p.endsWith('/index.md'));
     const entryPath = receipt?.value.entryPath;
     const branch = submissionBranch(pr.headRefName);
-    const inbox = branch && memberInbox(projectId, branch.login!) + '/' + branch.id;
-    const raw =
-      inbox &&
-      pr.files.every((f) => f.path === inbox + '.md' || f.path.startsWith(inbox + '/')) &&
-      pr.files.find((f) => f.path === inbox + '.md' || f.path === inbox + '/SKILL.md');
+    const root =
+      branch &&
+      [memberInbox, legacyMemberInbox]
+        .map((folder) => folder(projectId, branch.login!) + '/' + branch.id)
+        .find((candidate) =>
+          pr.files.every((f) => f.path === candidate + '.md' || f.path.startsWith(candidate + '/')),
+        );
+    const raw = root && pr.files.find((f) => f.path === root + '.md' || f.path === root + '/SKILL.md');
     if (raw) {
       state = 'archived';
       next = '原始材料已归档，Dreaming 会结合当前 Wiki 整理。';

@@ -230,7 +230,7 @@ test('Curator 将不同成员和旧格式原件归入一个实际目录，拒绝
     '# 已有目录\n\n| 仓库 | 知识入口 |\n| --- | --- |\n| [主仓](https://github.com/Team/Main) | [项目](old-name/memory/check.md) |\n';
   await write('storefront/repos/index.md', oldIndex);
   await write(page, '# 已观察的现象');
-  const source = (author) => 'storefront/members/inbox/' + author + '/test.md';
+  const source = (author) => 'storefront/members/' + author + '/test.md';
   const original = (repo) => '# 项目经验\n\n代码仓库：[' + repo + '](https://github.com/' + repo + ')。\n';
   await write(source('anna'), original(renamed.full_name));
   await git(work, 'add', '.');
