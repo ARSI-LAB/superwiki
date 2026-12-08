@@ -1,4 +1,10 @@
-import { collectorService, jsonl, message } from './fixtures/collector-service.mjs';
+import {
+  collectorService,
+  exampleExperience,
+  extraction,
+  jsonl,
+  message,
+} from './fixtures/collector-service.mjs';
 import { installGh } from './fixtures/install-gh.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -996,10 +1002,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     await call(a, 'draft', 'preview', id);
     const first = await call(a, 'draft', 'publish', id);
     const original = await git(bare, 'rev-parse', first.branch);
-    model.responses.push({
-      rollout_slug: 'revise-open',
-      rollout_summary: '# 续改验证\n核对产物后还要回读。',
-    });
+    model.responses.push(extraction({ ...exampleExperience, summary: '# 续改验证\n核对产物后还要回读。' }));
     const revised = await collect(['核对检查点', '追加产物回读验收']);
     assert.equal(revised, id);
     await call(a, 'draft', 'preview', revised);

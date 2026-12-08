@@ -1,10 +1,11 @@
-Analyze this rollout and produce JSON with `rollout_summary` and `rollout_slug`.
+Analyze this rollout and produce the `experiences` JSON array specified by the response schema.
 
 rollout_context:
 
 - rollout_path: {{ rollout_path }}
 - rollout_primary_cwd_hint: {{ rollout_cwd }}
 - rollout_primary_git_branch_hint: {{ rollout_git_branch }}
+- existing_topic_hints (titles and slugs, for matching topics across revisions): {{ existing_topics }}
 
 rendered conversation (pre-rendered from rollout `.jsonl`; filtered response items):
 {{ rollout_contents }}

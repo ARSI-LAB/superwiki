@@ -16,7 +16,13 @@ import {
   publish,
 } from '../../packages/collector/dist/index.js';
 import { sync, git } from '../../packages/core/dist/index.js';
-import { collectorService, rollout, message } from './fixtures/collector-service.mjs';
+import {
+  collectorService,
+  exampleExperience,
+  extraction,
+  rollout,
+  message,
+} from './fixtures/collector-service.mjs';
 
 const exec = promisify(execFile);
 test('工作区按来源增量整理、分批分享，撤回时保留另一个来源', async (t) => {
@@ -47,10 +53,11 @@ test('工作区按来源增量整理、分批分享，撤回时保留另一个�
   await collectSession(b);
   assert.equal(m.managerRequests.length, before);
   await appendFile(b, JSON.stringify(message('user', '追加独立条件')) + '\n');
-  m.responses.push({ rollout_slug: 'second', rollout_summary: '# 两个环境\nB 在项目环境验证成功。' });
+  m.responses.push(extraction({ ...exampleExperience, summary: '# 两个环境\nB 在项目环境验证成功。' }));
   m.managerResponses.push((input) => ({
     files: {
-      [input.documents.find((d) => d.name.includes('-a.')).name]: '# 两个来源\nA 观察和 B 独立观察。',
+      [input.documents.find((d) => d.name.startsWith('experience-a--')).name]:
+        '# 两个来源\nA 观察和 B 独立观察。',
     },
     reason: '合入已有主题',
   }));
@@ -60,9 +67,9 @@ test('工作区按来源增量整理、分批分享，撤回时保留另一个�
     assert.match(input.diff, /撤回 a/);
     assert.deepEqual(
       input.sources.map((s) => s.name),
-      ['b.md'],
+      ['b--verify-checkpoint.md'],
     );
-    return { files: { 'experience-a.md': '# 仍有依据\nB 独立观察。' } };
+    return { files: { 'experience-a--verify-checkpoint.md': '# 仍有依据\nB 独立观察。' } };
   });
   await consolidateProject(project, 'a', true);
   assert.equal((await listDrafts(project)).length, 2);
@@ -168,11 +175,11 @@ test('手动采集与后台共享一次提取，空提取保留旧来源，无�
   assert.equal((await listDrafts(project)).length, 1);
   const add = (note) => appendFile(file, JSON.stringify(message('user', note)) + '\n');
   await add('这次没有新结论');
-  service.responses.push({ rollout_summary: '', rollout_slug: '' });
+  service.responses.push(extraction());
   assert.equal((await collectSession(file)).status, 'empty');
   assert.equal(service.managerRequests.length, 1);
   await add('新证据表明此处只覆盖了环境 A');
-  service.responses.push({ rollout_summary: '# 验证边界\n本次只覆盖 A。', rollout_slug: 'scope-a' });
+  service.responses.push(extraction({ ...exampleExperience, summary: '# 验证边界\n本次只覆盖 A。' }));
   service.managerResponses.push({ files: { 'invalid.md': '# 错误来源\nCodex 会话 `another-thread`。' } });
   await assert.rejects(collectSession(file), /不存在的会话/);
   const attempts = service.requests.length;

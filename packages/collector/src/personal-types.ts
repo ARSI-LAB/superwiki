@@ -11,6 +11,11 @@ export interface Candidate {
   codeProject?: CodeProject | null;
   commit?: string | null;
 }
+
+export function sourceName(c: Pick<Candidate, 'thread' | 'slug'>) {
+  return c.thread + '--' + c.slug + '.md';
+}
+
 export interface Page {
   name: string;
   body: string;

@@ -23,6 +23,7 @@ import {
   collectorService,
   rollout,
   exampleExperience,
+  extraction,
   jsonl,
   output,
 } from './fixtures/collector-service.mjs';
@@ -327,7 +328,9 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   // Only the session changes between the manual file command and the scheduled run.
   assert.equal((await call('collect', session)).status, 'unchanged');
   await appendFile(session, jsonl([output('late-test', '补测检查点成功')]));
-  model.responses.push({ ...exampleExperience, rollout_summary: '# 恢复前先核对检查点\n\n补测检查点成功。' });
+  model.responses.push(
+    extraction({ ...exampleExperience, summary: '# 恢复前先核对检查点\n\n补测检查点成功。' }),
+  );
   await writeFile(workerProgress, JSON.stringify({ ...progress, lastRun: '2025-01-02T00:00:00Z' }));
   await call('assistant', 'enable');
   await until((s) => s.progress.lastReview > '2025-01-03');

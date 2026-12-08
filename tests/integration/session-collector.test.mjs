@@ -15,6 +15,7 @@ import {
   collectorService,
   command,
   exampleExperience,
+  extraction,
   jsonl,
   message,
   output,
@@ -87,9 +88,9 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.equal(route, '/v1/responses');
   assert.equal(
     createHash('sha256').update(body.instructions).digest('hex'),
-    'eb46a928c87352b1e636b06b31e3e901e55ed67cda97c0a2c7cf62a03e4bf870',
+    'cb1ac4aa0553ab93a3d28958132646943346ea7d48d81fe90cecef7d079d09a6',
   );
-  assert.deepEqual(body.text.format.schema.required, ['rollout_summary', 'rollout_slug']);
+  assert.deepEqual(body.text.format.schema.required, ['experiences']);
   assert.equal(body.store, false);
   assert.deepEqual(body.tools, []);
   assert.ok(body.input.length > 1);
@@ -136,8 +137,8 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   await appendFile(file, jsonl([output('retest', 'new evidence 2')]));
   model.responses.push(
     503,
-    { rollout_summary: 'truncated' },
-    { ...exampleExperience, rollout_summary: '# 复测\n\n第二次验证通过。' },
+    { experiences: [{ summary: 'truncated' }] },
+    extraction({ ...exampleExperience, summary: '# 复测\n\n第二次验证通过。' }),
   );
   await assert.rejects(run(file), /503/);
   await assert.rejects(run(file), /格式/);
@@ -154,7 +155,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   );
   await writeFile(update.draftPath, '# 成员手动编辑\n');
   await appendFile(file, jsonl([output('retest', 'new evidence 3')]));
-  model.responses.push({ ...exampleExperience, rollout_summary: '# 第三次复测\n\n增补结论。' });
+  model.responses.push(extraction({ ...exampleExperience, summary: '# 第三次复测\n\n增补结论。' }));
   const progressKey = createHash('sha256')
     .update(JSON.stringify(['example/test-wiki', 'storefront', 'member', 'real-thread']))
     .digest('hex');
@@ -163,10 +164,11 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   await assert.rejects(run(file), /503/);
   const pendingProgress = await readFile(progressPath, 'utf8');
   const saved = JSON.parse(pendingProgress);
-  assert.ok(saved.sourceKey);
+  assert.equal(saved.sourceKeys.length, 1);
   const rawFiles = await readdir(path.join(state, 'state', 'personal-experience'), { recursive: true });
   const raw = rawFiles.find(
-    (n) => n.endsWith(path.join('raw-experiences', 'real-thread.md')) && !n.includes('runs'),
+    (n) =>
+      n.endsWith(path.join('raw-experiences', 'real-thread--verify-checkpoint.md')) && !n.includes('runs'),
   );
   assert.match(await readFile(path.join(state, 'state', 'personal-experience', raw), 'utf8'), /第三次复测/);
   const extracted = model.requests.length;
@@ -179,10 +181,11 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
 
   const second = await rollout(path.join(root, 'empty.jsonl'), project, 'empty', []);
   const callsBeforeEmpty = model.requests.length;
-  model.responses.push({ rollout_slug: '', rollout_summary: '' });
+  model.responses.push(extraction());
   assert.deepEqual(await run(second), {
     changeSets: [],
     conflicts: [],
+    experiences: [],
     sessionId: 'empty',
     threadId: 'empty',
     status: 'empty',
@@ -219,11 +222,13 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     JSON.stringify({ repo: 'example/test-wiki', projectId: 'storefront', commit }),
   );
   await appendFile(file, jsonl([output('fourth', 'more evidence')]));
-  model.responses.push({ ...exampleExperience, rollout_summary: '# 第四次复测\n\n已归档的结论得到补充。' });
+  model.responses.push(
+    extraction({ ...exampleExperience, summary: '# 第四次复测\n\n已归档的结论得到补充。' }),
+  );
   const next = await run(file);
   assert.equal(next.changeSets[0].files[0], path.basename(supplement.draftPath));
   await appendFile(file, jsonl([output('fifth', 'final evidence')]));
-  model.responses.push({ ...exampleExperience, rollout_summary: '# 第五次复测\n\n补充最后一轮证据。' });
+  model.responses.push(extraction({ ...exampleExperience, summary: '# 第五次复测\n\n补充最后一轮证据。' }));
   const finalUpdate = await run(file);
   assert.equal(finalUpdate.changeSets[0].files[0], next.changeSets[0].files[0]);
   assert.match(await readFile(finalUpdate.draftPath, 'utf8'), /第四次复测[\s\S]+第五次复测/);
@@ -313,6 +318,49 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   await writeFile(thirdPath, segment(14, 'unknown-segment', Buffer.byteLength(resumedPrefix), 'unrelated'));
   await assert.rejects(run(thirdPath), /缺少 Codex 续写引用的历史分段/);
   assert.equal(model.requests.length, count);
+
+  const multi = await rollout(path.join(root, 'multiple.jsonl'), project, 'multiple-topics');
+  const secondTopic = { slug: 'report-entrypoint', summary: '# 查阅旧报告\n\n先确认结果目录已包含报告。' };
+  model.responses.push(extraction(exampleExperience, { ...secondTopic, slug: exampleExperience.slug }));
+  const beforeMulti = model.managerRequests.length;
+  await assert.rejects(run(multi), /短名不符合格式/);
+  assert.equal(model.managerRequests.length, beforeMulti);
+
+  model.responses.push(extraction(exampleExperience, secondTopic));
+  const resultMulti = await run(multi);
+  assert.equal(resultMulti.status, 'created');
+  assert.equal(resultMulti.draftPath, null);
+  assert.equal(model.managerRequests.length, beforeMulti + 1);
+  assert.equal(resultMulti.changeSets[0].files.length, 2);
+  assert.deepEqual(
+    resultMulti.experiences.map((item) => item.slug),
+    [exampleExperience.slug, secondTopic.slug],
+  );
+  const [firstTopicFile, secondTopicFile] = resultMulti.experiences.map((item) => item.sourcePath);
+  assert.match(await readFile(firstTopicFile, 'utf8'), /恢复前先核对检查点/);
+  const originalSecond = await readFile(secondTopicFile, 'utf8');
+  assert.match(originalSecond, /查阅旧报告/);
+  assert.match(originalSecond, /Codex 会话 `multiple-topics`/);
+
+  await appendFile(multi, jsonl([message('user', '细化检查点的使用条件')]));
+  model.responses.push(
+    extraction({ ...exampleExperience, summary: '# 检查点使用条件\n\n仅在产物一致时恢复。' }),
+  );
+  const revised = await run(multi);
+  assert.deepEqual(
+    revised.experiences.map((item) => item.sourcePath),
+    [firstTopicFile],
+  );
+  assert.match(await readFile(firstTopicFile, 'utf8'), /仅在产物一致时恢复/);
+  assert.equal(await readFile(secondTopicFile, 'utf8'), originalSecond);
+  const hints = model.requests
+    .at(-1)
+    .body.input.map((x) => x.content[0].text)
+    .join('');
+  assert.match(
+    hints,
+    /existing_topic_hints.*verify-checkpoint.*report-entrypoint|existing_topic_hints.*report-entrypoint.*verify-checkpoint/,
+  );
 });
 
 test('超出单项摘录的中段变化也会改变会话版本', async (t) => {
@@ -365,7 +413,7 @@ test('Codex 登录模式传递指定的模型，登录失效时不转用环境�
     }else{
       const args=process.argv.slice(2);
       if(args[args.indexOf('-m')+1]!=='account-model' || process.env.SUPERWIKI_COLLECTOR_API_KEY || process.env.OPENAI_API_KEY) process.exit(4);
-      fs.writeFileSync(args[args.indexOf('--output-last-message')+1], JSON.stringify({rollout_summary:'demo',rollout_slug:'demo'}));
+      fs.writeFileSync(args[args.indexOf('--output-last-message')+1], JSON.stringify({experiences:[{summary:'# Demo\\n\\nA result.',slug:'demo'}]}));
     }
   `,
   );
@@ -390,10 +438,9 @@ test('Codex 登录模式传递指定的模型，登录失效时不转用环境�
     SUPERWIKI_COLLECTOR_API_KEY: 'unused-demo-key',
     OPENAI_API_KEY: 'unused-openai-key',
   };
-  assert.deepEqual(JSON.parse((await exec(process.execPath, [runner], { env })).stdout), {
-    summary: 'demo',
-    slug: 'demo',
-  });
+  assert.deepEqual(JSON.parse((await exec(process.execPath, [runner], { env })).stdout), [
+    { summary: '# Demo\n\nA result.', slug: 'demo' },
+  ]);
   await writeFile(path.join(root, 'logged-out'), '');
   await assert.rejects(exec(process.execPath, [runner], { env }), /codex login/);
 });

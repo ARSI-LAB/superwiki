@@ -18,13 +18,21 @@ import {
 import { active, catalog, ledgerPath, overlay, readLedger, stageFile } from './personal-catalog.js';
 import { inspectSubmission } from './personal-submission.js';
 import { integrateWorkspace, sourceMarkdown, type Material } from './personal-workspace.js';
-import type { Candidate, Change, Group, Ledger, Page } from './personal-types.js';
+import {
+  sourceName,
+  type Candidate,
+  type Change,
+  type Group,
+  type Ledger,
+  type Page,
+} from './personal-types.js';
 
 export const scopeOf = (c: Pick<Candidate, 'repo' | 'codeProject'>) =>
   c.codeProject
     ? 'github-' + c.codeProject.id
     : 'repo-' + experienceDigest(c.repo?.toLowerCase() ?? 'local').slice(0, 24);
-const sourceKey = (c: Candidate) => experienceDigest([scopeOf(c), c.thread]);
+type Source = Omit<Candidate, 'key'>;
+const sourceKey = (c: Source) => experienceDigest([scopeOf(c), c.thread, c.slug]);
 export async function withLedger<T>(p: Project, fn: (l: Ledger, path: string) => Promise<T>) {
   const path = await ledgerPath(p);
   return locked(path + '.lock', async () => {
@@ -45,7 +53,7 @@ function migrate(l: Ledger) {
   l.sources = {};
   for (const run of Object.values(l.runs)) {
     const c = run.candidate,
-      key = sourceKey(c);
+      key = experienceDigest([scopeOf(c), c.thread]);
     l.sources[key] = { integrated: c.markdown, integratedVersion: c.version };
     l.runs[key] = { ...run, candidate: { ...c, key } };
   }
@@ -58,22 +66,32 @@ function materials(l: Ledger, scope: string): Material[] {
 function needsIntegration(m: Material) {
   return (m.withdrawn ? null : m.candidate.markdown) !== (m.integrated ?? null);
 }
-function sourceFile(path: string, c: Candidate) {
-  if (!/^[a-z\d_-]{1,128}$/i.test(c.thread)) throw Error('无效的会话标识。');
-  return join(dirname(path), scopeOf(c), 'raw-experiences', c.thread + '.md');
+export function sourceFile(path: string, c: Source) {
+  if (!/^[a-z\d_-]{1,128}$/i.test(c.thread) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(c.slug))
+    throw Error('无效的会话标识或经验短名。');
+  return join(dirname(path), scopeOf(c), 'raw-experiences', sourceName(c));
 }
-export async function saveMaterial(p: Project, c: Candidate) {
+export async function saveMaterials(p: Project, sources: Source[]) {
+  if (!sources.length) return [];
   return withLedger(p, async (l, path) => {
     migrate(l);
-    const key = sourceKey(c);
-    c = { ...c, key };
-    const previous = l.runs[key];
-    l.runs[key] = { candidate: c, groups: previous?.groups ?? [], reason: previous?.reason ?? '' };
-    const state = (l.sources![key] ??= {});
-    if (state.integrated === c.markdown) state.integratedVersion = c.version;
-    if (!state.withdrawn) await atomicWrite(sourceFile(path, c), sourceMarkdown(c));
+    const known = new Map(
+      Object.values(l.runs).map(({ candidate }) => [sourceKey(candidate), candidate.key]),
+    );
+    const keys = [];
+    for (const source of sources) {
+      const identity = sourceKey(source);
+      const key = known.get(identity) ?? identity;
+      const c = { ...source, key };
+      const previous = l.runs[key];
+      l.runs[key] = { candidate: c, groups: previous?.groups ?? [], reason: previous?.reason ?? '' };
+      const state = (l.sources![key] ??= {});
+      if (state.integrated === c.markdown) state.integratedVersion = c.version;
+      if (!state.withdrawn) await atomicWrite(sourceFile(path, c), sourceMarkdown(c));
+      keys.push(key);
+    }
     await writeJson(path, l);
-    return key;
+    return keys;
   });
 }
 async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
@@ -188,7 +206,9 @@ export async function consolidate(
       (all[0].candidate.codeProject?.name ?? all[0].candidate.repo ?? '本地项目') +
       '，成员 ' +
       p.memberLogin,
-    ...changed.map((m) => (m.withdrawn ? '撤回' : m.integrated ? '修订' : '新增') + ' ' + m.candidate.thread),
+    ...changed.map(
+      (m) => (m.withdrawn ? '撤回' : m.integrated ? '修订' : '新增') + ' ' + sourceName(m.candidate),
+    ),
     '若有待分享的成员改动，请保留独立于本次来源的正文和证据。',
   ];
   if (refresh)
@@ -369,12 +389,13 @@ export async function consolidateProject(dir: string, thread?: string, withdrawn
   return withLedger(p, async (l, path) => {
     migrate(l);
     if (thread) {
-      const m = materials(l, scope).find((x) => x.candidate.thread === thread);
-      if (!m) throw Error('本项目没有该会话来源。');
-      const state = l.sources![m.candidate.key];
-      state.withdrawn = withdrawn;
-      if (withdrawn) await rm(sourceFile(path, m.candidate), { force: true });
-      else await atomicWrite(sourceFile(path, m.candidate), sourceMarkdown(m.candidate));
+      const topics = materials(l, scope).filter((m) => m.candidate.thread === thread);
+      if (!topics.length) throw Error('本项目没有该会话来源。');
+      for (const { candidate } of topics) {
+        l.sources![candidate.key].withdrawn = withdrawn;
+        if (withdrawn) await rm(sourceFile(path, candidate), { force: true });
+        else await atomicWrite(sourceFile(path, candidate), sourceMarkdown(candidate));
+      }
       await writeJson(path, l);
     }
     const groups = await consolidate(p, l, path, scope, !thread);
@@ -405,8 +426,10 @@ export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group
   if (!next) throw Error('复核最新个人经验后，此项已跳过或重新分组。请查看待分享列表。');
   return next;
 }
-export function outcome(l: Ledger, r: Ledger['runs'][string]) {
-  const groups = r.groups.map((id) => l.groups[id]).filter((g) => g && !g.obsolete);
+export function outcome(l: Ledger, runs: Ledger['runs'][string][]) {
+  const groups = [...new Set(runs.flatMap((r) => r.groups))]
+    .map((id) => l.groups[id])
+    .filter((g) => g && !g.obsolete);
   const normal = groups.filter((g) => !g.conflict),
     draftPath = normal.length === 1 ? (normal[0].selected?.file ?? null) : null;
   return {
@@ -418,7 +441,7 @@ export function outcome(l: Ledger, r: Ledger['runs'][string]) {
     draftPath,
     changeSets: normal.map((g) => ({ id: g.id, files: g.changes.map((c) => c.name), reason: g.reason })),
     conflicts: groups.flatMap((g) => (g.conflict ? [{ id: g.id, question: g.conflict.question }] : [])),
-    reason: r.reason,
+    reason: [...new Set(runs.map((r) => r.reason).filter(Boolean))].join('\n\n'),
   };
 }
 export function selectGroup(l: Ledger, input: string, projectDir: string) {

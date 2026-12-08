@@ -133,7 +133,11 @@ async function runOwnedMember(
                 : now.getTime() - 7 * 86400_000,
             ).toISOString();
             const sessions = await collectRecentSessions(p.project.projectDir, since, controller.signal);
-            const count = sessions.filter((s) => s.status === 'created' || s.status === 'updated').length;
+            const count = new Set(
+              sessions
+                .filter((s) => s.status === 'created' || s.status === 'updated')
+                .flatMap((s) => s.changeSets.flatMap((change) => change.files)),
+            ).size;
             progress.result = count
               ? '已准备 ' + count + ' 份经验草稿'
               : sessions.some((s) => s.status === 'empty')

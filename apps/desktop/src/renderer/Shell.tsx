@@ -106,7 +106,10 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         ...r.conflicts.map((c) => ({ file: c.id, label: '处理冲突：' + c.question })),
         ...r.changeSets.map((c) => ({
           file: r.draftPath ?? c.id,
-          label: '查看草稿：' + (c.files[0] ?? c.id),
+          label:
+            c.files.length > 1
+              ? '查看草稿（' + c.files.length + ' 份）'
+              : '查看草稿：' + (c.files[0] ?? c.id),
         })),
       ];
       const messages = {
