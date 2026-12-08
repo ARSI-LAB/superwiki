@@ -223,12 +223,14 @@ export function Modal({
   actions,
   close,
   preventCancel,
+  container = document.body,
 }: {
   title: string;
   children: ReactNode;
   actions: ReactNode;
   close(): void;
   preventCancel?: boolean;
+  container?: HTMLElement;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const { error } = useWorkbench();
@@ -274,6 +276,6 @@ export function Modal({
         </footer>
       </div>
     </dialog>,
-    document.body,
+    container,
   );
 }

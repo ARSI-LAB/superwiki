@@ -106,15 +106,12 @@ test('目录搬迁时可取消移除并重新定位到原来的绑定', async (t
   await modal.getByText(old, { exact: true }).waitFor();
   await modal.getByRole('button', { name: '取消' }).click();
   await modal.waitFor({ state: 'hidden' });
-  if (!(await button('重新选择代码文件夹').isVisible()))
-    await page.getByRole('button', { name: /^切换项目/ }).click();
+  await page.locator('#project-popup:popover-open').waitFor();
   assert.ok((await page.evaluate(() => window.superwiki.home())).teams[0].dirs.includes(old));
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, moved);
-  const relocate = button('重新选择代码文件夹');
-  await relocate.focus();
-  await relocate.press('Enter');
+  await button('重新选择代码文件夹').click();
   await page.waitForFunction((dir) => document.querySelector('.project-trigger')?.title.endsWith(dir), moved);
   await page.waitForFunction(async (dir) => (await window.superwiki.home()).project?.dir === dir, moved);
   const home = await page.evaluate(() => window.superwiki.home());

@@ -12,6 +12,7 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
   const navigate = useNavigate();
   const [unavailable, setUnavailable] = useState<ProjectSelection | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const choices = useRef<HTMLDivElement>(null);
   const names = new Set<string>();
   const duplicateNames = new Set<string>();
   for (const { dirs } of home.teams) {
@@ -74,7 +75,7 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
         </section>
       ))}
       {unavailable && (
-        <div className="project-unavailable">
+        <div className="project-unavailable" ref={choices}>
           <p>无法打开项目目录</p>
           <code>{unavailable.dir}</code>
           <div className="actions">
@@ -95,8 +96,9 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
               从工作台移除该记录
             </Button>
           </div>
-          {confirm && (
+          {confirm && choices.current && (
             <Modal
+              container={choices.current}
               title="从工作台移除此项目？"
               close={() => setConfirm(false)}
               actions={
