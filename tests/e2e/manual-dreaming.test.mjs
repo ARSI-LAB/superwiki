@@ -184,4 +184,22 @@ test('加载第 50 条以前的单条会话并在后台总结', async (t) => {
     .first()
     .waitFor();
   assert.match(await changes.innerText(), /B 环境需要重新初始化/);
+  const draftLink = job.getByRole('button', { name: '查看草稿（2 份）' });
+  await draftLink.click();
+  await button('预览分享').click();
+  await button('确认分享并提交 PR').click();
+  await button('已提交 PR #1').waitFor();
+  await draftLink.waitFor({ state: 'hidden' });
+  assert.equal(await job.getByRole('button', { name: /处理冲突/ }).count(), 1);
+
+  await button('整理单个会话').click();
+  await list.locator('input[value="pick-52"]').waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: /加载更早会话/ }).click();
+  await list.locator('input[value="pick-0"]').check();
+  await button('整理为草稿').click();
+  await button('关闭').click();
+  await job.getByText('整理完成，有待确认的经验冲突。').waitFor();
+  assert.equal(await draftLink.count(), 0);
+  assert.equal(await job.getByRole('button', { name: /处理冲突/ }).count(), 1);
+  assert.equal(model.requests.length, 1);
 });

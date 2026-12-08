@@ -391,7 +391,7 @@ export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group
 export function outcome(l: Ledger, runs: Ledger['runs'][string][]) {
   const groups = [...new Set(runs.flatMap((r) => r.groups))]
     .map((id) => l.groups[id])
-    .filter((g) => g && !g.obsolete);
+    .filter((g) => g && active(g));
   const normal = groups.filter((g) => !g.conflict),
     draftPath = normal.length === 1 ? (normal[0].selected?.file ?? null) : null;
   return {

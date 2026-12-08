@@ -151,7 +151,19 @@ function WorkbenchShell({ home }: { home: Workspace }) {
       unsubscribe();
     };
   }, []);
-  useEffect(() => api.onShares(setShares), []);
+  useEffect(
+    () =>
+      api.onShares((next) => {
+        setShares(next);
+        const submitted = new Set(next.filter((share) => share.result).map((share) => share.file));
+        if (!submitted.size) return;
+        setSummary((current) => {
+          if (!current?.targets.some((target) => submitted.has(target.file))) return current;
+          return { ...current, targets: current.targets.filter((target) => !submitted.has(target.file)) };
+        });
+      }),
+    [],
+  );
   const [tasks, setTasks] = useState({ count: 0, stale: false });
   useEffect(() => {
     if (!home.project?.dir) return;
