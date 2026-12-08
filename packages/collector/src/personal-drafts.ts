@@ -75,7 +75,7 @@ async function view(p: Project, g: Group): Promise<Preview> {
     hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
     pr: {
       ...(g.conflict ? { kind: 'issue' as const } : {}),
-      title: (g.conflict ? '裁决：' + g.conflict.question : g.title).slice(0, 230),
+      title: g.conflict ? core.conflictIssueTitle(g.conflict.question) : g.title.slice(0, 230),
       path: targets.join('\n'),
       login: p.memberLogin!,
       body: g.conflict

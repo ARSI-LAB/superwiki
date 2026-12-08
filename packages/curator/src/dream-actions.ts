@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type ExperienceConflict } from '@superwiki/core';
+import { conflictIssueTitle, type ExperienceConflict } from '@superwiki/core';
 import { redactExperienceText } from '@superwiki/collector';
 import { evidenceAt } from './dream-evidence.js';
 import { markdownLinks } from './dream-edits.js';
@@ -90,7 +90,7 @@ export async function parseDreamAction(
         id,
         login: 'team',
         scope: 'team',
-        question: title,
+        question: conflictIssueTitle(title),
         observations: items(body, '双方观察'),
         sources: items(body, '来源'),
         options: items(body, '选项'),

@@ -220,7 +220,7 @@ test('争议从待分享进入 Issue，刷新后可从我的分享打开；团�
     files: {},
     conflicts: {
       'identifier.md':
-        '# 标识符应保留前导零吗？\n范围：个人\n## 双方观察\n- 文本保留\n- 数值丢失\n## 依据\n- 记录 A\n- 记录 B\n## 可选方案\n- 文本\n- 数值',
+        '# 待决问题\n范围：个人\n\n标识符应保留前导零吗？\n\n## 双方观察\n- 文本保留\n- 数值丢失\n## 依据\n- 记录 A\n- 记录 B\n## 可选方案\n- 文本\n- 数值',
     },
   });
   const file = await rollout(join(f.temp, 'decision.jsonl'), f.project);
@@ -261,10 +261,13 @@ test('争议从待分享进入 Issue，刷新后可从我的分享打开；团�
   assert.equal(Object.keys(state.pulls).length, 0);
   assert.equal((await f.git('--git-dir', f.gitdir, 'rev-parse', 'HEAD')).stdout.trim(), base);
   const issue = state.issues[0];
+  assert.equal(issue.title, '标识符应保留前导零吗？');
   await receipt.getByRole('button', { name: '查看分享进度' }).click();
   assert.deepEqual(await app.evaluate(() => globalThis.openedWikiLinks), [issue.html_url]);
   await button('我的分享').click();
-  await page.getByRole('button', { name: /标识符应保留前导零吗/ }).click();
+  const row = page.locator('[data-act=activity-item]').filter({ hasText: '争议 Issue #' + issue.number });
+  assert.equal(await row.locator('strong').innerText(), issue.title);
+  await row.click();
   await dialog.getByText(/争议 Issue #/).waitFor();
   await dialog.getByRole('button', { name: '在 GitHub 中查看 Issue' }).click();
   await dialog.getByRole('button', { name: '关闭详情' }).click();

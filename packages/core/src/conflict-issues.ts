@@ -13,6 +13,20 @@ interface IssueRow {
   pull_request?: unknown;
 }
 
+export function conflictIssueTitle(question: string, introduction = '') {
+  const placeholder = /^(?:待决问题|待裁决问题|争议问题|裁决问题|知识冲突|争议|冲突|裁决|问题)[：:？?。]?$/;
+  let title = question.trim();
+  if (placeholder.test(title)) {
+    // Older Manager notes put the question between the scope line and the evidence sections.
+    const paragraph = introduction.trim().split(/\r?\n\s*\r?\n/)[0] ?? '';
+    title = paragraph.replace(/\r?\n/g, ' ').trim();
+    if (!/[?？]|是否|应否|如何|哪[个种一]|还是/.test(title)) title = '';
+  }
+  if (!title || placeholder.test(title) || /[\r\n]/.test(title) || title.length > 230)
+    throw Error('请在争议标题中写出对象和需要裁决的具体问题，再重新整理。');
+  return title;
+}
+
 export function conflictIssueBody(project: string, d: ExperienceConflict) {
   const rows = (items: string[]) => items.map((s) => '- ' + s.trim().replace(/\r?\n/g, '\n  ')).join('\n');
   return [
@@ -105,7 +119,7 @@ export async function shareConflictIssue(
   const issue: IssueRow = JSON.parse(
     await github(repo, ['api', '--method', 'POST', 'repos/' + repo + '/issues', '--input', '-'], {
       input: JSON.stringify({
-        title: ('裁决：' + dispute.question).slice(0, 230),
+        title: conflictIssueTitle(dispute.question),
         body,
         labels: ['project:' + project],
       }),

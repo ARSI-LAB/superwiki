@@ -3,6 +3,7 @@ export {
   readConflictBody,
   shareConflictIssue,
   conflictIssueBody,
+  conflictIssueTitle,
 } from './conflict-issues.js';
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
 export { SuperWikiError } from './errors.js';

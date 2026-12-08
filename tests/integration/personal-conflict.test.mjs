@@ -3,10 +3,18 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { git, conflictPath, shareConflictIssue } from '../../packages/core/dist/index.js';
+import { git, conflictIssueTitle, conflictPath, shareConflictIssue } from '../../packages/core/dist/index.js';
 import { dream } from '../../packages/curator/dist/dreaming.js';
 import { reconcileConflicts } from '../../packages/curator/dist/experience-conflicts.js';
 import { installGh } from './fixtures/install-gh.mjs';
+
+test('争议标题沿用具体问句，缺少问题的栏目名不能投稿', () => {
+  const question = '报告中应该如何展示受控样本？';
+  assert.equal(conflictIssueTitle(question), question);
+  assert.equal(conflictIssueTitle('待决问题', question + '\n\n另一段说明。'), question);
+  assert.throws(() => conflictIssueTitle('待决问题', '两个方案的结果见下文。'), /具体问题/);
+  assert.throws(() => conflictIssueTitle('争议'), /具体问题/);
+});
 
 test('裁决 PR 在授权人回复前保留草稿；暂缓、追问、第三种方案及重启均沿用同一 PR', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'curator-personal-'));

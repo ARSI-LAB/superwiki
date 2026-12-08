@@ -2,6 +2,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs
 import { join } from 'node:path';
 import {
   checkConflict,
+  conflictIssueTitle,
   experienceDigest,
   git,
   personalPage,
@@ -48,8 +49,11 @@ async function directory(root: string, projectId: string, login: string) {
   return files;
 }
 function conflictNote(body: string, projectId: string, login: string, key: string) {
-  const title = body.match(/^# (.+)$/m)?.[1],
-    scope = body.match(/^范围：[ \t]*(个人|团队)[ \t]*$/m)?.[1];
+  const heading = body.match(/^# (.+)$/m)?.[1];
+  const scopeLine = /^范围：[ \t]*(个人|团队)[ \t]*\r?$/m.exec(body);
+  if (!scopeLine || !heading) throw Error('待决问题缺少范围或标题。');
+  const introduction = body.slice(scopeLine.index + scopeLine[0].length).split(/^## /m, 1)[0];
+  const title = conflictIssueTitle(heading, introduction);
   const sections = new Map<string, string[]>();
   let section = '';
   for (const line of body.split(/\r?\n/)) {
@@ -58,14 +62,13 @@ function conflictNote(body: string, projectId: string, login: string, key: strin
       sections.set(section, []);
     } else if (/^[-*] /.test(line)) sections.get(section)?.push(line.slice(2).trim());
   }
-  if (!scope || !title) throw Error('待决问题缺少范围或标题。');
   const id = 'pc-' + experienceDigest([projectId, key, title]).slice(0, 24);
   return checkConflict(
     projectId,
     {
       id,
       login,
-      scope: scope === '个人' ? 'personal' : 'team',
+      scope: scopeLine[1] === '个人' ? 'personal' : 'team',
       question: title,
       observations: sections.get('双方观察') ?? [],
       sources: sections.get('依据') ?? [],
