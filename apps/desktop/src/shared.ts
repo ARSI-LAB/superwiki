@@ -1,4 +1,10 @@
-import type { draftListing, recentProjectSessions, summarizeProjectSession } from '@superwiki/collector';
+import type {
+  collectorSettings,
+  draftListing,
+  recentProjectSessions,
+  saveCollectorSettings,
+  summarizeProjectSession,
+} from '@superwiki/collector';
 import type * as core from '@superwiki/core';
 import type {
   configureMember,
@@ -102,6 +108,8 @@ export interface DesktopApi {
   ): Promise<ChatResult>;
   home(): Promise<Workspace>;
   login(): Promise<string>;
+  collectorSettings: typeof collectorSettings;
+  saveCollectorSettings: typeof saveCollectorSettings;
   chooseDirectory(): Promise<string | null>;
   create(owner: string, name: string, visibility: 'private' | 'public'): Promise<{ repo: string }>;
   initialize(repo: string): Promise<{ repo: string }>;

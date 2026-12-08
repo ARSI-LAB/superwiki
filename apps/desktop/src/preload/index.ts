@@ -42,6 +42,8 @@ const api: DesktopApi = {
   home: request('home'),
   diagnostics: request('diagnostics'),
   login: request('login'),
+  collectorSettings: request('collectorSettings'),
+  saveCollectorSettings: request('saveCollectorSettings'),
   chooseDirectory: request('chooseDirectory'),
   create: request('create'),
   initialize: request('initialize'),

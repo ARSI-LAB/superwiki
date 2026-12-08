@@ -147,7 +147,7 @@ superwiki draft preview "<上一步返回的 draftPath>"
 superwiki draft publish "<同一个 draftPath>"
 ```
 
-启动 CLI 或桌面助手前，在其环境中设置 `SUPERWIKI_COLLECTOR_BASE_URL`（支持 Responses API 的服务根地址，包括所需的 `/v1` 前缀）、`SUPERWIKI_COLLECTOR_MODEL` 和 `SUPERWIKI_COLLECTOR_API_KEY`。会话文件可以使用相对或绝对路径。Collector 优先使用会话工作目录的项目绑定，然后查找同一 Git 仓库的其他工作树，最后按 Git 远端查找本机通过 `superwiki project join` 登记的检出。只有能确定唯一目标时才采集。找不到绑定或有多个可能目标时，错误 JSON 会写入标准错误。
+个人经验提取和 Inbox 整理默认使用本机 Codex CLI 的 ChatGPT 登录账号。首次使用可运行 `codex login`。在桌面「项目设置 → 个人经验模型」可指定账号可用的模型，或选择第三方模型并填写 Responses 服务地址（含所需的 `/v1`）、模型名和 API Key。设置仅保存在当前用户的本机目录，供 CLI、桌面端和个人定时任务共用。未保存桌面设置时，仍可使用 `SUPERWIKI_COLLECTOR_BASE_URL`、`SUPERWIKI_COLLECTOR_MODEL` 和 `SUPERWIKI_COLLECTOR_API_KEY` 三个环境变量。会话文件可以使用相对或绝对路径。Collector 优先使用会话工作目录的项目绑定，然后查找同一 Git 仓库的其他工作树，最后按 Git 远端查找本机通过 `superwiki project join` 登记的检出。只有能确定唯一目标时才采集。找不到绑定或有多个可能目标时，错误 JSON 会写入标准错误。
 
 Collector 在本地按优先级筛选并脱敏，将用户发言、答复和执行证据放进一次模型请求。模型最多返回一篇经验。生成的 Markdown 带有 Codex 会话标识，能确认 GitHub 代码仓库时也附上仓库链接，供 Curator 判断归属。请求使用 [Codex Memory V2 输入模板](https://github.com/openai/codex/blob/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/memories/write/templates/memories/stage_one_input_v2.md)和 [SuperWiki 经验提取提示词](assets/collector/stage_one_system_v2.md)。
 

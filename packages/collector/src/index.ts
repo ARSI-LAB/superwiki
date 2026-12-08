@@ -9,6 +9,7 @@ import {
   writeJson,
   type CodeProject,
 } from '@superwiki/core';
+export { collectorSettings, saveCollectorSettings, type CollectorSettingsInput } from './provider.js';
 export { redact as redactExperienceText } from './privacy.js';
 export {
   localDraftPreview,

@@ -351,3 +351,49 @@ test('相同记录和心跳不会触发提取，下一轮相同措辞仍是有�
   assert.notEqual(next.version, first.version);
   assert.equal(next.text.match(/再检查一次/g).length, 2);
 });
+
+test('Codex 登录模式传递指定的模型，登录失效时不转用环境中的第三方服务', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'collector-account-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fake = path.join(root, 'codex.cjs');
+  await writeFile(
+    fake,
+    `
+    const fs=require('node:fs'), path=require('node:path');
+    if(process.argv[2]==='login'){
+      console.error(fs.existsSync(path.join(__dirname,'logged-out'))?'Not logged in':'Logged in using ChatGPT');
+    }else{
+      const args=process.argv.slice(2);
+      if(args[args.indexOf('-m')+1]!=='account-model' || process.env.SUPERWIKI_COLLECTOR_API_KEY || process.env.OPENAI_API_KEY) process.exit(4);
+      fs.writeFileSync(args[args.indexOf('--output-last-message')+1], JSON.stringify({rollout_summary:'demo',rollout_slug:'demo'}));
+    }
+  `,
+  );
+  const runner = path.join(root, 'run.mjs');
+  await writeFile(
+    runner,
+    `
+    import {saveCollectorSettings,collectorSettings} from '${new URL('../../packages/collector/dist/index.js', import.meta.url)}';
+    import {extract} from '${new URL('../../packages/collector/dist/model.js', import.meta.url)}';
+    await saveCollectorSettings({mode:'codex',model:'account-model'});
+    const settings=await collectorSettings();
+    if(settings.mode!=='codex' || !settings.hasKey || settings.apiModel!=='api-model') throw Error('切换模式后应保留已有第三方配置');
+    console.log(JSON.stringify(await extract({meta:{threadId:'demo',cwd:'test',branch:'test'}},'test')));
+  `,
+  );
+  const env = {
+    ...process.env,
+    SUPERWIKI_MEMBER_HOME: root,
+    SUPERWIKI_COLLECTOR_CODEX_BIN: fake,
+    SUPERWIKI_COLLECTOR_BASE_URL: 'http://127.0.0.1:1/',
+    SUPERWIKI_COLLECTOR_MODEL: 'api-model',
+    SUPERWIKI_COLLECTOR_API_KEY: 'unused-demo-key',
+    OPENAI_API_KEY: 'unused-openai-key',
+  };
+  assert.deepEqual(JSON.parse((await exec(process.execPath, [runner], { env })).stdout), {
+    summary: 'demo',
+    slug: 'demo',
+  });
+  await writeFile(path.join(root, 'logged-out'), '');
+  await assert.rejects(exec(process.execPath, [runner], { env }), /codex login/);
+});

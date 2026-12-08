@@ -25,4 +25,4 @@ Windows PowerShell 5.1: read this file with `Get-Content -Raw -Encoding UTF8 .ag
 
 遇到团队知识确实未解决的问题时，可在本地起草团队提问，按需要补充背景或参考资料，用 `superwiki question list` 和 `superwiki question show <编号>` 查阅已有讨论。新问题存为含标题 `title` 和自由格式正文 `body` 的 JSON 文件，成员要求提交时用 `superwiki question create <文件>` 提交到绑定仓库。成员明确交代查收待办时，查询当前项目带 needs-human 的开放 Issue 和 PR；Issue 看负责人，PR 要求修改时看作者、请求审阅时看指定审阅人，其余看负责人。打开原讨论确认具体动作，成员完成后说明结果并移除标签。
 
-当成员提供 Codex 会话文件并要求提炼经验时，在任意目录执行 `superwiki collect "<会话路径>"`。命令从会话的工作目录和 Git 仓库确定项目绑定，固定返回 JSON。GitHub 成员 fork 只配置 `origin` 即可。采集沿用团队 Wiki 的项目归属，并记录会话实际使用的仓库。单文件结果用 `draftPath` 预览，多文件改动用 `changeSets` 中的变更组 ID 预览。空结果表示本次没有可保留的经验。命令所用的 Responses 服务通过 `SUPERWIKI_COLLECTOR_BASE_URL`、`SUPERWIKI_COLLECTOR_MODEL` 和 `SUPERWIKI_COLLECTOR_API_KEY` 配置。
+当成员提供 Codex 会话文件并要求提炼经验时，在任意目录执行 `superwiki collect "<会话路径>"`。命令从会话的工作目录和 Git 仓库确定项目绑定，固定返回 JSON。GitHub 成员 fork 只配置 `origin` 即可。采集沿用团队 Wiki 的项目归属，并记录会话实际使用的仓库。单文件结果用 `draftPath` 预览，多文件改动用 `changeSets` 中的变更组 ID 预览。空结果表示本次没有可保留的经验。默认复用本机 Codex 的 ChatGPT 登录账号。桌面「项目设置 → 个人经验模型」可选择 Codex 模型或第三方 Responses 服务。未保存桌面设置时，第三方服务也可通过 `SUPERWIKI_COLLECTOR_BASE_URL`、`SUPERWIKI_COLLECTOR_MODEL` 和 `SUPERWIKI_COLLECTOR_API_KEY` 配置。

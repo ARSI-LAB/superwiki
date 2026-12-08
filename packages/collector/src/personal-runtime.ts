@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { codexCommand } from '@superwiki/core';
 
 const exec = promisify(execFile);
-export async function personalRuntime(directory: string, signal?: AbortSignal) {
+export async function personalRuntime(directory: string, signal?: AbortSignal, nativeOnly = false) {
   // An explicit installation can point to the executable or the official npm launcher.
   const installed = process.env.SUPERWIKI_COLLECTOR_CODEX_BIN;
   if (installed && !isAbsolute(installed)) throw Error('Collector 的 Codex CLI 路径必须是绝对路径。');
@@ -19,7 +19,8 @@ export async function personalRuntime(directory: string, signal?: AbortSignal) {
     wsl: false,
     readable: [] as string[],
   });
-  if ((process.platform !== 'win32' && process.platform !== 'linux') || installed) return native();
+  if (nativeOnly || (process.platform !== 'win32' && process.platform !== 'linux') || installed)
+    return native();
   // Current Windows token sandboxes require host-root read access. Prefer Linux's split read/write profile.
   const distribution = process.env.SUPERWIKI_COLLECTOR_WSL_DISTRO;
   const flags = [
@@ -60,4 +61,41 @@ export async function personalRuntime(directory: string, signal?: AbortSignal) {
     if (distribution) throw Error('指定的 WSL 发行版中缺少可用的 Linux 版 Codex CLI。', { cause: error });
     return native();
   }
+}
+
+export function agentEnvironment(file: string, account: boolean) {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of [
+    'PATH',
+    'SystemRoot',
+    'WINDIR',
+    'SystemDrive',
+    'ComSpec',
+    'PATHEXT',
+    'TEMP',
+    'TMP',
+    'HOME',
+    'USERPROFILE',
+    'LOCALAPPDATA',
+    'APPDATA',
+    'LANG',
+  ])
+    if (process.env[name]) env[name] = process.env[name];
+  if (file === process.execPath && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
+  if (account) {
+    for (const name of [
+      'CODEX_HOME',
+      'HTTPS_PROXY',
+      'HTTP_PROXY',
+      'ALL_PROXY',
+      'NO_PROXY',
+      'SSL_CERT_FILE',
+      'NODE_EXTRA_CA_CERTS',
+      'XDG_RUNTIME_DIR',
+      'DBUS_SESSION_BUS_ADDRESS',
+      'XDG_CONFIG_HOME',
+    ])
+      if (process.env[name]) env[name] = process.env[name];
+  }
+  return env;
 }

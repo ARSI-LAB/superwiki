@@ -329,3 +329,61 @@ test('争议从待分享进入 Issue，刷新后可从我的分享打开；团�
     reportLink,
   ]);
 });
+
+test('模型设置在桌面和 CLI 共用，切换服务时不会沿用其他地址的密钥', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const service = await collectorService(t);
+  const settings = service.env;
+  // The CLI receives the saved provider from the UI, not provider environment overrides.
+  for (const name of [
+    'SUPERWIKI_COLLECTOR_BASE_URL',
+    'SUPERWIKI_COLLECTOR_MODEL',
+    'SUPERWIKI_COLLECTOR_API_KEY',
+  ])
+    delete f.env[name];
+  f.env.SUPERWIKI_COLLECTOR_CODEX_BIN = settings.SUPERWIKI_COLLECTOR_CODEX_BIN;
+  const { app, page } = await f.openProfile(f.data);
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const section = page.getByRole('region', { name: '个人经验模型' });
+  const account = section.getByRole('radio', { name: '使用已登录的 Codex 账号' });
+  const third = section.getByRole('radio', { name: '第三方模型 API' });
+  const save = section.getByRole('button', { name: '保存模型设置' });
+  await account.waitFor();
+  assert.equal(await account.isChecked(), true);
+  await third.check();
+  await section.getByLabel('Responses 服务地址').fill(settings.SUPERWIKI_COLLECTOR_BASE_URL);
+  await section.getByLabel('模型名称').fill(settings.SUPERWIKI_COLLECTOR_MODEL);
+  await section.getByLabel('API Key', { exact: true }).fill(settings.SUPERWIKI_COLLECTOR_API_KEY);
+  await save.click();
+  await section.getByText(/已保存/).waitFor();
+  assert.equal(await section.getByLabel('API Key', { exact: true }).inputValue(), '');
+  const readSettings = () => page.evaluate(() => window.superwiki.collectorSettings());
+  assert.equal((await readSettings()).hasKey, true);
+  assert.ok(!JSON.stringify(await readSettings()).includes(settings.SUPERWIKI_COLLECTOR_API_KEY));
+  const file = await rollout(join(f.temp, 'settings-test.jsonl'), f.project);
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url)), 'collect', file],
+    { cwd: f.project, env: f.env },
+  );
+  assert.equal(service.requests.length, 1);
+  assert.ok(JSON.parse(stdout).changeSets.length);
+  assert.equal(service.managerRequests.length, 1);
+  await section.getByLabel('Responses 服务地址').fill('https://other.example/v1');
+  await save.click();
+  await section.getByText(/更换服务地址/).waitFor();
+  assert.equal((await readSettings()).baseUrl, settings.SUPERWIKI_COLLECTOR_BASE_URL);
+  await account.check();
+  await section.getByLabel('Codex 模型（可选）').fill('account-model');
+  await save.click();
+  await section.getByText(/已保存/).waitFor();
+  await app.close();
+  const reopened = await f.openProfile(f.data);
+  await reopened.page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const restored = reopened.page.getByRole('region', { name: '个人经验模型' });
+  const mode = restored.getByRole('radio', { name: '使用已登录的 Codex 账号' });
+  await mode.waitFor();
+  assert.equal(await mode.isChecked(), true);
+  assert.equal(await restored.getByLabel('Codex 模型（可选）').inputValue(), 'account-model');
+});
