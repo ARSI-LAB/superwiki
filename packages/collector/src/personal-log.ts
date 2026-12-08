@@ -16,7 +16,7 @@ function slashPath(path: string) {
     .replace(/^\/\/\?\/(?=[a-z]:\/)/i, '');
 }
 
-export function managerLog(workspace: string, runtimeWorkspace: string, key: string) {
+export function managerLog(workspace: string, runtimeWorkspace: string, key?: string) {
   // WSL reports its own absolute path in both shell commands and patch events.
   const roots = [...new Set([workspace, runtimeWorkspace].map(slashPath))];
   const prefixes = roots.map((root) =>
@@ -48,6 +48,7 @@ export function managerLog(workspace: string, runtimeWorkspace: string, key: str
     return masked;
   }
 
+  const maskKey = (value: string) => (key ? value.replaceAll(key, masked) : value);
   function sanitizePaths(value: string) {
     // Resolve or hide a whole path before user names, keys or other substrings can split it.
     const paths = value.replace(pattern, (_match, doubleQuoted, singleQuoted, bare) => {
@@ -56,12 +57,12 @@ export function managerLog(workspace: string, runtimeWorkspace: string, key: str
       const relative = relativePath(!quote && path.startsWith('/') ? path.replace(/\\([ \t])/g, '$1') : path);
       return quote ? quote + relative + quote : relative.replace(/[ \t]/g, '\\$&');
     });
-    return paths.replaceAll(key, masked);
+    return maskKey(paths);
   }
 
   function file({ kind = 'change', path }: { kind?: string; path: string }) {
     const action = ['add', 'update', 'delete'].includes(kind) ? kind : 'change';
-    return action + ' ' + redact(relativePath(path).replaceAll(key, masked));
+    return action + ' ' + redact(maskKey(relativePath(path)));
   }
   return {
     text: (value: string) => redact(sanitizePaths(value)),

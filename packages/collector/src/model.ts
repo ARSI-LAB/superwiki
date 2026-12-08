@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { assetsRoot } from '@superwiki/core';
+import { collectorProvider } from './provider.js';
+import { accountExtract } from './account.js';
 import { redact } from './privacy.js';
 import { record, type SessionFile, type RecordValue } from './sessions.js';
 
@@ -91,7 +93,12 @@ export async function requestStructured(
   format: RecordValue,
   signal?: AbortSignal,
 ) {
-  const { url, model, key } = collectorProvider();
+  const provider = await collectorProvider();
+  if (provider.mode === 'codex') {
+    const text = input.map((message) => message.content[0]!.text).join('');
+    return record(await accountExtract(instructions, text, format, provider.model, signal));
+  }
+  const { url, model, key } = provider;
   url.pathname = url.pathname.replace(/\/+$/, '') + '/responses';
   const body = {
     model,
@@ -124,30 +131,6 @@ export async function requestStructured(
   } catch (cause) {
     throw Error('模型响应无效或不完整，请重试。', { cause });
   }
-}
-
-export function collectorProvider() {
-  const endpoint = process.env.SUPERWIKI_COLLECTOR_BASE_URL,
-    model = process.env.SUPERWIKI_COLLECTOR_MODEL,
-    key = process.env.SUPERWIKI_COLLECTOR_API_KEY;
-  if (!endpoint || !model || !key)
-    throw Error(
-      '请设置 SUPERWIKI_COLLECTOR_BASE_URL、SUPERWIKI_COLLECTOR_MODEL 和 SUPERWIKI_COLLECTOR_API_KEY。',
-    );
-  const url = URL.parse(endpoint);
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    !(
-      url.protocol === 'https:' ||
-      (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-    )
-  )
-    throw Error('模型服务地址需要 HTTPS（本机测试允许 HTTP）。');
-  return { url, model, key };
 }
 
 export async function extract(

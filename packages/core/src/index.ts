@@ -111,3 +111,4 @@ export {
 } from './wiki-editor.js';
 export { shareProfile } from './member-profile.js';
 export { codexCommand } from './codex-command.js';
+export { openAgentTools, tool, type AgentTools } from './agent-tools.js';

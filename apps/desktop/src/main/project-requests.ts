@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as core from '@superwiki/core';
+import { collectorSettings, saveCollectorSettings } from '@superwiki/collector';
 import { configureMember, memberStatus } from '@superwiki/curator';
 import type { DesktopHandlers, ProjectSelection } from '../shared.js';
 import { ensureGitPath } from './environment.js';
@@ -56,6 +57,8 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       return home;
     },
     login: core.currentLogin,
+    collectorSettings,
+    saveCollectorSettings,
     create: async (owner, name, visibility) => {
       if (
         ![owner, name].every((v) => typeof v === 'string' && /^[a-z\d][a-z\d._-]*$/i.test(v)) ||

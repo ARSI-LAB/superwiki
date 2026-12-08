@@ -2,14 +2,22 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assetsRoot } from '@superwiki/core';
-import { personalRuntime } from './personal-runtime.js';
-import { collectorProvider } from './model.js';
+import { personalRuntime, agentEnvironment } from './personal-runtime.js';
+import { collectorProvider } from './provider.js';
+import { accountOptions, checkAccount } from './account.js';
+import { windowsInboxTools } from './windows-inbox-tools.js';
 import { managerLog } from './personal-log.js';
 
 export async function editInbox(workspace: string, signal?: AbortSignal) {
-  const runtime = await personalRuntime(workspace, signal);
+  const provider = await collectorProvider();
+  const runtime = await personalRuntime(
+    workspace,
+    signal,
+    provider.mode === 'codex' && process.platform === 'win32',
+  );
   const { file, prefix } = runtime;
-  const { url, model, key } = collectorProvider();
+  const { model } = provider;
+  const key = provider.key;
   const log = managerLog(workspace, runtime.workspace, key);
   const prompt = await readFile(join(assetsRoot(), 'collector', 'personal-experience-manager.md'), 'utf8');
   const quote = JSON.stringify;
@@ -28,11 +36,15 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
     'default_permissions="personal"',
     'permissions.personal.filesystem={' + filesystem + '}',
     'permissions.personal.network.enabled=false',
-    'model_provider="collector"',
-    'model_providers.collector.name="SuperWiki Collector"',
-    'model_providers.collector.base_url=' + quote(url.href.replace(/\/$/, '')),
-    'model_providers.collector.env_key="SUPERWIKI_COLLECTOR_API_KEY"',
-    'model_providers.collector.wire_api="responses"',
+    ...(provider.mode === 'api'
+      ? [
+          'model_provider="collector"',
+          'model_providers.collector.name="SuperWiki Collector"',
+          'model_providers.collector.base_url=' + quote(provider.url.href.replace(/\/$/, '')),
+          'model_providers.collector.env_key="SUPERWIKI_COLLECTOR_API_KEY"',
+          'model_providers.collector.wire_api="responses"',
+        ]
+      : []),
     'model_reasoning_effort="low"',
     'shell_environment_policy.inherit="core"',
     'shell_environment_policy.exclude=["*KEY*","*TOKEN*","*SECRET*","*CREDENTIAL*"]',
@@ -57,31 +69,34 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
     '--json',
     '-C',
     runtime.workspace,
-    '-m',
-    model,
+    ...(provider.mode === 'codex' ? accountOptions : []),
+    ...(model ? ['-m', model] : []),
     ...options.flatMap((o) => ['-c', o]),
     '-',
   ];
-  const env: NodeJS.ProcessEnv = {};
-  for (const name of [
-    'PATH',
-    'SystemRoot',
-    'WINDIR',
-    'SystemDrive',
-    'ComSpec',
-    'PATHEXT',
-    'TEMP',
-    'TMP',
-    'HOME',
-    'USERPROFILE',
-    'LOCALAPPDATA',
-    'APPDATA',
-    'LANG',
-  ])
-    if (process.env[name]) env[name] = process.env[name];
-  if (file === process.execPath && prefix.length && process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
-  env.SUPERWIKI_COLLECTOR_API_KEY = key;
+  const env = agentEnvironment(file, provider.mode === 'codex');
+  if (provider.mode === 'codex') await checkAccount(runtime, env, signal);
+  else env.SUPERWIKI_COLLECTOR_API_KEY = provider.key;
   if (runtime.wsl) env.WSLENV = 'SUPERWIKI_COLLECTOR_API_KEY/u';
+  const operations: string[] = [];
+  const endpoint =
+    process.platform === 'win32' && provider.mode === 'codex'
+      ? await windowsInboxTools(workspace, operations)
+      : undefined;
+  if (endpoint) {
+    args.splice(
+      -1,
+      0,
+      '--disable',
+      'shell_tool',
+      '--disable',
+      'hooks',
+      '--disable',
+      'plugins',
+      ...endpoint.args,
+    );
+    Object.assign(env, endpoint.env);
+  }
   const stdout = await new Promise<string>((resolve, reject) => {
     const proc = execFile(
       file,
@@ -111,9 +126,12 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
       },
     );
     proc.stdin?.on('error', () => {});
-    proc.stdin?.end(prompt);
-  });
-  const operations: string[] = [];
+    proc.stdin?.end(
+      endpoint
+        ? prompt + '\n本轮请用 SuperWiki 文件工具读取、查找和编辑工作区。移动文档时先写新文件再删除旧文件。'
+        : prompt,
+    );
+  }).finally(() => endpoint?.close());
   let summary = '',
     completed = false;
   let lastFailure = '';

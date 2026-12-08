@@ -2,6 +2,7 @@ import { desktopPrompt } from '@superwiki/core/onboarding';
 import { useEffect, useRef, useState } from 'react';
 import { useLoaderData, useNavigate } from 'react-router-dom';
 import { ProjectSkill } from './ProjectSkill';
+import { CollectorModelSettings } from './CollectorModelSettings';
 import { DesktopUpdater } from './DesktopUpdater';
 import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { Icon } from './Icon';
@@ -187,6 +188,7 @@ export function Settings() {
         <h2>项目 Skill</h2>
         <ProjectSkill key={project.dir} />
       </section>
+      <CollectorModelSettings />
       <div className="local-settings">
         <EnvironmentDiagnostics />
         <DesktopUpdater />
