@@ -118,7 +118,9 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
                 </>
               }
             >
-              <p>{unavailable.dir}</p>
+              <div className="settings-removal-target">
+                <code>{unavailable.dir}</code>
+              </div>
               <p>保留本地绑定和草稿。可访问的项目会关闭个人自动化。</p>
             </Modal>
           )}

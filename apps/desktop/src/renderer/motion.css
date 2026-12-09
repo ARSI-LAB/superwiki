@@ -6,7 +6,6 @@
     .workflow-icon,
     .row-action,
     .ide-row,
-    .tree-row,
     .list-button,
     .choice,
     .filters button,
@@ -83,7 +82,6 @@
   .form-page,
   .access-page,
   .environment-diagnostics dl,
-  .assistant-reply,
   #notice:not([hidden]) {
     animation: content-arrive 150ms var(--motion-ease);
   }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLoaderData, useLocation, useNavigate, useNavigation } from 'react-router-dom';
-import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
+import type { DesktopUpdateStatus, SessionDraftSource, ShareStatus, Workspace } from '../shared';
 import { DesktopUpdater } from './DesktopUpdater';
 import type { SummaryTask } from './workbench';
 import { api, errorText, labels, type ProjectView } from './model';
@@ -90,18 +90,23 @@ function WorkbenchShell({ home }: { home: Workspace }) {
   const [working, setWorking] = useState(false);
   const [closing, setClosing] = useState(false);
   const locked = useRef(false);
-  const reader = useRef({ article: '', expanded: new Map<string, boolean>() });
+  const reader = useRef({
+    article: '',
+    collapsed: new Set<string>(),
+    visible: true,
+    width: Math.max(170, Math.min(245, window.innerWidth * 0.18)),
+  });
   const save = useRef<(() => Promise<void>) | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [summary, setSummary] = useState<SummaryTask | null>(null);
   const summaryRunning = useRef(false);
-  async function summarize(id: string) {
+  async function summarize(source: SessionDraftSource) {
     if (summaryRunning.current) return;
     summaryRunning.current = true;
     setSummary({ pending: true, message: '正在总结会话…', targets: [] });
     try {
-      const r = await api.summarizeSession(id);
+      const r = await api.summarizeSession(source);
       const targets = [
         ...r.conflicts.map((c) => ({ file: c.id, label: '处理冲突：' + c.question })),
         ...r.changeSets.map((c) => ({
@@ -164,11 +169,11 @@ function WorkbenchShell({ home }: { home: Workspace }) {
       }),
     [],
   );
-  const [tasks, setTasks] = useState({ count: 0, stale: false });
+  const [tasks, setTasks] = useState({ count: 0, team: 0, stale: false });
   useEffect(() => {
     if (!home.project?.dir) return;
-    const unsubscribe = api.onPersonalActivity(({ items, stale }) => {
-      setTasks({ count: items.filter((item) => item.myAction).length, stale });
+    const unsubscribe = api.onPersonalActivity(({ items, teamTasks, stale }) => {
+      setTasks({ team: teamTasks?.length ?? 0, count: items.filter((item) => item.myAction).length, stale });
     });
     void api.refreshActivity('personal').catch(() => {});
     return unsubscribe;
@@ -238,11 +243,13 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         onClick={() => go('/' + view)}
         aria-current={selected ? 'page' : undefined}
         aria-description={
-          view === 'tasks' && count
-            ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理'
-            : view === 'tasks' && tasks.stale
-              ? '待办状态暂未更新'
-              : status
+          view === 'teamTasks' && count
+            ? (tasks.stale ? '上次查询有' : '有') + count + ' 项待认领'
+            : view === 'tasks' && count
+              ? (tasks.stale ? '上次查询有' : '有') + count + ' 项需要你处理'
+              : view === 'tasks' && tasks.stale
+                ? '待办状态暂未更新'
+                : status
         }
       >
         <Icon name={icon} />
@@ -330,7 +337,7 @@ function WorkbenchShell({ home }: { home: Workspace }) {
                 <div className="nav-label" aria-hidden="true">
                   团队维护
                 </div>
-                {entry('reviews', 'reviews')}
+                {entry('teamTasks', 'reviews', tasks.team)}
                 {entry('curator', 'git')}
               </nav>
             </div>

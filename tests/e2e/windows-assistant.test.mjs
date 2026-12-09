@@ -49,12 +49,12 @@ test(
       await error.locator('summary').click({ timeout: 15000 });
       assert.match(await error.innerText(), /503/);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
-      await review.getByText(/已准备 1 份经验草稿/).waitFor();
+      await review.getByText(/已整理 1 份经验草稿/).waitFor();
       assert.equal(model.requests.length, 2);
       await button('查看待分享草稿').click();
       await button('预览分享').click();
       assert.match(
-        await page.getByRole('dialog').getByRole('region', { name: 'PR 文件差异' }).innerText(),
+        await page.getByRole('dialog').getByRole('region', { name: '草稿内容' }).innerText(),
         /恢复前先核对检查点[\s\S]*fixture-thread/,
       );
       await button('继续编辑').click();

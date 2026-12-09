@@ -212,6 +212,30 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       { id: 'reader-note', title: '接入时的本地笔记', file: draft },
     ]);
   });
+  await t.test('接入和改绑需要知识库写权限', async () => {
+    const client = path.join(work, 'write-access');
+    await git(work, 'init', '-q', client);
+    const host = await readFile(env.GH_STATE, 'utf8');
+    const setRole = (viewerPermission) =>
+      writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(host), viewerPermission }));
+    const join = (repo) => call(client, 'project', 'join', repo, '--project-id', 'storefront');
+    const config = path.join(client, '.superwiki/config.json');
+    try {
+      for (const role of ['READ', 'TRIAGE', 'MODERATE']) {
+        await setRole(role);
+        await assert.rejects(join(repo), /连接知识库需要 GitHub 仓库的 Write 权限/);
+        await assert.rejects(access(config), { code: 'ENOENT' });
+      }
+      await setRole('WRITE');
+      assert.equal((await join(repo)).memberLogin, 'demo');
+      const before = await readFile(config, 'utf8');
+      await setRole('READ');
+      await assert.rejects(join('example/other-wiki'), /连接知识库需要 GitHub 仓库的 Write 权限/);
+      assert.equal(await readFile(config, 'utf8'), before);
+    } finally {
+      await writeFile(env.GH_STATE, host);
+    }
+  });
   await t.test('重试接入可保留独立 Skill，补齐缺少的文件并避免把自定义内容标记成分发版本', async () => {
     const client = path.join(work, 'custom-skill');
     await git(work, 'init', '-q', client);
@@ -418,6 +442,64 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     aJoin.memberDir,
     path.join(a, '.superwiki/projects/example/team-wiki/storefront/members/demo'),
   );
+  await t.test('统一待办支持认领、转交、多人完成、退回和项目隔离', async () => {
+    const before = await readFile(env.GH_STATE, 'utf8');
+    const state = JSON.parse(before);
+    const item = {
+      number: 901,
+      title: '需验证',
+      state: 'OPEN',
+      url: 'https://github.com/' + repo + '/issues/901',
+      assignees: [],
+      labels: [{ name: 'project:storefront' }, { name: 'needs-human' }, { name: 'other' }],
+      comments: [],
+      author: { login: 'worker' },
+    };
+    state.issues = [
+      item,
+      { ...item, number: 902, labels: [{ name: 'project:other' }, { name: 'needs-human' }] },
+    ];
+    const save = () => writeFile(env.GH_STATE, JSON.stringify(state));
+    const task = (...args) => call(a, 'task', ...args);
+    try {
+      await save();
+      assert.deepEqual(
+        (await task('list')).team.map((i) => i.number),
+        [901],
+      );
+      await assert.rejects(task('claim', '902'), /不属于当前项目/);
+      await task('claim', '901');
+      assert.equal((await task('list')).mine[0].number, 901);
+      await assert.rejects(task('claim', '901'), /认领/);
+      assert.deepEqual((await task('transfer', '901', '--to', 'lin')).owners, ['lin']);
+      item.assignees = [{ login: 'demo' }, { login: 'lin' }];
+      await save();
+      assert.equal((await task('list')).mine[0].transferable, false);
+      await assert.rejects(task('release', '901'), /本人专属/);
+      await assert.rejects(task('transfer', '901', '--to', 'lin'), /本人专属/);
+      await assert.rejects(task('finish', '901'), /原帖回复/);
+      item.comments.push({ author: { login: 'demo' }, body: '本人拒绝分享。' });
+      await save();
+      assert.deepEqual((await task('finish', '901')).owners, ['lin']);
+      item.assignees = [];
+      await save();
+      await task('claim', '901');
+      assert.equal((await task('list')).mine[0].transferable, true);
+      assert.equal((await task('release', '901')).queue, 'team');
+      await task('claim', '901');
+      await assert.rejects(task('finish', '901'), /原帖回复/);
+      const claimed = JSON.parse(await readFile(env.GH_STATE));
+      claimed.issues[0].timeline.push({ event: 'commented', user: { login: 'demo' }, body: '验证完成。' });
+      await writeFile(env.GH_STATE, JSON.stringify(claimed));
+      assert.equal((await task('finish', '901')).queue, 'curator');
+      assert.deepEqual(
+        JSON.parse(await readFile(env.GH_STATE)).issues[0].labels,
+        item.labels.filter((l) => l.name !== 'needs-human'),
+      );
+    } finally {
+      await writeFile(env.GH_STATE, before);
+    }
+  });
   await t.test('团队提问可从创建跟踪到详情', async () => {
     const saved = await readFile(env.GH_STATE, 'utf8');
     try {
@@ -558,6 +640,43 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   await assert.rejects(access(extraLink), { code: 'ENOENT' });
   await rename(bare + '.offline', bare);
   assert.equal((await call(b, 'wiki', 'sync')).stale, false);
+  await t.test('Agent 同步按本地检出记录成功、离线和失败', async () => {
+    const { wikiUsage, binding, local } = await import('../../packages/core/dist/index.js');
+    assert.equal(await wikiUsage(b), 0);
+    await Promise.all(Array.from({ length: 3 }, () => call(b, 'wiki', 'sync', '--from-agent')));
+    assert.equal(await wikiUsage(b), 3);
+    assert.equal(await wikiUsage(a), 0);
+
+    const noSnapshot = path.join(work, 'no-snapshot');
+    await git(work, 'init', '-q', noSnapshot);
+    await mkdir(path.join(noSnapshot, '.superwiki'));
+    await writeFile(path.join(noSnapshot, '.superwiki/config.json'), beforeSwitch);
+    await rename(bare, bare + '.offline');
+    try {
+      assert.equal((await call(b, 'wiki', 'sync', '--from-agent')).stale, true);
+      assert.equal(await wikiUsage(b), 4);
+      await assert.rejects(call(noSnapshot, 'wiki', 'sync', '--from-agent'));
+      assert.equal(await wikiUsage(noSnapshot), 1);
+    } finally {
+      await rename(bare + '.offline', bare);
+    }
+
+    // A checkout that paused recording with the previous implementation resumes automatically.
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(await local(await binding(b), 'state/wiki-usage.sqlite'));
+    try {
+      db.exec(
+        'CREATE TABLE preferences (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL); INSERT INTO preferences VALUES (1, 0)',
+      );
+      const insert = db.prepare("INSERT INTO calls (time, source, result) VALUES (?, ?, 'success')");
+      insert.run(Date.now(), 'assistant');
+      insert.run(Date.now() - 8 * 24 * 60 * 60 * 1000, 'skill');
+    } finally {
+      db.close();
+    }
+    assert.equal((await call(b, 'wiki', 'sync', '--from-agent')).stale, false);
+    assert.equal(await wikiUsage(b), 5);
+  });
   const body =
     '\uFEFF# 重启 {owner}/{repo} 成员任务\n\n## 适用条件\n标准测试目录。\n\n## 验证依据\n检查点连续。\n';
   const draft = path.join(a, '.superwiki/projects/example/team-wiki/storefront/drafts/test-draft.md');

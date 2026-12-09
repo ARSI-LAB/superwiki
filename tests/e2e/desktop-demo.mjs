@@ -192,7 +192,6 @@ export async function exerciseDesktop(action, opts) {
         await dialog.waitFor();
         const saved = await readFile(file, 'utf8');
         assert.equal(saved.replace(/\r\n?/g, '\n'), edited);
-        await dialog.getByText('查看渲染后的正文').click();
         const article = dialog.getByRole('article', { name: '草稿预览' });
         assert.ok(
           await article.evaluate((element, html) => {

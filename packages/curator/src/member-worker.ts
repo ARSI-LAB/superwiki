@@ -5,7 +5,7 @@ import { withProjectSelection, binding, locked, writeJson } from '@superwiki/cor
 import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
 import { collectRecentSessions } from '@superwiki/collector';
-import { sharePending, scanBounties } from './member-tasks.js';
+import { sharePending, scanAssignments } from './member-tasks.js';
 import { dailySlot } from './config.js';
 import { launchMemberWorker } from './member-process.js';
 import {
@@ -106,7 +106,9 @@ async function runOwnedMember(
     if (!once && task === 'scan') {
       bountyLease = await acquire(p.bountyLock);
       if (!bountyLease)
-        throw Error('本机已有另一个检出在自动跟进分派给你的团队提问。请先关闭另一检出的「自动跟进提问」。');
+        throw Error(
+          '本机已有另一个检出在自动跟进分派给你的 Issue 和 PR。请先关闭另一检出的「自动跟进分派给我的事项」。',
+        );
     }
     await writeJson(worker.ready, lease.token);
     while (!controller.signal.aborted) {
@@ -133,15 +135,20 @@ async function runOwnedMember(
                 .filter((s) => s.status === 'created' || s.status === 'updated')
                 .flatMap((s) => s.changeSets.flatMap((change) => change.files)),
             ).size;
-            progress.result = count
-              ? '已准备 ' + count + ' 份经验草稿'
-              : sessions.some((s) => s.status === 'empty')
-                ? '没有新的可分享经验'
-                : '会话资料无变化，已跳过整理';
+            const result = count ? `已整理 ${count} 份经验草稿` : '没有新的经验草稿';
             const sharing = await sharePending(p, controller.signal, report);
-            if (sharing) progress.result += ' · ' + sharing.message;
+            const pendingDrafts = sharing?.pendingDrafts ?? [];
+            const summary =
+              [
+                result,
+                sharing?.shared ? `已提交 ${sharing.shared} 份供团队审阅` : '',
+                pendingDrafts.length ? `${pendingDrafts.length} 份草稿留在本机，待核对` : '',
+              ]
+                .filter(Boolean)
+                .join('。') + '。';
+            progress.reviewResult = { summary, pendingDrafts };
             if (run) {
-              run.message = progress.result;
+              run.message = summary;
               if (sharing?.failed) run.status = 'partial';
             }
             progress.lastRun = now.toISOString();
@@ -156,11 +163,11 @@ async function runOwnedMember(
           const dailyDue =
             slot && slot >= (config.bountyEnabledAt ?? config.enabledAt) && slot > (progress.lastScan ?? '');
           if (manual || ((fullScan || dailyDue || polling) && now.getTime() >= retryAt)) {
-            await begin(manual, now, '正在检查分派给我的团队提问');
+            await begin(manual, now, '正在检查分派给我的 Issue 和 PR');
             await rm(requestFile, { force: true });
             await verifyBinding();
-            const checked = await scanBounties(p, controller.signal, report);
-            if (run) run.message = checked ? '已检查 ' + checked + ' 个团队提问' : '没有分派给我的团队提问';
+            const checked = await scanAssignments(p, controller.signal, report);
+            if (run) run.message = checked ? '已检查 ' + checked + ' 项分派' : '没有分派给我的 Issue 和 PR';
             progress.lastScan = now.toISOString();
             progress.error = undefined;
             fullScan = false;

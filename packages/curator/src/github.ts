@@ -1,4 +1,15 @@
-import { ensureHumanLabel, hasLabel, github, currentLogin, validWikiSegment } from '@superwiki/core';
+import {
+  handoffWork,
+  type WorkTarget,
+  type PullReviews,
+  type WorkSnapshot,
+  hasLabel,
+  projectIssue,
+  readConflictBody,
+  github,
+  currentLogin,
+  validWikiSegment,
+} from '@superwiki/core';
 import type { AssignmentEvent } from './state.js';
 
 export interface Comment {
@@ -27,8 +38,6 @@ export interface Pull extends Issue {
   base: { sha: string; ref: string; repo: { full_name: string } };
   merged: boolean;
   merge_commit_sha: string | null;
-  requested_reviewers?: unknown[];
-  requested_teams?: unknown[];
   draft: boolean;
   mergeable_state?: string;
 }
@@ -45,12 +54,14 @@ export interface Host {
   meta(): Promise<Meta>;
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
-  label(n: number, label: string): Promise<unknown>;
+  handoff(expected: Issue, target: WorkTarget): Promise<WorkSnapshot>;
   pullPaths(n: number): Promise<string[]>;
 
-  pullReview(
-    n: number,
-  ): Promise<{ reviewDecision?: string; statusCheckRollup?: { status?: string; state?: string }[] }>;
+  pullReview(n: number): Promise<
+    PullReviews & {
+      statusCheckRollup?: { status?: string; state?: string; conclusion?: string }[];
+    }
+  >;
   closeIssue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
@@ -60,8 +71,10 @@ export interface Host {
   comment(n: number, body: string): Promise<Comment>;
   merge(n: number, sha: string, method: string): Promise<{ merged: boolean; sha: string; message: string }>;
 }
-export function isBounty(issue: Issue, projectId: string) {
-  return !issue.pull_request && hasLabel(issue, 'bounty') && hasLabel(issue, 'project:' + projectId);
+export function isProjectQuestion(issue: Issue, projectId: string) {
+  return (
+    !issue.pull_request && projectIssue(issue, projectId) && !readConflictBody(projectId, issue.body ?? '')
+  );
 }
 export function memberPull(p: Pull, repo: string) {
   return (
@@ -73,15 +86,7 @@ export function memberPull(p: Pull, repo: string) {
     p.base.repo.full_name.toLowerCase() === repo.toLowerCase()
   );
 }
-export async function maintainsWiki(repo: string, login: string) {
-  const permission = JSON.parse(
-    await github(repo, [
-      'api',
-      'repos/' + repo + '/collaborators/' + encodeURIComponent(login) + '/permission',
-    ]),
-  );
-  return ['maintain', 'admin'].includes(permission.role_name) || permission.permission === 'admin';
-}
+export { maintainsWiki } from '@superwiki/core';
 export function makeHost(repo: string, projectId: string): Host {
   const endpoint = 'repos/' + repo;
   async function get<T>(suffix: string): Promise<T> {
@@ -99,8 +104,8 @@ export function makeHost(repo: string, projectId: string): Host {
     );
   }
   async function bounties(state: string) {
-    return (await list<Issue>('/issues?per_page=100&labels=bounty&state=' + state)).filter((i) =>
-      isBounty(i, projectId),
+    return (await list<Issue>('/issues?per_page=100&labels=bounty&state=' + state)).filter(
+      (i) => hasLabel(i, 'bounty') && isProjectQuestion(i, projectId),
     );
   }
   return {
@@ -110,10 +115,7 @@ export function makeHost(repo: string, projectId: string): Host {
     issue: (n) => get<Issue>('/issues/' + n),
     closeIssue: (n) => mutate<Issue>('PATCH', '/issues/' + n, { state: 'closed', state_reason: 'completed' }),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
-    label: async (n, label) => {
-      await ensureHumanLabel(repo);
-      return mutate('POST', '/issues/' + n + '/labels', { labels: [label] });
-    },
+    handoff: (expected, target) => handoffWork(repo, expected, target),
     pullPaths: async (n) =>
       (
         await list<{ filename: string; previous_filename?: string }>('/pulls/' + n + '/files?per_page=100')
@@ -122,7 +124,9 @@ export function makeHost(repo: string, projectId: string): Host {
       ),
 
     pullReview: async (n) =>
-      JSON.parse(await github(repo, ['pr', 'view', String(n), '--json', 'reviewDecision,statusCheckRollup'])),
+      JSON.parse(
+        await github(repo, ['pr', 'view', String(n), '--json', 'reviewDecision,statusCheckRollup,reviews']),
+      ),
     assignmentEvents: async (n) => {
       const events = await list<{
         id: number;
@@ -137,7 +141,12 @@ export function makeHost(repo: string, projectId: string): Host {
       }
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
-    openBounties: () => bounties('open'),
+    openBounties: async () =>
+      (
+        await list<Issue>(
+          '/issues?per_page=100&labels=project:' + encodeURIComponent(projectId) + '&state=open',
+        )
+      ).filter((i) => isProjectQuestion(i, projectId)),
     teamIssues: () => bounties('all'),
     openSubmissions: () => list<Pull>('/pulls?state=open&per_page=100'),
     comment: (n, body) => mutate<Comment>('POST', '/issues/' + n + '/comments', { body }),

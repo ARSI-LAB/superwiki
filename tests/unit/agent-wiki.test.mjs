@@ -1,13 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { wikiTools } from '../../packages/curator/dist/project-tools.js';
 
-test('Agent 可以翻页搜索、改变用词并补读任意固定版本页面', async () => {
+test('Agent 可以翻页搜索、改变用词并补读任意固定版本页面', async (t) => {
+  const projectDir = await mkdtemp(join(tmpdir(), 'superwiki-agent-wiki-'));
+  t.after(() => rm(projectDir, { recursive: true, force: true }));
   const doc = (path, body) => ({ path, title: path, body });
   const entries = Array.from({ length: 62 }, (_, i) => doc(i + '.md', '发布经验'));
   entries.push(doc('recovery.md', '撤回发布。' + '甲'.repeat(16000) + '上线前排空队列。'));
   const checked = new Map();
   const tools = wikiTools(
+    { projectDir, repo: 'demo/wiki', projectId: 'storefront' },
     async () => ({
       snapshot: { repo: 'demo/wiki', projectId: 'storefront', commit: 'a'.repeat(40), stale: false },
       entries,

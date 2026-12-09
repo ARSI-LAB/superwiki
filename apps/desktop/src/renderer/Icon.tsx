@@ -11,6 +11,7 @@ const paths: Record<string, string[]> = {
   addFile: ['M5 3h9l4 4v3M14 3v4h4M5 3v18h8m4-9v8m-4-4h8'],
   code: ['m8 7-5 5 5 5m8-10 5 5-5 5'],
   check: ['m4 12 5 5L20 6'],
+  copy: ['M9 9h12v12H9zM15 5V3H3v12h2'],
   alert: ['M12 5v9m0 4v1'],
   panel: ['M3 4h18v16H3zM9 4v16'],
   brand: ['M3 5.5 7 7l4 8 2-5 3 2 5-8M3 11.5l5.5 9 2.5-5m2-5 3.5 7 4.5-8'],

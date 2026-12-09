@@ -29,12 +29,7 @@ async function linkedBounty(number: number) {
 export async function activityLoader({ request }: LoaderFunctionArgs) {
   const { pathname, searchParams } = new URL(request.url);
   const filter = searchParams.get('filter') || 'all';
-  const source: ActivitySource =
-    pathname === '/reviews'
-      ? 'reviews'
-      : pathname === '/bounties' && filter === 'all'
-        ? 'bounties'
-        : 'personal';
+  const source: ActivitySource = pathname === '/bounties' && filter === 'all' ? 'bounties' : 'personal';
   const number = Number(searchParams.get('item'));
   const linkedItem = Number.isSafeInteger(number) && number > 0 ? number : null;
   const [cached, linkedQuestion] = await Promise.all([

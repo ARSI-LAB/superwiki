@@ -13,14 +13,14 @@ export function createActivityFeed(
 ) {
   const { current, activeTeam, checkSession, persist, withSettings } = session;
   const reminders = new Map<string, { message: Notification; attemptedAt: number }>();
-  function teamActivityFile(source: 'bounties' | 'reviews') {
-    if (source !== 'bounties' && source !== 'reviews') throw Error('未知的活动列表。');
+  function teamActivityFile(source: 'bounties') {
+    if (source !== 'bounties') throw Error('未知的活动列表。');
     return path.join(
       dataDir,
       'activity',
       activeTeam().repo.toLowerCase(),
       activeTeam().projectId,
-      source === 'bounties' ? 'bounties-v3.json' : 'reviews-v1.json',
+      'bounties-v4.json',
     );
   }
   async function readActivityCache(source: ActivitySource): Promise<ActivitySnapshot | null> {
@@ -57,12 +57,10 @@ export function createActivityFeed(
     pendingActivity.set(key, result);
     return result;
   }
-  async function refreshTeamActivity(source: 'bounties' | 'reviews'): Promise<ActivitySnapshot> {
+  async function refreshTeamActivity(source: 'bounties'): Promise<ActivitySnapshot> {
     const file = teamActivityFile(source);
     const repo = activeTeam().repo;
-    const list = await (source === 'bounties'
-      ? core.listBounties(current())
-      : core.listReviews(repo, activeTeam().projectId));
+    const list = await core.listBounties(current());
     const activity = { ...list, refreshedAt: new Date().toISOString(), stale: false };
     await core.writeJson(file, { repo, activity }).catch(() => {
       // A failed cache write should not suppress a successful refresh.
@@ -144,7 +142,7 @@ export function createActivityFeed(
         .filter((item) => item.myAction)
         .map((item) => ({
           item,
-          key: prefix + item.number + ':' + item.state + (item.assignmentId ? ':' + item.assignmentId : ''),
+          key: prefix + item.number,
         }));
       app.dock?.setBadge(actions.length ? String(actions.length) : '');
       const activeKeys = new Set(actions.map((action) => action.key));
@@ -156,11 +154,6 @@ export function createActivityFeed(
       }
       const notified = new Set(team.notified);
       for (const key of expired) notified.delete(key);
-      // Consume pre-account assignment receipts when their original task is observed.
-      for (const { item, key } of actions) {
-        if (item.kind === 'bounty' && item.state === 'assigned' && notified.delete(repo + '#' + item.number))
-          notified.add(key);
-      }
       await saveNotified([...notified]);
       if (!Notification.isSupported()) return;
       for (const { item, key } of actions) {

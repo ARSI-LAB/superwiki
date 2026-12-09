@@ -63,7 +63,8 @@ async function snapshot(p: MemberPaths) {
       scanManualAt: scan.manualAt,
       lastReview: review.lastRun,
       nextReview: workers.review ? review.nextRun : undefined,
-      result: review.result,
+      result: review.reviewResult?.summary,
+      pendingDrafts: review.reviewResult?.pendingDrafts,
       lastScan: scan.lastScan,
       nextScan:
         workers.scan && config.bountyMode === 'daily'

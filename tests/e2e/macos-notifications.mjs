@@ -21,6 +21,7 @@ test('macOS 通知中心收到待办，待办完成后撤回', { skip: process.p
     state: 'OPEN',
     headRefName: 'submissions/demo/storefront/item-' + number,
     labels: [{ name: 'project:storefront' }, { name: 'needs-human' }],
+    assignees: [{ login: 'demo' }],
     files: [],
     comments: [],
     reviewDecision: 'CHANGES_REQUESTED',
@@ -56,14 +57,14 @@ test('macOS 通知中心收到待办，待办完成后撤回', { skip: process.p
     assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), '2');
     await refresh();
     assert.deepEqual(await delivered(), records);
-    pulls.first.reviewDecision = 'APPROVED';
+    pulls.first.labels = [];
     await refresh();
     assert.deepEqual(
       await waitForCount(1),
       records.filter((n) => n.title === pulls.second.title),
     );
     assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), '1');
-    pulls.second.reviewDecision = 'APPROVED';
+    pulls.second.labels = [];
     await refresh();
     await waitForCount(0);
     assert.equal(await app.evaluate(({ app }) => app.dock.getBadge()), '');

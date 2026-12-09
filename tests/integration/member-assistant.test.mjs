@@ -75,7 +75,7 @@ test('分钟间隔从开启时间起算，跳过休眠期间错过的重复触�
   assert.equal(reviewSlot(interval, afterSleep), new Date(now.getTime() + 28 * 60_000).toISOString());
 });
 
-test('后台助手整理、分享预览、定时和手动检查、版本检查及确认回复', { timeout: 100_000 }, async (t) => {
+test('后台助手整理、分享预览、定时和手动检查、版本检查及确认回复', { timeout: 150_000 }, async (t) => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'superwiki-assistant-')));
   const project = path.join(temp, 'project');
   const bin = path.join(temp, 'bin');
@@ -142,10 +142,15 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
     const call = ${callAgentTool};
     if(bounty) {
       const {detail}=JSON.parse(prompt.trim().split('\\n').at(-1));
-      if (detail.comments.at(-1)?.body==='已经解决') {}
+      if (prompt.includes('本轮任务是修订本人投稿') && detail.comments.at(-1)?.body!=='请按意见修订') {
+        try { await call('revise_submission',{edits:JSON.stringify([{path:detail.thread.files[0],body:'# 模拟敏感内容'}])}); } catch {}
+      }
+      else if (detail.comments.at(-1)?.body==='请按意见修订') await call('revise_submission',{edits:JSON.stringify([{path:detail.thread.files[0],body:'# 已按意见修订并验证'}])});
+      else if (detail.comments.at(-1)?.body==='已经解决') {}
       else if(detail.comments.at(-1)?.body==='需要现场验证') await call('request_human',{reason:'请在 Windows 现场补充日志。'});
       else if(detail.comments.some(c=>c.body==='请自动回复')) await call('send_reply',{body:'已核实当前版本。'});
-      else await call('prepare_reply',{body:'回放检查通过，请核对版本。'});
+      else if (prompt.includes('本次仅允许使用 prepare_reply')) await call('prepare_reply',{body:'回放检查通过，请核对版本。'});
+      else await call('send_reply',{body:'自动核验回放通过。'});
     }
     else await call('write_draft',{file:'checkpoint',body:'# 恢复检查点\\n临时项目回放检查通过。',version:''});
     writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({summary:'完成'}));`;
@@ -217,15 +222,16 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
     }),
   );
   await call('assistant', 'enable');
-  const caughtUp = await until((s) => s.progress.lastScan && s.replies.length === 1);
+  const caughtUp = await until((s) => s.progress.lastScan && !s.taskBusy.scan);
   await wait(1100);
   assert.equal((await status()).progress.lastScan, caughtUp.progress.lastScan);
   await call('assistant', 'configure', '--bounty-mode', 'poll', '--poll-minutes', '60');
   const polled = await until((s) => !s.taskBusy.scan && s.progress.lastScan > caughtUp.progress.lastScan);
   assert.deepEqual(polled.workers, { review: false, scan: true });
-  const first = polled.replies[0];
+  assert.equal(polled.replies.length, 0);
   assert.equal(polled.progress.scanManualAt, undefined);
-  assert.equal((await store()).issues[0].comments.length, 0);
+  assert.equal((await store()).issues[0].comments.length, 1);
+  assert.match((await store()).issues[0].comments[0].body, /自动核验回放通过/);
   const memory = path.join(env.CODEX_HOME, 'memories_v2');
   await mkdir(memory, { recursive: true });
   await writeFile(path.join(memory, 'memory_summary.md'), '# 本地记忆\n');
@@ -236,7 +242,12 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   const originalReview = await workerToken('review');
   await call('assistant', 'configure', '--bounty-enabled', 'off');
   assert.equal(await workerToken('review'), originalReview);
+  const changed = await store();
+  changed.issues[0].body += ' 补充核对。';
+  await save(changed);
   const manualScan = await scan();
+  const [first] = manualScan.replies;
+  assert.match(first.body, /请核对版本/);
   assert.ok(manualScan.progress.scanManualAt);
   const manualHistory = manualScan.runs.find((run) => run.task === 'scan');
   assert.equal(manualHistory.status, 'completed');
@@ -252,7 +263,11 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   const scanToken = await workerToken('scan');
   await call('assistant', 'configure', '--review-enabled', 'off');
   assert.equal(await workerToken('scan'), scanToken);
+  await call('assistant', 'configure', '--bounty-enabled', 'off', '--review-enabled', 'on');
   const state = await store();
+  assert.equal(state.issues[0].comments.length, 2);
+  assert.match(state.issues[0].comments[1].body, /自动核验回放通过/);
+  assert.doesNotMatch(state.issues[0].comments[1].body, /请核对版本/);
   state.issues[0].comments.push({ author: { login: 'alice' }, body: '补充：请验证当前版本' });
   await save(state);
   const bodyFile = path.join(temp, 'reply.md');
@@ -279,8 +294,13 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   await assert.rejects(call('assistant', 'enable'), /至少一项任务/);
   await call('assistant', 'disable');
   assert.equal((await status()).running, false);
-  assert.equal((await store()).issues[0].comments.length, 2);
-  assert.deepEqual((await readFile(env.CALLS, 'utf8')).trim().split(/\s+/).sort(), ['bounty', 'bounty']);
+  assert.equal((await store()).issues[0].comments.length, 4);
+  assert.deepEqual((await readFile(env.CALLS, 'utf8')).trim().split(/\s+/).sort(), [
+    'bounty',
+    'bounty',
+    'bounty',
+    'bounty',
+  ]);
   const beforeOnce = await status();
   const stored = await store();
   await save({ ...stored, login: 'other-account' });
@@ -353,7 +373,12 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   await call('assistant', 'configure', '--auto-share', 'on');
   assert.equal((await call('draft', 'list')).drafts.length, 3);
   await call('assistant', 'review');
-  await until((s) => !s.taskBusy.review && s.progress.result.includes('held 未通过'), 30_000);
+  const reviewed = await until((s) => !s.taskBusy.review && s.progress.pendingDrafts?.length === 1, 30_000);
+  assert.match(reviewed.progress.result, /已提交 2 份供团队审阅。1 份草稿留在本机，待核对。/);
+  const [pendingDraft] = reviewed.progress.pendingDrafts;
+  assert.equal(path.basename(pendingDraft.file), 'held.md');
+  assert.equal(pendingDraft.title, '模拟敏感内容');
+  assert.equal(pendingDraft.reason, '未通过敏感信息检查，请先核对内容');
   assert.equal(
     JSON.parse(await readFile(workerProgress, 'utf8')).autoScanStartedAt,
     autoProgress.autoScanStartedAt,
@@ -367,7 +392,7 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   await call('assistant', 'configure', '--sensitive-check', 'off');
   await call('assistant', 'review');
-  await until((s) => !s.taskBusy.review && s.progress.result.endsWith('已自动分享 1 份'));
+  await until((s) => !s.taskBusy.review && s.progress.result?.endsWith('已提交 1 份供团队审阅。'));
   assert.equal(Object.keys((await store()).pulls).length, 3);
   assert.equal(
     (await readFile(env.CALLS, 'utf8'))
@@ -428,4 +453,53 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   await save(resolved);
   await scan();
   assert.equal((await store()).issues[0].comments.at(-1).body, '已经解决');
+  const assigned = await store();
+  const pr = Object.values(assigned.pulls).find((p) =>
+    p.headRefName.startsWith('submissions/demo/storefront/'),
+  );
+  assert.ok(pr);
+  const inspect = async (...args) => (await run('git', ['--git-dir', bare, ...args])).stdout.trim();
+  const oldHead = await inspect('rev-parse', pr.headRefName);
+  const file = await inspect('diff', '--name-only', 'main...' + pr.headRefName);
+  assert.match(file, /^storefront\/members\/demo\/.+\.md$/);
+  pr.files = [{ path: file }];
+  pr.baseRefName = 'main';
+  pr.assignees = [{ login: 'demo' }];
+  pr.reviewDecision = 'CHANGES_REQUESTED';
+  pr.comments = [{ author: { login: 'alice' }, body: '请自动回复' }];
+  assigned.pulls.foreign = { ...pr, number: 91, labels: [{ name: 'project:other' }] };
+  assigned.pulls.human = {
+    ...pr,
+    number: 92,
+    labels: [{ name: 'project:storefront' }, { name: 'needs-human' }],
+  };
+  await call('assistant', 'configure', '--auto-share', 'off');
+  await save(assigned);
+  await scan();
+  const received = await store();
+  const current = received.pulls[pr.headRefName];
+  assert.match(current.comments.at(-1).body, /已核实当前版本/);
+  assert.equal(received.pulls.foreign.comments.length, 1);
+  assert.equal(received.pulls.human.comments.length, 1);
+  assert.equal(await inspect('rev-parse', pr.headRefName), oldHead);
+  await scan();
+  assert.equal((await store()).pulls[pr.headRefName].comments.length, 2);
+  await call('assistant', 'configure', '--auto-share', 'on', '--sensitive-check', 'on');
+  // Only the authorization changed. A rejected tool call must remain visible
+  // even if the model swallows the error and reports success.
+  await call('assistant', 'scan');
+  const blocked = await until((s) => !s.taskBusy.scan && /敏感信息检查/.test(s.progress.errors.scan), 30000);
+  assert.equal(blocked.runs[0].status, 'failed');
+  assert.equal(await inspect('rev-parse', pr.headRefName), oldHead);
+  assert.equal((await store()).pulls[pr.headRefName].comments.length, 2);
+  current.advanceAfterPush = oldHead;
+  current.updatedAt = new Date().toISOString();
+  current.comments.push({ author: { login: 'alice' }, body: '请按意见修订' });
+  await save(received);
+  await scan();
+  const updated = (await store()).pulls[pr.headRefName];
+  assert.ok(updated.labels.some((l) => l.name === 'needs-human'));
+  assert.deepEqual(updated.assignees, []);
+  assert.equal(await inspect('rev-parse', pr.headRefName + '^'), oldHead);
+  assert.equal(await inspect('show', pr.headRefName + ':' + file), '# 已按意见修订并验证');
 });

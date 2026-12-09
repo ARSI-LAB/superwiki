@@ -149,6 +149,8 @@ async function recoverOrCreate(
           base,
           '--head',
           branch,
+          '--label',
+          'project:' + v.projectId,
           '--title',
           title,
           '--body',

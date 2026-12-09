@@ -37,7 +37,7 @@ Collector 从会话中提取经验，Personal Experience Manager 对照已有记
 | macOS Apple 芯片桌面端 | `SuperWiki-<版本>-arm64-mac.zip` | 解压后，将 SuperWiki.app 拖入「应用程序」。 |
 | Ubuntu / Debian amd64 桌面端 | `SuperWiki-<版本>-amd64.deb` | 在下载目录运行 `sudo apt install ./SuperWiki-<版本>-amd64.deb`，安装后运行 `superwiki-desktop`。 |
 
-将安装命令中的 `<版本>` 换成下载文件的实际版本号。接入团队前，请准备 Git 和已登录的 GitHub CLI（`gh auth login`），并确认账号有目标仓库的访问权限。使用桌面 Agent 助手或默认的 Codex 会话采集配置时，请安装 Codex CLI 并运行 `codex login`。
+将安装命令中的 `<版本>` 换成下载文件的实际版本号。接入团队前，请准备 Git 和已登录的 GitHub CLI（`gh auth login`），并确认账号对目标团队知识库有 **Write** 或更高权限。使用桌面 Agent 助手或默认的 Codex 会话采集配置时，请安装 Codex CLI 并运行 `codex login`。
 
 ### 独立 CLI
 
@@ -62,12 +62,16 @@ superwiki --help
 
 ![SuperWiki 连接项目页面，显示已选择的团队知识库和构建工具项目。](docs/img/superwiki-desktop-connect.png)
 
+也可在本地代码仓库中运行 `superwiki project join owner/team-wiki --project-id storefront`，或使用团队 Wiki 首页生成的接入提示词。权限调整后，可在桌面刷新项目或重新运行接入命令。
+
 ### 2. 从会话提取个人经验
 
 - **手动选一段会话**。打开「待分享 → 整理单个会话」，在「从对话记录整理」中选中排查 CI 依赖缓存的 Codex 会话，点「整理为草稿」。
 - **定时整理更新的会话**。打开「我的工作 → 个人自动化」，在「从 Agent 会话整理经验」中开启「自动整理经验」并设置时间或间隔。到点后，SuperWiki 会读取这个项目新增或续写的会话，生成的草稿同样出现在「待分享」。
 
 ![SuperWiki 整理单个会话对话框，已选中排查 CI 依赖缓存未命中的会话。](docs/img/superwiki-desktop-session.png)
+
+「自动检测历史对话」支持向下滚动加载更早的本项目会话；也可选择属于本项目的 `.jsonl` / `.jsonl.zst` 文件，或把提示词发给原 Agent 整理。可用 `superwiki assistant review` 手动触发批量整理。首次自动扫描覆盖最近七天，此后从上次成功扫描处继续。
 
 ### 3. 预览草稿并分享
 
@@ -90,6 +94,13 @@ superwiki --help
 
 ![SuperWiki 知识库的目录树显示成员原文和 rule、workflow、skill、memory 四类团队知识，右侧打开 CI 依赖缓存排查流程并列出来源。](docs/img/superwiki-desktop-knowledge.png)
 
+### 项目 Skill 与 Issue / PR 协作
+
+- **知识引用和使用记录。** 项目 Agent 可以从团队 Wiki 的固定快照检索经验并引用具体版本。「项目设置 → 项目 Skill」显示近 7 天的 Skill 同步触发次数，成功、离线和失败均计数；手动同步、桌面助手和直接读 Markdown 不计。已有项目需更新 CLI 和已安装的项目 Skill。
+- **自动跟进分派。** 开启「自动跟进分派给我的事项」后，个人助手可以检查当前项目分派给自己的开放 Issue 和 PR、核对资料并答复或追问；关闭自动跟进后，手动检查只准备回复草稿。自动续改须另有自动分享授权，仅修改本人同仓投稿已改动的本人目录 Markdown，按配置检查敏感信息，不代签审批。
+- **人工交接与结案。** 按 GitHub 的 `assignees` 和 `needs-human` 决定下一步。「团队待办」可认领无人处理的人工事项，「我的待办」显示分派给自己的事项。普通 Issue 回复后可交回自动处理；团队能复用的结论先写入 Wiki，再回帖结案。具体分派、复查和裁决见 [Issue / PR 协作规则](docs/issue-pr-workflow.md)。
+- **运行记录。** 个人自动化页面可查看每次运行的结果、相关 Issue 或 PR，以及自动分享 PR 的当前状态；离线时标注缓存。由 CLI 查看待办可用 `superwiki task list --json`；`superwiki task claim`、`release`、`transfer`、`finish` 用于交接。待确认回复可通过 `superwiki assistant status --json` 查阅，再用 `superwiki assistant reply --issue <编号> --revision <version> --body-file <回复文件>` 提交。
+
 <a name="docs"></a>
 
 ## 📖 使用文档
@@ -98,6 +109,8 @@ superwiki --help
 | --- | --- |
 | [团队 Wiki 格式](docs/wiki-format.md) | 多项目目录、规则和流程的收录方式、成员经验的归档位置。 |
 | [Dreaming 工作流程](docs/team-dreaming.md) | 从成员经验整理团队知识的收录条件和发布方式。 |
+| [Issue / PR 协作规则](docs/issue-pr-workflow.md) | 自动化分派、人工待办、交接与结案。 |
+| [协作术语](GLOSSARY.md) | 团队知识和项目协作的用词。 |
 | [团队自动化配置](docs/development.md#知识整理与问题跟进配置) | 轮询方式、运行配置和使用的 Agent 环境。 |
 | [开发与验证](docs/development.md) | 从源码启动、打包、安装验证和测试。 |
 

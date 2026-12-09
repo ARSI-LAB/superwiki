@@ -2,10 +2,70 @@ import { useEffect, useState } from 'react';
 import type { DesktopApi } from '../shared';
 import { api, errorText } from './model';
 import { Icon } from './Icon';
-import { Button } from './ui';
+import { Button, CopyPrompt } from './ui';
 import { useWorkbench } from './workbench';
 
 type SkillStatus = Awaited<ReturnType<DesktopApi['projectSkillStatus']>>;
+
+const usageRefreshMs = 3_000;
+const skills = [
+  {
+    id: 'find',
+    title: '查团队经验',
+    prompt: '在 SuperWiki 查看其他人有没有遇到过这个问题',
+  },
+  {
+    id: 'draft',
+    title: '整理经验',
+    prompt: '用 SuperWiki 把这部分经验分享出去',
+  },
+  {
+    id: 'ask',
+    title: '向团队提问',
+    prompt: '用 SuperWiki 问问刚刚遇到的这个问题',
+  },
+];
+
+function SkillUsage() {
+  const [count, setCount] = useState<number>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    let timer: number | undefined;
+    async function refresh() {
+      try {
+        const result = await api.wikiUsage();
+        if (current) {
+          setCount(result);
+          setError('');
+        }
+      } catch (cause) {
+        if (current) setError(errorText(cause));
+      } finally {
+        if (current) timer = window.setTimeout(refresh, usageRefreshMs);
+      }
+    }
+    void refresh();
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <div className="project-skill-usage">
+      <p className="project-skill-count" role="status">
+        <span>近 7 天触发</span>
+        {count === undefined ? <span>{error ? '暂不可用' : '正在读取…'}</span> : <strong>{count} 次</strong>}
+      </p>
+      {error && (
+        <p className="error" role="alert">
+          无法更新 Skill 统计。{error}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function ProjectSkill({ setup = false }: { setup?: boolean }) {
   const { run, busy } = useWorkbench();
@@ -30,8 +90,14 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
   return (
     <>
       <div className="skill-summary">
-        {setup && <h2>项目 Agent Skill</h2>}
-        <span role="status" className="skill-state">
+        <h2 id={setup ? undefined : 'project-skill-heading'}>{setup ? '项目 Agent Skill' : '项目 Skill'}</h2>
+        <span
+          role="status"
+          className={setup ? 'skill-state' : 'status'}
+          data-tone={
+            status?.needsInstall || status?.conflicts.length ? 'warning' : status ? 'success' : 'neutral'
+          }
+        >
           {status
             ? status.needsInstall
               ? update
@@ -45,11 +111,29 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
               : '正在检查…'}
         </span>
       </div>
-      <p>让项目中的 Agent 查阅团队 Wiki、起草经验分享。{setup && '可稍后在项目设置中管理。'}</p>
-      {!setup && (
-        <p>
-          安装位置 <code>.agents/skills/superwiki/</code>
-        </p>
+      {setup ? (
+        <p>让项目中的 Agent 查阅团队 Wiki、起草经验分享。可稍后在项目设置中管理。</p>
+      ) : (
+        <>
+          <p className="project-skill-prompt-hint">将提示词复制到当前任务的 Agent 会话。</p>
+          <ul className="project-skill-capabilities" role="list">
+            {skills.map(({ id, title, prompt }) => (
+              <li key={id}>
+                <strong id={`skill-prompt-${id}`}>{title}</strong>
+                <div className="project-skill-prompt">
+                  <span>{prompt}</span>
+                  <CopyPrompt iconOnly text={prompt} describedBy={`skill-prompt-${id}`} disabled={busy} />
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="project-skill-meta">
+            <div className="project-skill-location">
+              <span>安装位置</span> <code>.agents/skills/superwiki/</code>
+            </div>
+            <SkillUsage />
+          </div>
+        </>
       )}
       {!!status?.conflicts.length && (
         <details className="skill-changes">
@@ -68,16 +152,18 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
               <p>
                 替换前将备份到 .superwiki/state/skill-backups/{file.hash}/{file.name}
               </p>
-              <Button
-                disabled={busy}
-                action={() =>
-                  run(async () =>
-                    setStatus(await api.installProjectSkill([{ name: file.name, hash: file.hash }])),
-                  )
-                }
-              >
-                备份我的修改并使用 SuperWiki 提供的版本
-              </Button>
+              <div className="actions skill-replace-actions">
+                <Button
+                  disabled={busy}
+                  action={() =>
+                    run(async () =>
+                      setStatus(await api.installProjectSkill([{ name: file.name, hash: file.hash }])),
+                    )
+                  }
+                >
+                  备份我的修改并使用 SuperWiki 提供的版本
+                </Button>
+              </div>
             </details>
           ))}
         </details>

@@ -57,21 +57,28 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   assert.equal(group.changeSets[0].files.length, 2);
   const { page } = await f.openProfile(f.data);
   await page.getByRole('button', { name: '待分享', exact: true }).click();
-  const changes = page.getByRole('region', { name: 'PR 文件差异' });
-  const install = changes
-    .locator('details')
-    .filter({ has: page.locator('summary', { hasText: 'install.md' }) });
-  await install.getByText('修改', { exact: true }).waitFor();
-  const displayedPatch = await install.locator('pre').textContent();
+  const changes = page.getByRole('region', { name: '草稿内容' });
+  const picker = changes.getByLabel('选择文件');
+  await picker.selectOption({ label: 'install.md' });
+  await changes.getByRole('heading', { name: '安装说明' }).waitFor();
+  await changes.getByText('修改', { exact: true }).waitFor();
+  await changes.getByRole('button', { name: '差异' }).click();
+  const displayedPatch = await changes.locator('.wiki-diff').textContent();
   assert.match(displayedPatch, /-旧步骤。/);
-  assert.match(await install.innerText(), /\+首次安装前检查目录。/);
-  assert.match(await changes.innerText(), /新增[\s\S]*recovery.md/);
+  assert.match(await changes.innerText(), /\+首次安装前检查目录。/);
+  await picker.selectOption({ label: 'recovery.md' });
+  await changes.getByText('新增', { exact: true }).waitFor();
   await page.getByRole('button', { name: '预览分享', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  assert.equal(
-    await dialog.locator('.draft-diff').innerText(),
-    await page.locator('section.detail > .draft-diff').innerText(),
-  );
+  await dialog.getByText('PR 说明', { exact: true }).click();
+  assert.equal((await dialog.innerText()).split('分别补充安装与恢复时机').length, 2);
+  assert.doesNotMatch(await dialog.locator('.draft-notes').innerText(), /install\.md/);
+  assert.match(await dialog.getByLabel('选择文件').inputValue(), /recovery\.md$/);
+  await dialog.getByRole('heading', { name: '恢复说明' }).waitFor();
+  await dialog.getByLabel('选择文件').selectOption({ label: 'install.md' });
+  await dialog.getByRole('heading', { name: '安装说明' }).waitFor();
+  await dialog.getByRole('button', { name: '差异' }).click();
+  assert.equal(await dialog.locator('.wiki-diff').textContent(), displayedPatch);
   await page.getByRole('button', { name: '继续编辑' }).click();
   assert.equal((await call('draft', 'list')).drafts.length, 1);
   const id = group.changeSets[0].id;
@@ -127,7 +134,7 @@ test('批量整理本项目会话，重复整理复用内容指纹', async (t) =
     );
     await page
       .getByRole('region', { name: '从 Agent 会话整理经验' })
-      .getByRole('button', { name: '运行一次' })
+      .getByRole('button', { name: '立即执行' })
       .click();
     const deadline = Date.now() + 40000;
     for (;;) {
@@ -218,12 +225,12 @@ test('首次自动扫描整理近期会话，续写失败保留进度并可重�
   assert.equal(inputs()[3], inputs()[2]);
 });
 
-test('任务历史汇总提问结果，并能定位到仍待确认的回复', async (t) => {
+test('任务历史汇总提问和 PR 状态，并可用键盘继续浏览早期记录', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
-  const { page } = await f.openProfile(f.data);
+  const { app, page } = await f.openProfile(f.data);
   await page.getByRole('button', { name: '个人自动化', exact: true }).click();
-  await page.getByText('当前没有待确认的回复。').waitFor();
+  await page.getByRole('heading', { name: '任务运行历史' }).waitFor();
   await page.evaluate(() => window.superwiki.configureAssistant(false, {}));
   const [dir] = (await readdir(f.env.SUPERWIKI_MEMBER_HOME, { withFileTypes: true })).filter((entry) =>
     entry.isDirectory(),
@@ -244,17 +251,72 @@ test('任务历史汇总提问结果，并能定位到仍待确认的回复', as
     discussions,
   };
   await mkdir(join(root, 'worker-scan'), { recursive: true });
+  const pr = { kind: 'PR', number: 43, title: '安装说明', url: 'https://github.com/' + f.repo + '/pull/43' };
+  const savePR = async (state) =>
+    writeFile(
+      f.env.GH_STATE,
+      JSON.stringify({
+        labels: [],
+        pulls: {
+          example: {
+            ...pr,
+            state,
+            author: { login: 'demo' },
+            labels: [{ name: 'project:storefront' }],
+            comments: [],
+            files: [],
+          },
+        },
+      }),
+    );
+  await savePR('OPEN');
   await writeFile(join(root, 'worker-scan/progress.json'), JSON.stringify({ runs: [run] }));
+  await mkdir(join(root, 'worker-review'), { recursive: true });
   await writeFile(
-    join(root, 'replies.json'),
-    JSON.stringify({ 42: { ...discussions[1], version: 'v1', body: '答复正文', status: 'ready' } }),
+    join(root, 'worker-review/progress.json'),
+    JSON.stringify({ runs: [{ ...run, task: 'review', message: '已自动分享 1 份', discussions: [pr] }] }),
   );
   const history = page.getByRole('region', { name: '任务运行历史' });
-  await history.locator('summary').filter({ hasText: '已回复 1 项 · 待确认回复 1 项' }).click();
-  await history.getByRole('button', { name: '编辑当前待确认回复' }).click();
-  const editor = page.getByRole('textbox', { name: '回复内容' });
-  assert.equal(await editor.inputValue(), '答复正文');
-  assert.equal(await editor.evaluate((node) => document.activeElement === node), true);
+  await history.locator('summary').filter({ hasText: '已回复 1 项 · 已生成回复草稿 1 项' }).click();
+  await history.locator('summary').filter({ hasText: 'PR #43 · 已提交' }).click();
+  assert.equal(await history.getByText('PR #43 安装说明').getAttribute('data-value'), pr.url);
+  await savePR('MERGED');
+  await history.getByRole('button', { name: '刷新 PR 状态' }).click();
+  await history.locator('summary').filter({ hasText: 'PR #43 · 已合并' }).waitFor();
+  await writeFile(f.env.GH_STATE + '.offline-prs', '');
+  await history.getByRole('button', { name: '刷新 PR 状态' }).click();
+  await history.locator('summary').filter({ hasText: 'PR #43 · 已合并（缓存）' }).waitFor();
+
+  const earlier = Array.from({ length: 7 }, (_, index) => ({
+    ...run,
+    startedAt: new Date(Date.parse(run.startedAt) - (index + 1) * 1000).toISOString(),
+    status: 'failed',
+    message: 'Error: ' + 'https://github.com/'.padEnd(450, 'x'),
+    discussions: [],
+  }));
+  await writeFile(join(root, 'worker-scan/progress.json'), JSON.stringify({ runs: [run, ...earlier] }));
+  const more = history.getByRole('button', { name: '查看更多记录' });
+  const summaries = history.locator('summary');
+  await more.waitFor();
+  assert.equal(await summaries.count(), 8);
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const gap = await more.evaluate((button) => {
+      const list = button.closest('footer').previousElementSibling;
+      return button.getBoundingClientRect().top - list.getBoundingClientRect().bottom;
+    });
+    assert.ok(gap >= 16, '列表底部和按钮之间应留出至少 16px');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
+    const result = summaries.last().locator('.assistant-run-result');
+    assert.ok(await result.evaluate((element) => element.scrollWidth <= element.clientWidth));
+  }
+  await more.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await summaries.count(), 9);
+  assert.ok(await summaries.last().evaluate((node) => node === document.activeElement));
+  await page.keyboard.press('Enter');
+  assert.ok(await summaries.last().evaluate((node) => node.parentElement.open));
+  assert.equal(await more.count(), 0);
 });
 
 test('争议从待分享进入 Issue，刷新后可从我的分享打开；团队整理显示裁决链接', async (t) => {

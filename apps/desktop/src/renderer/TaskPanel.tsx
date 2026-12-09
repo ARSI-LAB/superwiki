@@ -83,10 +83,12 @@ export function ScheduleFields({
   runOnce,
   runDisabled = disabled,
   runPending = false,
+  runLabel = '运行一次',
 }: {
   runOnce(): void;
   runDisabled?: boolean;
   runPending?: boolean;
+  runLabel?: string;
   mode: 'daily' | 'poll';
   time: string;
   minutes: number | string;
@@ -126,7 +128,7 @@ export function ScheduleFields({
         aria-busy={runPending || undefined}
         onClick={runOnce}
       >
-        {runPending ? '运行中…' : '运行一次'}
+        {runPending ? '运行中…' : runLabel}
       </button>
     </div>
   );

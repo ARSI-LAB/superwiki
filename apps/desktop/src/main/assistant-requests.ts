@@ -1,11 +1,16 @@
-import { recentProjectSessions, summarizeProjectSession } from '@superwiki/collector';
+import { randomUUID } from 'node:crypto';
+import { dialog, type BrowserWindow } from 'electron';
+import {
+  inspectProjectSessionFile,
+  createProjectSessionList,
+  summarizeProjectSession,
+} from '@superwiki/collector';
 import { repoSlug } from '@superwiki/core';
 import {
   configureCurator,
   configureMember,
   controlCurator,
   curatorStatus,
-  memberReply,
   memberStatus,
   rememberReviewProject,
   requestMemberTask,
@@ -17,8 +22,20 @@ import type { DesktopHandlers } from '../shared.js';
 import { reviewScope } from './settings.js';
 import type { WorkspaceSession } from './workspace-session.js';
 
-export function assistantRequests(session: WorkspaceSession, refreshTray: () => Promise<void>) {
+export function assistantRequests(
+  session: WorkspaceSession,
+  refreshTray: () => Promise<void>,
+  currentWindow: () => BrowserWindow | null,
+) {
   const { activeTeam, current } = session;
+  let sessionList:
+    | {
+        id: string;
+        workspace: string;
+        read: ReturnType<typeof createProjectSessionList>;
+      }
+    | undefined;
+  let selectedFile: { token: string; workspace: string; path: string; id: string } | undefined;
   function allowedTeam(input: string) {
     const team = activeTeam();
     if (team.repo.toLowerCase() !== repoSlug(input).toLowerCase())
@@ -61,9 +78,52 @@ export function assistantRequests(session: WorkspaceSession, refreshTray: () => 
       await refreshTray();
       return state;
     },
-    recentSessions: (limit) => recentProjectSessions(current(), limit),
-    summarizeSession: (id) => summarizeProjectSession(current(), id),
+    recentSessions: async (id) => {
+      if (id === undefined) {
+        sessionList = {
+          id: randomUUID(),
+          workspace: session.id,
+          read: createProjectSessionList(current()),
+        };
+      }
+      const list = sessionList;
+      if (!list || list.workspace !== session.id || (id !== undefined && id !== list.id))
+        throw Error('请重新打开会话列表。');
+      return { id: list.id, ...(await list.read(id !== undefined)) };
+    },
+    chooseSessionFile: async () => {
+      const window = currentWindow();
+      if (!window) return null;
+      const workspace = session.id;
+      const dir = current();
+      const result = await dialog.showOpenDialog(window, {
+        title: '选择 Codex 会话文件',
+        properties: ['openFile'],
+        filters: [{ name: 'Codex 会话文件', extensions: ['jsonl', 'zst'] }],
+      });
+      const path = result.filePaths[0];
+      if (result.canceled || !path) return null;
+      session.checkSession(workspace);
+      const file = await inspectProjectSessionFile(dir, path);
+      session.checkSession(workspace);
+      const token = randomUUID();
+      selectedFile = { token, workspace, path: file.path, id: file.id };
+      return { token, name: file.name };
+    },
+    summarizeSession: (source) => {
+      const dir = current();
+      if (source && 'id' in source && typeof source.id === 'string')
+        return summarizeProjectSession(dir, source.id);
+      if (
+        !source ||
+        !('fileToken' in source) ||
+        !selectedFile ||
+        selectedFile.workspace !== session.id ||
+        selectedFile.token !== source.fileToken
+      )
+        throw Error('会话文件选择已失效，请重新选择。');
+      return summarizeProjectSession(dir, selectedFile);
+    },
     requestAssistant: (task) => requestMemberTask(current(), task),
-    assistantReply: (number, version, body, action) => memberReply(current(), number, version, body, action),
   } satisfies Partial<DesktopHandlers>;
 }

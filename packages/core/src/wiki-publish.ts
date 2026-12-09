@@ -165,7 +165,8 @@ export async function publishWikiRevision(
         subject,
         '--body',
         options.description + (human ? '\n\n请维护者认领并审阅此知识变更。' : ''),
-        ...(canLabel ? ['--label', 'needs-human', '--label', 'project:' + revision.projectId] : []),
+        ...(canLabel ? ['--label', 'needs-human'] : []),
+        ...(sameRepo || canLabel ? ['--label', 'project:' + revision.projectId] : []),
       ]);
     } catch (error) {
       url = await lookup();

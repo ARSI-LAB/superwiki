@@ -50,32 +50,102 @@ for (const mode of ['关闭自动分享', '检查未通过', '检查通过']) {
       assert.equal(await panel.getByLabel('分享前检查').inputValue(), 'check');
       await page.getByText('正在保存设置…', { exact: true }).waitFor({ state: 'hidden' });
     }
-    await panel.getByRole('button', { name: '运行一次' }).click();
+    assert.equal(await page.locator('h1 + .assistant-project').count(), 0);
+    await panel.getByRole('button', { name: '立即执行' }).click();
     const result =
       mode === '关闭自动分享'
-        ? /已准备 2 份经验草稿/
+        ? /已整理 2 份经验草稿/
         : mode === '检查未通过'
-          ? /未通过敏感信息检查，已留在待分享/
-          : /已自动分享 1 份/;
+          ? /1 份草稿留在本机，待核对/
+          : /已提交 1 份供团队审阅/;
     await panel.getByText(result).waitFor();
     assert.equal(await panel.getByRole('switch').isChecked(), false);
     assert.equal(model.requests.length, 1);
     assert.equal(model.managerRequests.length, 1);
-    await button('待分享').click();
+    if (mode === '检查未通过') {
+      const pending = panel.getByRole('list', { name: '需要核对的草稿' });
+      await pending.getByText('未通过敏感信息检查，请先核对内容').waitFor();
+      await pending.getByRole('button').click();
+    } else {
+      await button('待分享').click();
+    }
     const pulls = JSON.parse(await readFile(f.env.GH_STATE, 'utf8')).pulls;
     if (mode === '检查通过') {
       await page.getByText('还没有待分享的内容').waitFor();
       assert.equal(Object.keys(pulls).length, 1);
     } else {
-      const changes = page.getByRole('region', { name: 'PR 文件差异' });
+      const changes = page.getByRole('region', { name: '草稿内容' });
       await changes.waitFor();
+      if (mode === '关闭自动分享') {
+        await changes
+          .getByLabel('选择文件')
+          .selectOption({ label: 'experience-fixture-thread--verify-checkpoint.md' });
+      }
       assert.match(await changes.innerText(), /恢复前先核对检查点[\s\S]*临时项目回放检查通过/);
       assert.equal(Object.keys(pulls).length, 0);
     }
   });
 }
 
-test('加载第 50 条以前的单条会话并在后台总结', async (t) => {
+test('优先匹配 Codex 项目标识，未归类的会话只按项目根目录匹配', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  await mkdir(f.env.CODEX_HOME, { recursive: true });
+  const index = join(f.env.CODEX_HOME, 'state_5.sqlite');
+  const db = new DatabaseSync(index);
+  try {
+    db.exec(`
+      CREATE TABLE projects(id TEXT PRIMARY KEY);
+      CREATE TABLE project_roots(project_id TEXT, path TEXT);
+      CREATE TABLE threads(id TEXT PRIMARY KEY, title TEXT, cwd TEXT, source TEXT, agent_role TEXT, archived INTEGER, updated_at INTEGER, project_id TEXT);
+      INSERT INTO projects VALUES ('matched'), ('other'), ('multi-root');
+    `);
+    const root = db.prepare('INSERT INTO project_roots VALUES (?, ?)');
+    const otherDir = join(f.temp, 'other');
+    root.run('matched', f.project);
+    root.run('other', otherDir);
+    root.run('multi-root', f.project);
+    root.run('multi-root', otherDir);
+    const thread = db.prepare("INSERT INTO threads VALUES (?, ?, ?, 'vscode', NULL, 0, ?, ?)");
+    thread.run('root', '根目录对话', f.project, 1, null);
+    thread.run('sub', '无项目标识的子目录对话', join(f.project, 'nested'), 90, null);
+    thread.run('wrong', '其他项目对话', f.project, 91, 'other');
+    thread.run('ambiguous', '多根项目对话', f.project, 92, 'multi-root');
+    for (let i = 0; i < 52; i++)
+      thread.run('picked-' + i, '已关联的对话 ' + i, join(f.temp, 'codex-worktree'), 10 + i, 'matched');
+  } finally {
+    db.close();
+  }
+
+  const { page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('个人自动化').click();
+  await button('整理单个会话').click();
+  const list = page.getByRole('group', { name: '选择本项目的一段 Codex 对话' });
+  const options = list.getByRole('radio');
+  await list.locator('[value="picked-51"]').check();
+  assert.equal(await options.count(), 50);
+  await list.locator('.session-options').evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await list.getByText('根目录对话', { exact: true }).waitFor();
+  assert.equal(await options.count(), 53);
+  assert.equal(await list.locator(':checked').inputValue(), 'picked-51');
+  assert.equal(await list.locator(':is([value="sub"], [value="wrong"], [value="ambiguous"])').count(), 0);
+
+  await button('关闭').click();
+  const updated = new DatabaseSync(index);
+  try {
+    updated.exec("DELETE FROM project_roots WHERE project_id='matched'");
+  } finally {
+    updated.close();
+  }
+  await button('整理单个会话').click();
+  await list.getByText('根目录对话', { exact: true }).waitFor();
+  assert.equal(await options.count(), 1);
+});
+
+test('逐页追加本项目会话并在后台整理较早的会话', async (t) => {
   const f = await desktopFixture(t);
   const model = await collectorService(t);
   Object.assign(f.env, model.env);
@@ -89,7 +159,8 @@ test('加载第 50 条以前的单条会话并在后台总结', async (t) => {
     const insert = db.prepare(
       'INSERT INTO threads(id,title,cwd,source,agent_role,archived,updated_at_ms,rollout_path) VALUES(?,?,?,?,NULL,?,?,?)',
     );
-    for (let i = 0; i < 53; i++) insert.run('pick-' + i, '会话 ' + i, f.project, 'vscode', 0, i, file);
+    for (let i = 0; i < 100; i++)
+      insert.run('pick-' + i, '会话 ' + i, f.project, 'vscode', 0, Math.floor(i / 4), file);
     insert.run('other', '其他项目', f.project + '-other', 'vscode', 0, 100, file);
     insert.run('child', '子会话', f.project, '{"subagent":{}}', 0, 100, file);
     insert.run('old', '归档', f.project, 'vscode', 1, 100, file);
@@ -126,24 +197,32 @@ test('加载第 50 条以前的单条会话并在后台总结', async (t) => {
     assert.equal(await list.locator(':checked').count(), 0);
     assert.equal(await button('整理为草稿').isDisabled(), true);
     assert.equal(await button('复制提示词').count(), 0);
-    await list.locator('[value="pick-52"]').check();
+    await list.locator('[value="pick-99"]').check();
     durations.push(
       await page.evaluate(() => performance.measure('picker', 'picker-open', 'picker-selected').duration),
     );
   }
   t.diagnostic('打开列表到选中会话（毫秒）' + durations.map((ms) => ms.toFixed(1)).join(', '));
-  await button('在 Agent 中整理').click();
+  await button('发给原agent整理').click();
   assert.ok(await button('复制提示词').isVisible());
   assert.equal(await button('整理为草稿').count(), 0);
-  await button('从对话记录整理').click();
-  assert.equal(await list.locator(':checked').inputValue(), 'pick-52');
+  await button('自动检测历史对话').click();
+  assert.equal(await list.locator(':checked').inputValue(), 'pick-99');
   const options = list.getByRole('radio');
   assert.equal(await options.count(), 50);
-  assert.equal(await options.first().getAttribute('value'), 'pick-52');
-  assert.equal(await options.last().getAttribute('value'), 'pick-3');
+  assert.equal(await options.first().getAttribute('value'), 'pick-99');
+  assert.equal(await options.last().getAttribute('value'), 'pick-50');
   assert.equal(model.requests.length, 0);
-  await page.getByRole('button', { name: /加载更早会话/ }).click();
+  assert.equal(await button('加载更早会话').count(), 0);
+  const scrollToEnd = () =>
+    list.locator('.session-options').evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+  await scrollToEnd();
   await list.locator('input[value="pick-0"]').waitFor({ state: 'attached' });
+  assert.equal(await options.count(), 100);
+  assert.equal(await list.locator(':checked').inputValue(), 'pick-99');
+  assert.equal(await button('加载更早会话').count(), 0);
   model.responses.push(extraction(exampleExperience, report));
   model.managerResponses.push((input) => ({
     files: {
@@ -174,9 +253,11 @@ test('加载第 50 条以前的单条会话并在后台总结', async (t) => {
   await job.getByText('整理完成，有待确认的经验冲突。').waitFor();
   assert.equal(model.requests.length, 1);
   await job.getByRole('button', { name: '查看草稿（2 份）' }).click();
-  const draft = await page.getByRole('region', { name: 'PR 文件差异' }).innerText();
-  assert.match(draft, /恢复前先核对检查点/);
-  assert.match(draft, /查阅旧报告/);
+  const draft = page.getByRole('region', { name: '草稿内容' });
+  await draft.getByLabel('选择文件').selectOption({ label: 'recovery.md' });
+  assert.match(await draft.innerText(), /恢复前先核对检查点/);
+  await draft.getByLabel('选择文件').selectOption({ label: 'report.md' });
+  assert.match(await draft.innerText(), /查阅旧报告/);
   await job.getByRole('button', { name: /处理冲突：应该使用哪种恢复方式/ }).click();
   const changes = page.getByRole('region', { name: '争议依据' });
   await changes
@@ -193,13 +274,84 @@ test('加载第 50 条以前的单条会话并在后台总结', async (t) => {
   assert.equal(await job.getByRole('button', { name: /处理冲突/ }).count(), 1);
 
   await button('整理单个会话').click();
-  await list.locator('input[value="pick-52"]').waitFor({ state: 'attached' });
-  await page.getByRole('button', { name: /加载更早会话/ }).click();
+  await list.locator('input[value="pick-99"]').waitFor({ state: 'attached' });
+  await scrollToEnd();
   await list.locator('input[value="pick-0"]').check();
   await button('整理为草稿').click();
   await button('关闭').click();
   await job.getByText('整理完成，有待确认的经验冲突。').waitFor();
   assert.equal(await draftLink.count(), 0);
   assert.equal(await job.getByRole('button', { name: /处理冲突/ }).count(), 1);
+  assert.equal(model.requests.length, 1);
+});
+
+test('索引缺失时手选当前项目会话文件并确认整理', async (t) => {
+  const f = await desktopFixture(t);
+  const model = await collectorService(t);
+  Object.assign(f.env, model.env);
+  await prepareWorkspace(f);
+  const wrongFile = await rollout(join(f.temp, 'other.jsonl'), join(f.temp, 'other-project'));
+  const name = 'exported-session-'.repeat(12) + '.jsonl';
+  const file = await rollout(join(f.temp, name), f.project, 'manual-pick');
+  const { app, page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  async function useFile(selected) {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () =>
+        path ? { canceled: false, filePaths: [path] } : { canceled: true, filePaths: [] };
+    }, selected);
+  }
+  await button('个人自动化').click();
+  await button('整理单个会话').click();
+  const modal = page.getByRole('dialog', { name: '整理单个会话' });
+  await modal.getByText(/找不到本机 Codex 会话索引/).waitFor();
+  const methods = modal.getByRole('group', { name: '整理方式' });
+  const history = methods.getByRole('button', { name: '自动检测历史对话', exact: true });
+  const fromFile = methods.getByRole('button', { name: '选择对话文件', exact: true });
+  const originalAgent = methods.getByRole('button', { name: '发给原agent整理', exact: true });
+  assert.equal(await methods.getByRole('button').count(), 3);
+  assert.equal(await history.getAttribute('aria-pressed'), 'true');
+  await history.click();
+  await page.keyboard.press('Tab');
+  assert.ok(await fromFile.evaluate((node) => node.matches(':focus-visible')));
+  await page.keyboard.press('Enter');
+  assert.equal(await fromFile.getAttribute('aria-pressed'), 'true');
+  assert.equal(await history.getAttribute('aria-pressed'), 'false');
+  assert.equal(await modal.getByRole('textbox', { name: '总结会话提示词' }).count(), 0);
+  await page.emulateMedia({ colorScheme: 'light' });
+  const selectedBackground = () =>
+    fromFile.evaluate((node) => getComputedStyle(node, '::before').backgroundColor);
+  const light = await selectedBackground();
+
+  await useFile(wrongFile);
+  await button('选择文件…').click();
+  await modal.getByText(/所选会话与当前项目不符/).waitFor();
+  assert.equal(await button('整理为草稿').isDisabled(), true);
+
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setSize(760, 520);
+  });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await useFile(file);
+  await button('选择文件…').focus();
+  await page.keyboard.press('Enter');
+  await modal.getByText('已选择文件：' + name).waitFor();
+  assert.notEqual(await selectedBackground(), light);
+  assert.notEqual(
+    await selectedBackground(),
+    await methods.evaluate((node) => getComputedStyle(node).backgroundColor),
+  );
+  const cardBounds = await Promise.all([history, fromFile, originalAgent].map((item) => item.boundingBox()));
+  assert.equal(new Set(cardBounds.map(({ y }) => y)).size, 1);
+  assert.ok(cardBounds[0].x < cardBounds[1].x && cardBounds[1].x < cardBounds[2].x);
+  assert.ok(await modal.locator('.modal-body').evaluate((body) => body.scrollWidth <= body.clientWidth));
+
+  await useFile(null);
+  await button('更换文件…').click();
+  await button('整理为草稿').waitFor();
+  assert.equal(model.requests.length, 0);
+  model.responses.push(extraction(exampleExperience));
+  await button('整理为草稿').click();
+  await modal.getByText('草稿已生成。').waitFor();
   assert.equal(model.requests.length, 1);
 });

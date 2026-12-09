@@ -25,11 +25,7 @@ const pages = {
     '此列表暂无问题',
     '遇到知识库没有覆盖的问题时，可以向团队提问。',
   ],
-  reviews: [
-    '需要维护者处理的投稿和 Wiki 编辑 PR',
-    '暂无待审阅的分享',
-    '待人工确认的材料和 Wiki 编辑会出现在这里。',
-  ],
+  teamTasks: ['当前项目中等待认领的人工事项', '暂无待认领事项', '需要团队接手的 Issue 和 PR 会出现在这里。'],
 };
 function ActivityStatus({ state }: { state: Activity['state'] }) {
   const tone = ['changes-requested', 'review'].includes(state)
@@ -43,17 +39,42 @@ function ActivityStatus({ state }: { state: Activity['state'] }) {
 function ActivityDetail({
   item,
   review,
+  personal,
+  onChange,
   close,
   refreshing,
   stale,
 }: {
   item: Activity;
   review: boolean;
+  personal: boolean;
+  onChange(): Promise<void>;
   refreshing?: boolean;
   stale?: boolean;
   close(): void;
 }) {
-  const { run } = useWorkbench();
+  const { run, busy } = useWorkbench();
+  const [failure, setFailure] = useState('');
+  const [recipient, setRecipient] = useState('');
+  const transferable = personal && item.transferable;
+  function change(action: 'claim' | 'finish' | 'release' | 'transfer') {
+    run(async () => {
+      try {
+        setFailure('');
+        await api.changeTask(
+          item.number,
+          action,
+          action === 'transfer' ? recipient.trim() : undefined,
+          item.updatedAt,
+        );
+        close();
+        await onChange();
+      } catch (error) {
+        setFailure(errorText(error));
+        await onChange();
+      }
+    });
+  }
   const submission = item.kind === 'submission';
   const memberReply = item.recentReply !== item.curatorReply ? item.recentReply : undefined;
   const prompt = [
@@ -115,9 +136,28 @@ function ActivityDetail({
               </span>
             </div>
           )}
+          {review && !(submission && item.authoredByMe) && (
+            <Button disabled={busy || refreshing || stale} action={() => change('claim')}>
+              认领
+            </Button>
+          )}
+          {personal && item.kind === 'bounty' && (
+            <Button disabled={busy || refreshing || stale} action={() => change('finish')}>
+              已回复，交回自动处理
+            </Button>
+          )}
+          {transferable && (
+            <Button disabled={busy || refreshing || stale} action={() => change('release')}>
+              退出分派
+            </Button>
+          )}
           <Button action={close}>关闭详情</Button>
           <External url={item.url} kind={item.entryUrl && !review ? 'secondary' : 'primary'}>
-            {review ? '在 GitHub 中审阅' : submission ? '打开分享 PR' : '在 GitHub 中查看 Issue'}
+            {review && submission
+              ? '在 GitHub 中审阅'
+              : submission
+                ? '打开分享 PR'
+                : '在 GitHub 中查看 Issue'}
           </External>
           {item.entryUrl && (
             <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
@@ -131,6 +171,33 @@ function ActivityDetail({
         {activityKinds[item.kind]} #{item.number}
         {item.author && '　@' + item.author}
       </p>
+      {failure && (
+        <p role="alert" className="error">
+          {failure}
+        </p>
+      )}
+      {transferable && (
+        <form
+          className="actions flex flex-wrap items-center gap-2 my-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (recipient.trim() && !busy && !refreshing && !stale) change('transfer');
+          }}
+        >
+          <input
+            aria-label="接收人 GitHub 账号"
+            placeholder="接收人 GitHub 账号"
+            value={recipient}
+            onChange={(event) => setRecipient(event.target.value)}
+          />
+          <Button
+            disabled={busy || refreshing || stale || !recipient.trim()}
+            action={() => change('transfer')}
+          >
+            转交
+          </Button>
+        </form>
+      )}
       <ActivityStatus state={item.state} />
       <p>{item.next}</p>
       {item.kind === 'bounty' && item.authoredByMe && item.state !== 'closed' && (
@@ -208,7 +275,11 @@ function ActivityPage({
     };
   }, [source, refresh, linkedItem]);
 
-  const items = (activity?.items ?? []).filter((item) => {
+  const [kind, setKind] = useState('全部');
+  const taskPage = view === 'tasks' || view === 'teamTasks';
+  const items = ((view === 'teamTasks' ? activity?.teamTasks : activity?.items) ?? []).filter((item) => {
+    if (taskPage && kind !== '全部' && (item.kind === 'submission') !== (kind === 'PR')) return false;
+    if (view === 'teamTasks') return true;
     if (view === 'tasks') return !!item.myAction;
     if (view === 'submissions')
       return (item.kind === 'submission' || item.kind === 'conflict') && item.authoredByMe !== false;
@@ -251,15 +322,27 @@ function ActivityPage({
       <Heading title={labels[view]} desc={desc}>
         {view === 'bounties' ? (
           <AskTeam kind="primary" checked={checked} onSubmitted={() => void refresh(true)} />
-        ) : view === 'reviews' ? (
-          <div className="actions">
-            <External url={repo + '/pulls'}>查看仓库全部 PR</External>
-            {refreshButton}
-          </div>
         ) : (
           refreshButton
         )}
       </Heading>
+      {taskPage && (
+        <div className="activity-toolbar flex flex-wrap items-center">
+          <div className="filters" role="group" aria-label="待办类型">
+            {['全部', 'Issue', 'PR'].map((key) => (
+              <button
+                type="button"
+                key={key}
+                ref={kind === key ? selectedFilter : undefined}
+                aria-pressed={kind === key}
+                onClick={() => setKind(key)}
+              >
+                {key}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {view === 'bounties' && (
         <div className="activity-toolbar flex flex-wrap items-center">
           <div className="filters" role="group" aria-label="团队问题筛选">
@@ -333,8 +416,18 @@ function ActivityPage({
         </div>
       ) : activity || !refreshing ? (
         <Empty
-          icon={unavailable ? 'refresh' : view === 'bounties' ? 'bounty' : view}
-          title={unavailable ? '暂时无法加载列表' : term ? '当前列表没有匹配的问题' : title}
+          icon={
+            unavailable ? 'refresh' : view === 'bounties' ? 'bounty' : view === 'teamTasks' ? 'reviews' : view
+          }
+          title={
+            unavailable
+              ? '暂时无法加载列表'
+              : term
+                ? '当前列表没有匹配的问题'
+                : taskPage && kind !== '全部'
+                  ? '暂无' + kind + '待办'
+                  : title
+          }
           hint={
             unavailable
               ? '请检查 GitHub 连接后刷新。'
@@ -349,8 +442,8 @@ function ActivityPage({
           )}
         </Empty>
       ) : null}
-      {activity?.limited && (
-        <div className="actions">
+      {!taskPage && activity?.limited && (
+        <footer className="list-footer actions">
           <p className="meta">历史记录最多显示 100 条，另含开放的人工待办</p>
           {view === 'bounties' && /^#?[1-9]\d*$/.test(query.trim()) && (
             <Button
@@ -364,19 +457,14 @@ function ActivityPage({
             </Button>
           )}
           <External
-            kind="link"
             url={
               repo +
-              (view === 'reviews' || view === 'submissions' ? '/pulls?q=' : '/issues?q=') +
+              (view === 'submissions' ? '/pulls?q=' : '/issues?q=') +
               encodeURIComponent(
                 [
-                  view === 'reviews' || view === 'submissions' ? 'is:pr' : 'is:issue',
+                  view === 'submissions' ? 'is:pr' : 'is:issue',
                   'label:project:' + home.team?.projectId,
-                  view === 'reviews'
-                    ? 'is:open label:needs-human'
-                    : view === 'submissions'
-                      ? 'author:@me'
-                      : 'label:bounty',
+                  view === 'submissions' ? 'author:@me' : 'label:bounty',
                   filter === 'assigned' ? 'assignee:@me' : filter === 'authored' ? 'author:@me' : '',
                   filter === 'assigned' && openAssigned ? 'is:open' : '',
                   query.trim(),
@@ -388,7 +476,7 @@ function ActivityPage({
           >
             在 GitHub 查看列表
           </External>
-        </div>
+        </footer>
       )}
       {selected && selected === linkedItem && !selectedItem && linkedQuestion?.error && (
         <Modal
@@ -409,7 +497,9 @@ function ActivityPage({
           item={selectedItem}
           refreshing={refreshing}
           stale={stale}
-          review={view === 'reviews'}
+          review={view === 'teamTasks'}
+          personal={view === 'tasks'}
+          onChange={() => refresh(true)}
           close={() => setSelected(null)}
         />
       )}

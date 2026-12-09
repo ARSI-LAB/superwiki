@@ -119,6 +119,59 @@ const call=${callAgentTool};
   const copied = await app.evaluate(() => globalThis.desktopTestClipboard);
   assert.ok(copied.startsWith(await answer.locator('.chat-answer').textContent()));
   assert.ok(copied.includes(await link.getAttribute('href')));
+  await t.test('项目 Skill 卡片只有一个标题，触发次数持续更新', async () => {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+    await page.waitForFunction(() => innerWidth === 1150);
+    await button('项目设置').click();
+    const skill = page.getByRole('region', { name: '项目 Skill' });
+    const usage = skill.locator('.project-skill-usage');
+    await skill.getByText('已安装', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: '项目 Skill', exact: true }).count(), 1);
+    const capabilities = skill.getByRole('listitem');
+    assert.deepEqual(await capabilities.locator('strong').allTextContents(), [
+      '查团队经验',
+      '整理经验',
+      '向团队提问',
+    ]);
+    for (const [index, expected] of [
+      '在 SuperWiki 查看其他人有没有遇到过这个问题',
+      '用 SuperWiki 把这部分经验分享出去',
+      '用 SuperWiki 问问刚刚遇到的这个问题',
+    ].entries()) {
+      const row = capabilities.nth(index);
+      const visiblePrompt = await row.locator('.project-skill-prompt > span').innerText();
+      assert.equal(visiblePrompt, expected);
+      const copy = row.getByRole('button', { name: '复制提示词' });
+      assert.equal(await copy.locator('svg').count(), 1);
+      await copy.press('Enter');
+      await row.getByRole('button', { name: '已复制提示词' }).waitFor();
+      assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), visiblePrompt);
+    }
+    await skill.getByText('.agents/skills/superwiki/', { exact: true }).waitFor();
+    await usage.getByRole('status').getByText('0 次', { exact: true }).waitFor();
+    assert.equal(await usage.getByRole('button').count(), 0);
+    await fixture.callCli('wiki', 'sync');
+    await fixture.callCli('wiki', 'sync', '--from-agent');
+    await usage.getByRole('status').getByText('1 次', { exact: true }).waitFor({ timeout: 10_000 });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
+    await page.waitForFunction(() => innerWidth === 760);
+    await page.emulateMedia({ colorScheme: null });
+    await page.getByLabel('外观', { exact: true }).selectOption('dark');
+    await page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
+    assert.equal(
+      await usage.getByRole('status').evaluate((node) => {
+        const [label, count] = node.children;
+        return Math.abs(label.getBoundingClientRect().top - count.getBoundingClientRect().top) <= 2;
+      }),
+      true,
+    );
+    assert.equal(await skill.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+    await page.getByLabel('外观', { exact: true }).selectOption('system');
+    await page.waitForFunction(() => !document.querySelector('#desktop-appearance').disabled);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+    await button('Agent 助手').click();
+    await link.waitFor();
+  });
   await question.fill('无依据的问题');
   await button('发送消息').click();
   await answer.getByRole('button', { name: '向团队提问' }).click();

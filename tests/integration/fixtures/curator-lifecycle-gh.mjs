@@ -25,9 +25,13 @@ const pr = {
 
 let result;
 if (args[1] === 'user') result = 'curator';
+else if (args[0] === 'repo' && args[1] === 'view') result = { viewerPermission: 'WRITE' };
 else if (endpoint === '') result = { default_branch: 'main', clone_url: path.join(dir, 'wiki') };
 else if (endpoint?.startsWith('/pulls?')) result = [phase === 'open' ? [pr] : []];
 else if (endpoint?.startsWith('/issues?')) result = [[]];
+else if (endpoint?.startsWith('/pulls/51/files?'))
+  result = [[{ filename: 'storefront/members/member/a.md' }]];
+else if (args[0] === 'pr' && args[1] === 'view') result = {};
 else if (endpoint === '/pulls/51') result = pr;
 else if (endpoint?.startsWith('/issues/51/comments?')) result = [comments];
 else if (endpoint === '/issues/51/comments' && args.includes('POST')) {

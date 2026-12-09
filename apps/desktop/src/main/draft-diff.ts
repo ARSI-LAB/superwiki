@@ -24,6 +24,7 @@ export async function draftFileDiffs(preview: PublishedPreview): Promise<DraftFi
     return files.map((file) => ({
       path: file.path ? path + '/' + file.path : path,
       status: '新增',
+      text: file.text,
       patch:
         file.text === undefined
           ? '二进制文件 · ' + file.size + ' B · SHA-256 ' + file.hash
@@ -56,6 +57,7 @@ export async function draftFileDiffs(preview: PublishedPreview): Promise<DraftFi
     }
     files.push({
       path: change.path,
+      text: change.after ?? undefined,
       reason: change.reason,
       localBefore: change.localBefore,
       status: change.before === null ? '新增' : change.after === null ? '删除' : '修改',

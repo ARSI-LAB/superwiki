@@ -79,6 +79,7 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
     assignees: [],
   };
   const state = { merged: false, mergeSha: null, proposalCount: 0, bountyCount: 0, failReceipt: false };
+  let prAssignees = [];
   const host = {
     async login() {
       return 'demo';
@@ -96,7 +97,7 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
         html_url: url,
         state: state.merged ? 'closed' : 'open',
         labels: labels.map((name) => ({ name })),
-        assignees: [],
+        assignees: prAssignees,
         head: { sha: g(repo, ['rev-parse', 'refs/heads/' + branch]), ref: branch, repo: { full_name: slug } },
         base: { sha: g(repo, ['rev-parse', 'main']), ref: 'main', repo: { full_name: slug } },
         merged: state.merged,
@@ -138,8 +139,22 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
     async assignmentEvents() {
       return structuredClone(assignmentEvents);
     },
-    async label(_n, label) {
-      if (!labels.includes(label)) labels.push(label);
+    async handoff(expected, { human, owners }) {
+      const assignees = owners.map((login) => ({ login }));
+      if (expected.number === 6) {
+        issue.assignees = assignees;
+        issue.labels = issue.labels.filter((l) => l.name !== 'needs-human');
+        if (human) issue.labels.push({ name: 'needs-human' });
+        return this.issue();
+      }
+      prAssignees = assignees;
+      labels.splice(
+        0,
+        labels.length,
+        ...labels.filter((l) => l !== 'needs-human'),
+        ...(human ? ['needs-human'] : []),
+      );
+      return this.pull();
     },
     async comment(n, body) {
       if (state.failReceipt) {
@@ -717,7 +732,7 @@ if(task.number){
   fs.writeFileSync('storefront/rule/evidence.md','# 已核实 [依据](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)');
   fs.writeFileSync('storefront/PROJECT.md','# Wiki [验收](rule/evidence.md)');
 }
-fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',...(task.number ? {resolved:false} : {})}));
+fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',...(task.number ? {resolved:false,next:'none',owners:[]} : {})}));
 }
 `,
     { mode: 0o755 },
@@ -1269,4 +1284,129 @@ test('结案期间转交人工即暂停，回复后仍等待移除标签才重�
   f.issue.labels = f.issue.labels.filter((label) => label.name !== 'needs-human');
   assert.equal((await run()).status, 'closed');
   assert.equal(calls, 2);
+});
+
+test('多人求证等满 24 小时后复核，有路径继续等待，整体阻塞才清空分派转团队', async (t) => {
+  const f = await fixture(t);
+  const process = () => processItem(slug, 'bounty', 6, f.opts);
+  const file = join(f.stateDir, slug, 'storefront', 'items', 'bounty-6.json');
+  const elapse = async () => {
+    const journal = JSON.parse(await readFile(file));
+    journal.result.at = new Date(Date.now() - 86400001).toISOString();
+    await writeFile(file, JSON.stringify(journal));
+  };
+  const checks = [];
+  f.agent.bounty = async (_, task) => {
+    checks.push(task.reassess);
+    const next = ['assign', 'none', 'team'][checks.length - 1];
+    return {
+      summary: next === 'team' ? '各平台均无法复现，请核对外部环境。' : '等待已排期的补测。',
+      resolved: false,
+      next,
+      owners: next === 'assign' ? ['lin', 'zhou'] : [],
+    };
+  };
+  await process();
+  await process();
+  assert.deepEqual(checks, [false]);
+  await elapse();
+  await process();
+  assert.deepEqual(f.issue.assignees, [{ login: 'lin' }, { login: 'zhou' }]);
+  assert.ok(!f.issue.labels.some((l) => l.name === 'needs-human'));
+  await elapse();
+  await process();
+  await process();
+  assert.deepEqual(checks, [false, true, true]);
+  assert.deepEqual(f.issue.assignees, []);
+  assert.ok(f.issue.labels.some((l) => l.name === 'needs-human'));
+  assert.equal(f.comments.length, 1);
+});
+test('多人参与时只将需要本人授权的阻塞交给该成员', async (t) => {
+  const f = await fixture(t);
+  f.issue.assignees = [{ login: 'lin' }, { login: 'zhou' }];
+  f.agent.bounty = async () => ({
+    summary: '仅林可授权分享原件。',
+    resolved: false,
+    next: 'personal',
+    owners: ['lin'],
+  });
+  await processItem(slug, 'bounty', 6, f.opts);
+  assert.deepEqual(f.issue.assignees, [{ login: 'lin' }]);
+  assert.ok(f.issue.labels.some((l) => l.name === 'needs-human'));
+});
+test('要求修改后转作者助手，超时复查仍可等待，提交新稿后只交团队复审', async (t) => {
+  const f = await fixture(t);
+  const run = () => processItem(slug, 'submission', 5, f.opts);
+  const head = (await f.host.pull()).head.sha;
+  f.labels.push('needs-human');
+  await run();
+  f.host.pullReview = async () => ({
+    reviewDecision: 'CHANGES_REQUESTED',
+    reviews: [{ state: 'CHANGES_REQUESTED', submittedAt: '2026-01-01', commit: { oid: head } }],
+  });
+  await run();
+  assert.deepEqual((await f.host.pull()).assignees, [{ login: 'demo' }]);
+  assert.deepEqual(f.labels, []);
+  const file = join(f.stateDir, slug, 'storefront', 'items', 'submission-5.json');
+  const journal = JSON.parse(await readFile(file));
+  journal.revision.at -= 86400001;
+  await writeFile(file, JSON.stringify(journal));
+  let calls = 0;
+  f.agent.recheckPull = async () => {
+    calls++;
+    return { next: 'wait', reason: '已有在途补测。', owners: [] };
+  };
+  await run();
+  await run();
+  assert.equal(calls, 1);
+  assert.deepEqual(f.labels, []);
+  await writeFile(join(f.work, 'storefront/members/demo/abc.md'), '# 新稿\n实测结果。');
+  g(f.work, ['commit', '-am', '修订']);
+  g(f.work, ['push', 'origin', 'HEAD:' + f.branch]);
+  await run();
+  assert.deepEqual(f.labels, ['needs-human']);
+  assert.deepEqual((await f.host.pull()).assignees, []);
+  await f.host.handoff(await f.host.pull(), { human: true, owners: ['reader'] });
+  await run();
+  assert.deepEqual((await f.host.pull()).assignees, [{ login: 'reader' }]);
+  assert.equal(f.state.merged, false);
+});
+
+test('交接后解释发送失败可补发，认领后不会重复打扰或改回原分派', async (t) => {
+  const f = await fixture(t);
+  f.agent.bounty = async () => ({
+    resolved: false,
+    next: 'team',
+    owners: [],
+    summary: '缺少可验证材料，需要团队确认。',
+  });
+  const check = () => processItem(slug, 'bounty', 6, f.opts);
+  const deliver = f.host.comment;
+  f.host.comment = async (...args) => {
+    await deliver(...args);
+    throw Error('network after delivery');
+  };
+  await assert.rejects(check(), /network/);
+  f.host.comment = deliver;
+  assert.ok(f.issue.labels.some((l) => l.name === 'needs-human'));
+  await check();
+  assert.match(f.comments[0].body, /缺少可验证材料/);
+  f.issue.assignees = [{ login: 'lin' }];
+  await check();
+  assert.equal(f.comments.length, 1);
+  assert.deepEqual(f.issue.assignees, [{ login: 'lin' }]);
+});
+test('自动复查期间他人已认领 PR，迟到的复查结果不能清空认领人', async (t) => {
+  const f = await fixture(t);
+  await f.host.handoff(await f.host.pull(), { human: false, owners: ['zhou'] });
+  f.host.assignmentEvents = async () => [
+    { action: 'assigned', login: 'zhou', at: new Date(Date.now() - 86400001).toISOString() },
+  ];
+  f.agent.recheckPull = async () => {
+    await f.host.handoff(await f.host.pull(), { human: true, owners: ['lin'] });
+    return { next: 'team', owners: [], reason: '需要团队核实。' };
+  };
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
+  assert.deepEqual((await f.host.pull()).assignees, [{ login: 'lin' }]);
+  assert.equal(f.comments.length, 0);
 });

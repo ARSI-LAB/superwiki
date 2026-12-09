@@ -32,15 +32,18 @@ function LoadError() {
           <p role="alert" className="error">
             {errorText(error)}
           </p>
-          <button className="primary" onClick={() => void navigate('/')}>
-            重新加载
-          </button>
-          <button
-            className="secondary"
-            onClick={() => void navigate('/welcome', { state: { recover: true } })}
-          >
-            选择其他项目
-          </button>
+          <div className="actions">
+            <button type="button" className="primary" onClick={() => void navigate('/')}>
+              重新加载
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void navigate('/welcome', { state: { recover: true } })}
+            >
+              选择其他项目
+            </button>
+          </div>
         </div>
       </div>
     </main>
@@ -101,7 +104,7 @@ const router = createMemoryRouter([
       { path: 'settings', Component: Settings, loader: settingsLoader },
       { path: 'curator', Component: Curator, loader: curatorLoader },
       { path: 'drafts', Component: Drafts, loader: draftsLoader },
-      ...['tasks', 'submissions', 'bounties', 'reviews'].map((path) => ({
+      ...['tasks', 'submissions', 'bounties', 'teamTasks'].map((path) => ({
         path,
         Component: ActivityList,
         loader: activityLoader,

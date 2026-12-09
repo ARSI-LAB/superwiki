@@ -156,7 +156,9 @@ export function dream(
         const login = await host.login();
         item.report.conflicts = [];
         for (const dispute of item.disputes)
-          item.report.conflicts.push((await shareConflictIssue(repo, projectId, dispute, login)).html_url);
+          item.report.conflicts.push(
+            (await shareConflictIssue(repo, projectId, dispute, login, root)).html_url,
+          );
         await storeJson(join(root, 'experience-conflicts.json'), { repo, open: true });
       }
       if (item.cases?.length) {

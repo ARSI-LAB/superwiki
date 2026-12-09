@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { locked, readJson, writeJson } from './local.js';
+import { ensureHumanLabel, hasLabel } from './github-items.js';
 import { github } from './adapters.js';
 import { projectId } from './wiki-format.js';
 import type { ExperienceConflict } from './personal-experience.js';
@@ -9,6 +13,8 @@ interface IssueRow {
   body: string;
   state: string;
   updated_at?: string;
+  labels: { name: string }[];
+  assignees: { login: string }[];
   user: { login: string };
   pull_request?: unknown;
 }
@@ -93,20 +99,57 @@ export async function shareConflictIssue(
   project: string,
   dispute: ExperienceConflict,
   login: string,
+  stateDir: string,
 ) {
-  const existing = (await conflictIssues(repo, project, 'all')).find(
-    (r) =>
-      r.dispute.id === dispute.id &&
-      r.issue.user.login.toLowerCase() === login.toLowerCase() &&
-      (r.issue.state === 'open' ||
-        conflictIssueBody(project, r.dispute) === conflictIssueBody(project, dispute)),
-  );
-  if (existing && conflictIssueBody(project, existing.dispute) === conflictIssueBody(project, dispute))
-    return existing.issue;
+  // The Issues list can lag behind a successful POST. Keep only the number,
+  // then read the canonical item before reusing it, even across worker restarts.
+  const key = createHash('sha256')
+    .update(JSON.stringify([repo.toLowerCase(), project, login.toLowerCase(), dispute.id]))
+    .digest('hex');
+  const file = join(stateDir, 'decision-' + key + '.json');
+  return locked(file + '.lock', async () => {
+    const number = await readJson<number>(file);
+    let existing: IssueRow | undefined;
+    if (number !== null) {
+      if (!Number.isSafeInteger(number) || number < 1) throw Error('裁决回执无效。');
+      const item: IssueRow = JSON.parse(await github(repo, ['api', 'repos/' + repo + '/issues/' + number]));
+      if (
+        item.number !== number ||
+        item.pull_request ||
+        item.user.login.toLowerCase() !== login.toLowerCase() ||
+        readConflictBody(project, item.body ?? '')?.id !== dispute.id
+      )
+        throw Error('原裁决 Issue 已变化，请核对。');
+      if (item.state === 'open' || item.body === conflictIssueBody(project, dispute)) existing = item;
+    }
+    if (!existing) {
+      const matches = (await conflictIssues(repo, project, 'all')).filter(
+        (r) => r.dispute.id === dispute.id && r.issue.user.login.toLowerCase() === login.toLowerCase(),
+      );
+      existing = (
+        matches.find((r) => r.issue.state === 'open') ??
+        matches.find((r) => conflictIssueBody(project, r.dispute) === conflictIssueBody(project, dispute))
+      )?.issue;
+    }
+    const issue = await publishConflict(repo, project, dispute, login, existing);
+    if (issue.number !== number) await writeJson(file, issue.number);
+    return issue;
+  });
+}
+
+async function publishConflict(
+  repo: string,
+  project: string,
+  dispute: ExperienceConflict,
+  login: string,
+  existing?: IssueRow,
+) {
+  if (existing && existing.body.replace(/\r\n/g, '\n').trimEnd() === conflictIssueBody(project, dispute))
+    return existing;
   const body = conflictIssueBody(project, dispute);
   if (body.length > 65536) throw Error('争议内容超过 GitHub Issue 长度限制，请缩短后重试。');
   if (existing) {
-    const endpoint = 'repos/' + repo + '/issues/' + existing.issue.number + '/comments';
+    const endpoint = 'repos/' + repo + '/issues/' + existing.number + '/comments';
     const pages: { body: string; user: { login: string } }[][] = JSON.parse(
       await github(repo, ['api', '--paginate', '--slurp', endpoint + '?per_page=100']),
     );
@@ -114,16 +157,27 @@ export async function shareConflictIssue(
       await github(repo, ['api', '--method', 'POST', endpoint, '--input', '-'], {
         input: JSON.stringify({ body }),
       });
-    return existing.issue;
+    return existing;
   }
+  await ensureHumanLabel(repo);
   const issue: IssueRow = JSON.parse(
     await github(repo, ['api', '--method', 'POST', 'repos/' + repo + '/issues', '--input', '-'], {
       input: JSON.stringify({
         title: conflictIssueTitle(dispute.question),
         body,
-        labels: ['project:' + project],
+        labels: ['project:' + project, 'needs-human'],
+        assignees: dispute.scope === 'personal' ? [dispute.login] : [],
       }),
     }),
   );
+  const owners = issue.assignees.map((a) => a.login.toLowerCase());
+  if (
+    !hasLabel(issue, 'project:' + project) ||
+    !hasLabel(issue, 'needs-human') ||
+    (dispute.scope === 'personal'
+      ? owners.length !== 1 || owners[0] !== dispute.login.toLowerCase()
+      : owners.length !== 0)
+  )
+    throw Error('GitHub 已创建裁决 Issue，但未确认人工分派，请核对 ' + issue.html_url);
   return issue;
 }

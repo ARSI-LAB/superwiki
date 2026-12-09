@@ -73,7 +73,7 @@ export function Status({
   tone = 'neutral',
 }: {
   children: ReactNode;
-  tone?: 'neutral' | 'success' | 'warning';
+  tone?: 'neutral' | 'success' | 'warning' | 'danger';
 }) {
   return (
     <span className="status" data-tone={tone}>
@@ -88,6 +88,7 @@ export function CopyPrompt({
   copiedLabel = '已复制提示词',
   describedBy,
   disabled = false,
+  iconOnly = false,
 }: {
   text: string;
   disabled?: boolean;
@@ -95,23 +96,35 @@ export function CopyPrompt({
   label?: string;
   copiedLabel?: string;
   describedBy?: string;
+  iconOnly?: boolean;
 }) {
   const { run } = useWorkbench();
   const [copied, setCopied] = useState(false);
+  const status = copied ? copiedLabel : label;
+  function copy() {
+    return run(async () => {
+      await api.copyDraftText(text);
+      setCopied(true);
+    }, false);
+  }
+  if (iconOnly)
+    return (
+      <button
+        type="button"
+        className="copy-prompt-icon"
+        title={status}
+        aria-label={status}
+        aria-describedby={describedBy}
+        disabled={disabled}
+        onClick={copy}
+      >
+        <Icon name={copied ? 'check' : 'copy'} />
+      </button>
+    );
   return (
-    <Button
-      kind={kind}
-      describedBy={describedBy}
-      disabled={disabled}
-      action={() =>
-        run(async () => {
-          await api.copyDraftText(text);
-          setCopied(true);
-        }, false)
-      }
-    >
+    <Button kind={kind} describedBy={describedBy} disabled={disabled} action={copy}>
       <span className="copy-prompt-label" data-copied={copied || undefined}>
-        <span aria-live="polite">{copied ? copiedLabel : label}</span>
+        <span aria-live="polite">{status}</span>
         <span aria-hidden="true">{copied ? label : copiedLabel}</span>
       </span>
     </Button>
@@ -183,27 +196,61 @@ export function External({ url, children, kind }: { url: string; children: React
     </Button>
   );
 }
-export function SyncKnowledgeButton({ afterSync }: { afterSync(): void | Promise<void> }) {
+export function Tool({
+  label,
+  icon,
+  action,
+  pressed,
+  disabled,
+  pending,
+}: {
+  label: string;
+  icon: string;
+  action: () => void;
+  pressed?: boolean;
+  disabled?: boolean;
+  pending?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="ide-tool"
+      title={label}
+      aria-label={label}
+      aria-pressed={pressed}
+      aria-busy={pending}
+      disabled={disabled || pending}
+      onClick={action}
+    >
+      {pending ? <span className="share-spinner" aria-hidden="true" /> : <Icon name={icon} />}
+    </button>
+  );
+}
+
+export function SyncKnowledgeButton({
+  afterSync,
+  toolbar = false,
+}: {
+  afterSync(): void | Promise<void>;
+  toolbar?: boolean;
+}) {
   const { run, report } = useWorkbench();
   const [syncing, setSyncing] = useState(false);
-  return (
-    <Button
-      icon="refresh"
-      pending={syncing}
-      disabled={syncing}
-      action={() =>
-        run(async () => {
-          setSyncing(true);
-          try {
-            const snapshot = await api.sync();
-            await afterSync();
-            report(snapshot.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
-          } finally {
-            setSyncing(false);
-          }
-        })
+  const sync = () =>
+    run(async () => {
+      setSyncing(true);
+      try {
+        const snapshot = await api.sync();
+        await afterSync();
+        report(snapshot.stale ? '使用上次成功同步的版本' : '团队知识已刷新');
+      } finally {
+        setSyncing(false);
       }
-    >
+    });
+  return toolbar ? (
+    <Tool label="刷新知识" icon="refresh" pending={syncing} action={sync} />
+  ) : (
+    <Button icon="refresh" pending={syncing} disabled={syncing} action={sync}>
       刷新知识
     </Button>
   );
@@ -233,6 +280,7 @@ export function Modal({
   container?: HTMLElement;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
   const { error } = useWorkbench();
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -252,7 +300,7 @@ export function Modal({
   return createPortal(
     <dialog
       ref={dialog}
-      aria-labelledby="modal-heading"
+      aria-labelledby={headingId}
       onClose={(event) => {
         if (event.currentTarget.isConnected && !event.currentTarget.open) close();
       }}
@@ -264,7 +312,7 @@ export function Modal({
       }}
     >
       <div className="modal">
-        <h2 id="modal-heading">{title}</h2>
+        <h2 id={headingId}>{title}</h2>
         <div className="modal-body">{children}</div>
         <footer className="modal-footer">
           {error && (

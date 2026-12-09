@@ -7,33 +7,14 @@ import {
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useLoaderData, useRevalidator } from 'react-router-dom';
 import { api, base, when, type Article } from './model';
-import { Modal, Button, SyncKnowledgeButton, Empty, External, Heading, Status } from './ui';
+import { Modal, Button, Tool, SyncKnowledgeButton, Empty, External, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { AskTeam } from './AskTeam';
-import { Icon } from './Icon';
+import { WikiLayout, WikiPath } from './WikiLayout';
+import { FileGlyph } from './EditorExplorer';
 import { markdown } from './markdown';
 
-interface Folder {
-  folders: Map<string, Folder>;
-  files: Article[];
-}
 const order = new Intl.Collator('zh-CN', { numeric: true });
-function buildTree(entries: Article[]) {
-  const root: Folder = { folders: new Map(), files: [] };
-  for (const entry of entries) {
-    let parent = root;
-    for (const segment of entry.path.split('/').slice(0, -1)) {
-      let folder = parent.folders.get(segment);
-      if (!folder) {
-        folder = { folders: new Map(), files: [] };
-        parent.folders.set(segment, folder);
-      }
-      parent = folder;
-    }
-    parent.files.push(entry);
-  }
-  return root;
-}
 function ArticleBody({
   article,
   snapshot,
@@ -163,9 +144,7 @@ export function Knowledge() {
   const [selected, select] = useState(reader.current.article);
   const [resultPath, setResultPath] = useState('');
   const [openedPath, setOpenedPath] = useState('');
-  const [expanded, setExpanded] = useState(reader.current.expanded);
-  const [searchExpanded, setSearchExpanded] = useState(new Map<string, boolean>());
-  const treeElement = useRef<HTMLElement>(null);
+  const prefix = snapshot.projectId + '/';
   const citation = wikiCitation(query.trim(), snapshot.repo, snapshot.projectId);
   const citationPath = citation?.path;
   const otherVersion = !!citation && citation.commit !== snapshot.commit;
@@ -177,7 +156,15 @@ export function Knowledge() {
     return searchKnowledge(entries, term);
   }, [entries, term, citationPath, otherVersion]);
   const active = matches.find((e) => e.path === (term ? resultPath : selected)) ?? matches[0];
-  const tree = useMemo(() => buildTree(matches), [matches]);
+  const files = useMemo(() => matches.map(({ path }) => ({ path: prefix + path })), [matches, prefix]);
+  const path = active ? prefix + active.path : '';
+  const members = useMemo(
+    () =>
+      [...new Set(entries.flatMap((e) => /^members\/([^/]+)\//.exec(e.path)?.slice(1) ?? []))].sort(
+        order.compare,
+      ),
+    [entries],
+  );
   function pick(path: string) {
     setUnreadable(null);
     setOpenedPath(path);
@@ -213,10 +200,6 @@ export function Knowledge() {
       setUnreadable({ path, url: knowledgeSource(snapshot, { path, title: path }).url });
       return;
     }
-    const next = new Map(expanded);
-    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) next.set(path.slice(0, i), true);
-    reader.current.expanded = next;
-    setExpanded(next);
     setQuery('');
     pick(path);
     if (url.hash) {
@@ -236,75 +219,8 @@ export function Knowledge() {
       });
     } else
       requestAnimationFrame(() =>
-        treeElement.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' }),
+        document.querySelector('.ide-tree [aria-current="page"]')?.scrollIntoView({ block: 'nearest' }),
       );
-  }
-  function branch(folder: Folder, prefix: string, hidden = false) {
-    return (
-      <ul className="tree-branch" hidden={hidden}>
-        {[...folder.folders]
-          .sort(([a], [b]) => order.compare(a, b))
-          .map(([name, child]) => {
-            const path = prefix + name;
-            const open = term ? (searchExpanded.get(path) ?? true) : (expanded.get(path) ?? !prefix);
-            return (
-              <li key={path}>
-                <button
-                  type="button"
-                  className="tree-row tree-folder"
-                  data-act="folder"
-                  data-value={path}
-                  title={path + '/'}
-                  aria-expanded={open}
-                  onClick={() => {
-                    if (term) setSearchExpanded(new Map(searchExpanded).set(path, !open));
-                    else {
-                      const next = new Map(expanded).set(path, !open);
-                      reader.current.expanded = next;
-                      setExpanded(next);
-                    }
-                  }}
-                >
-                  <span className="tree-chevron">
-                    <Icon name="right" />
-                  </span>
-                  <span className="tree-symbol">
-                    <Icon name="folder" />
-                  </span>
-                  <span className="tree-name">{name}</span>
-                </button>
-                {branch(child, path + '/', !open)}
-              </li>
-            );
-          })}
-        {[...folder.files]
-          .sort((a, b) => order.compare(a.path, b.path))
-          .map((file) => (
-            <li key={file.path}>
-              <button
-                type="button"
-                className="tree-row tree-file"
-                data-act="article"
-                data-value={file.path}
-                aria-current={file.path === active?.path ? 'page' : undefined}
-                title={file.path + '\n' + file.title}
-                onClick={() => {
-                  if (term) {
-                    setOpenedPath(file.path);
-                    setResultPath(file.path);
-                  } else pick(file.path);
-                }}
-              >
-                <span className="tree-chevron" />
-                <span className="tree-symbol">
-                  <Icon name="file" />
-                </span>
-                <span className="tree-name">{base(file.path)}</span>
-              </button>
-            </li>
-          ))}
-      </ul>
-    );
   }
   const [external, setExternal] = useState('');
   const syncLabel = snapshot.stale ? '离线快照' : '已同步';
@@ -347,156 +263,170 @@ export function Knowledge() {
           <p>{external}</p>
         </Modal>
       )}
-      <div className="knowledge-header">
-        <Heading title="知识库">
-          <label className="workbench-search knowledge-search">
-            <Icon name="search" />
-            <input
-              type="search"
-              id="search"
-              aria-label="搜索团队知识"
-              placeholder="搜条目或粘贴 Wiki 引用链接"
-              value={query}
-              onChange={(e) => {
-                setOpenedPath('');
-                setQuery(e.target.value);
-                setResultPath('');
-                setSearchExpanded(new Map());
-              }}
-            />
-          </label>
-          <div className="knowledge-sync">
-            <div className="sync-status meta">
-              {syncBadge}
-              {syncTime}
-            </div>
-            <button
-              type="button"
-              className="sync-time-trigger"
-              aria-label={syncLabel + '，查看同步时间'}
-              title="查看同步时间"
-              popoverTarget="knowledge-sync-time"
-            >
-              {syncBadge}
-            </button>
-            <div id="knowledge-sync-time" popover="auto">
-              上次同步　{syncTime}
-            </div>
-            <Button
-              action={() =>
-                go(
-                  active
-                    ? '/editor?file=' + encodeURIComponent(snapshot.projectId + '/' + active.path)
-                    : '/editor',
-                )
-              }
-            >
-              编辑知识库
-            </Button>
-            <Button icon="folder" action={() => run(() => api.openKnowledgeFolder())}>
-              {navigator.platform.startsWith('Mac')
+      <WikiLayout
+        title="知识库"
+        repo={snapshot.repo}
+        projectId={snapshot.projectId}
+        tools={
+          <Tool
+            label={
+              navigator.platform.startsWith('Mac')
                 ? '在访达中查看'
                 : navigator.platform.startsWith('Win')
                   ? '在文件资源管理器中查看'
-                  : '在文件管理器中查看'}
-            </Button>
-            <SyncKnowledgeButton afterSync={revalidate} />
-          </div>
-        </Heading>
-      </div>
-      {unreadable && (
-        <div role="status">
-          当前快照中没有可阅读的页面：{unreadable.path}{' '}
-          <External url={unreadable.url}>在来源仓库查看</External>
-          <Button action={() => setUnreadable(null)}>关闭提示</Button>
-        </div>
-      )}
-      {snapshot.stale && snapshot.syncError && (
-        <details>
-          <summary>查看同步失败原因</summary>
-          <p>{snapshot.syncError}</p>
-          <p>连接恢复后，点页面上方的「刷新知识」重试。</p>
-        </details>
-      )}
-      {active ? (
-        <div className="knowledge-split">
-          <nav className="knowledge-tree" ref={treeElement} aria-label="知识文件">
-            <div className="tree-heading flex items-center justify-between">
-              <strong>知识文件</strong>
-              <span>{matches.length} 篇</span>
-            </div>
-            {branch(tree, '')}
-          </nav>
-          <section className="detail knowledge-detail" aria-label="阅读区" tabIndex={0}>
-            {active.path === 'members/index.md' && (
-              <nav aria-label="项目成员">
-                {[...(buildTree(entries).folders.get('members')?.folders ?? [])]
-                  .sort(([a], [b]) => order.compare(a, b))
-                  .map(([login]) => {
-                    const prefix = 'members/' + login + '/';
-                    const entry =
-                      entries.find((e) => e.path === prefix + 'index.md') ??
-                      entries.find((e) => e.path.startsWith(prefix));
-                    return (
-                      entry && (
-                        <Button key={login} action={() => follow('./' + entry.path.slice('members/'.length))}>
-                          {'@' + login}
-                        </Button>
-                      )
-                    );
-                  })}
-              </nav>
+                  : '在文件管理器中查看'
+            }
+            icon="folder"
+            action={() => run(() => api.openKnowledgeFolder())}
+          />
+        }
+        search={{
+          files,
+          active: path,
+          snapshotPrefix: prefix,
+          value: query,
+          change(value) {
+            setOpenedPath('');
+            setQuery(value);
+            setResultPath('');
+            setUnreadable(null);
+          },
+          select(p) {
+            const file = p.slice(prefix.length);
+            if (term) {
+              setOpenedPath(file);
+              setResultPath(file);
+              setUnreadable(null);
+            } else pick(file);
+          },
+          open: (p) => pick(p.slice(prefix.length)),
+        }}
+        tabs={
+          <div className="ide-tabscroll" aria-label="已打开的文件">
+            {active && (
+              <div className="ide-tab current">
+                <span title={path}>
+                  <FileGlyph path={path} />
+                  {base(path)}
+                </span>
+              </div>
             )}
-            {/^(rule|workflow|skill|memory)\/index\.md$/.test(active.path) &&
-              /^# [^\n]+$/.test(active.body.trim()) && (
-                <section>
-                  <p>这个栏目还没有团队条目。</p>
-                  <AskTeam />
-                  <Button action={() => go('/drafts')}>贡献第一份经验</Button>
-                </section>
-              )}
-            <ArticleBody
-              key={active.path}
-              opened={openedPath === active.path}
-              article={active}
-              snapshot={snapshot}
-              follow={follow}
+          </div>
+        }
+        tabTools={
+          <>
+            <SyncKnowledgeButton toolbar afterSync={revalidate} />
+            <Tool
+              label="编辑知识库"
+              icon="rename"
+              action={() => {
+                if (active) reader.current.article = active.path;
+                go(active ? '/editor?file=' + encodeURIComponent(path) : '/editor');
+              }}
             />
+          </>
+        }
+        status={
+          <>
+            <span>正式知识 · 仅预览</span>
+            {syncBadge}
+            {syncTime}
+            <div />
+            <span>{matches.length} 篇</span>
+          </>
+        }
+      >
+        {active && <WikiPath path={path} />}
+        <div className="ide-panes">
+          <section className="ide-preview detail knowledge-detail" aria-label="阅读区" tabIndex={0}>
+            {(unreadable || (snapshot.stale && snapshot.syncError)) && (
+              <div className="knowledge-notices">
+                {unreadable && (
+                  <div className="knowledge-notice">
+                    <p role="status">当前快照中没有可阅读的页面：{unreadable.path}</p>
+                    <div className="actions">
+                      <External url={unreadable.url}>在来源仓库查看</External>
+                      <Button kind="link" action={() => setUnreadable(null)}>
+                        关闭提示
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {snapshot.stale && snapshot.syncError && (
+                  <details className="knowledge-notice">
+                    <summary>查看同步失败原因</summary>
+                    <p>{snapshot.syncError}</p>
+                    <p>连接恢复后，点页面上方的「刷新知识」重试。</p>
+                  </details>
+                )}
+              </div>
+            )}
+            {active ? (
+              <div className="ide-prose">
+                {active.path === 'members/index.md' && (
+                  <nav className="knowledge-member-actions actions" aria-label="项目成员">
+                    {members.map((login) => {
+                      const prefix = 'members/' + login + '/';
+                      const entry =
+                        entries.find((e) => e.path === prefix + 'index.md') ??
+                        entries.find((e) => e.path.startsWith(prefix));
+                      return (
+                        entry && (
+                          <Button
+                            key={login}
+                            action={() => follow('./' + entry.path.slice('members/'.length))}
+                          >
+                            {'@' + login}
+                          </Button>
+                        )
+                      );
+                    })}
+                  </nav>
+                )}
+                <ArticleBody
+                  key={active.path}
+                  opened={openedPath === active.path}
+                  article={active}
+                  snapshot={snapshot}
+                  follow={follow}
+                />
+              </div>
+            ) : citation ? (
+              <Empty
+                icon="book"
+                title={otherVersion ? '引用的版本和你电脑上的版本不同' : '你电脑上的知识库里没有这篇内容'}
+                hint="打开 Agent 引用的 GitHub 原文，可以核对当时的内容。"
+              >
+                <Button action={() => setQuery('')}>清除搜索</Button>
+                <External url={citation.url} kind="primary">
+                  查看引用时的原文
+                </External>
+              </Empty>
+            ) : (
+              <Empty
+                icon={term ? 'search' : 'book'}
+                title={term ? '没有匹配的条目' : '这个项目还没有知识条目'}
+                hint={
+                  term
+                    ? '换个关键词试试，也可以请同事帮忙。'
+                    : '可以从一份经验草稿开始，写下你在项目里验证过的做法。'
+                }
+              >
+                {term ? (
+                  <Button action={() => setQuery('')}>清除搜索</Button>
+                ) : (
+                  <Button action={() => go('/drafts')}>去写第一份草稿</Button>
+                )}
+                <AskTeam
+                  question={query.trim()}
+                  checked={term ? '已在团队知识库搜索「' + query.trim() + '」，未找到匹配条目。' : ''}
+                  kind="primary"
+                />
+              </Empty>
+            )}
           </section>
         </div>
-      ) : citation ? (
-        <Empty
-          icon="book"
-          title={otherVersion ? '引用的版本和你电脑上的版本不同' : '你电脑上的知识库里没有这篇内容'}
-          hint="打开 Agent 引用的 GitHub 原文，可以核对当时的内容。"
-        >
-          <Button action={() => setQuery('')}>清除搜索</Button>
-          <External url={citation.url} kind="primary">
-            查看引用时的原文
-          </External>
-        </Empty>
-      ) : (
-        <Empty
-          icon={term ? 'search' : 'book'}
-          title={term ? '没有匹配的条目' : '这个项目还没有知识条目'}
-          hint={
-            term
-              ? '换个关键词试试，也可以请同事帮忙。'
-              : '可以从一份经验草稿开始，写下你在项目里验证过的做法。'
-          }
-        >
-          {term ? (
-            <Button action={() => setQuery('')}>清除搜索</Button>
-          ) : (
-            <Button action={() => go('/drafts')}>去写第一份草稿</Button>
-          )}
-          <AskTeam
-            question={query.trim()}
-            checked={term ? '已在团队知识库搜索「' + query.trim() + '」，未找到匹配条目。' : ''}
-            kind="primary"
-          />
-        </Empty>
-      )}
+      </WikiLayout>
     </>
   );
 }

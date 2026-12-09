@@ -49,9 +49,21 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
     '增加两个站点的笔记',
   );
   await git('-C', editor, 'push', '-q', 'origin', 'HEAD:main');
+  await page.evaluate(() => {
+    const refresh = document.querySelector('.ide-tabtools button[title="刷新知识"]');
+    const observer = new MutationObserver(() => {
+      if (refresh.disabled && refresh.getAttribute('aria-busy') === 'true') {
+        refresh.dataset.sawBusy = 'true';
+        observer.disconnect();
+      }
+    });
+    observer.observe(refresh, { attributes: true });
+  });
   await button('刷新知识').click();
   await ready();
 
+  assert.equal(await button('刷新知识').getAttribute('data-saw-busy'), 'true');
+  assert.ok(await button('刷新知识').isEnabled());
   const tree = page.locator('[aria-label="知识文件"]');
   const folder = (name) => tree.locator('button[data-act="folder"][data-value="' + name + '"]');
   const file = (name) => tree.locator('button[data-act="article"][data-value="' + name + '"]');
@@ -70,6 +82,22 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   assert.equal(await file(coast).isVisible(), false);
 
   const search = page.getByRole('searchbox');
+  assert.equal(await search.getAttribute('placeholder'), '查找文件');
+  for (const label of ['刷新知识', '编辑知识库']) {
+    const tool = page.locator('.ide-tabtools').getByTitle(label);
+    await tool.waitFor();
+    assert.equal(await tool.innerText(), '');
+    assert.equal(await tool.locator('svg').count(), 1);
+  }
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+p' : 'Control+p');
+  assert.ok(await search.evaluate((field) => field === document.activeElement));
+  await search.fill('notes.md');
+  await search.press('ArrowDown');
+  assert.equal(await tree.locator('button.file:focus').count(), 1);
+  await search.fill('河谷观测记录');
+  await search.press('Enter');
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await page.locator('.detail .source').innerText(), inland);
   await search.fill('观测 潮位');
   assert.equal(await folder('观测').getAttribute('aria-expanded'), 'true');
   assert.equal(await folder('观测/海岸').getAttribute('aria-expanded'), 'true');
@@ -124,7 +152,20 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   const originalHost = await readFile(env.GH_STATE, 'utf8');
   const base = (await git('--git-dir', gitdir, 'rev-parse', 'main')).stdout.trim();
   const name = await page.locator('.detail .source').innerText();
+  const divider = page.getByRole('separator', { name: '调整资源管理器宽度' });
+  await divider.press('ArrowRight');
+  const layout = () => page.locator('.ide-crumb').boundingBox();
+  const previewBounds = await layout();
+  await page.locator('.ide-preview article').waitFor();
+  assert.equal(await button('新建文件').count(), 0);
+  assert.equal(await page.locator('.monaco-editor').count(), 0);
   await button('编辑知识库').click();
+  await button('新建文件').waitFor();
+  assert.deepEqual(await layout(), previewBounds);
+  assert.equal(
+    await page.locator('.ide-tab.current button').first().getAttribute('title'),
+    'storefront/' + name,
+  );
   const surface = page.locator('.monaco-editor .view-lines');
   const replaceText = async (value) => {
     await surface.click({ position: { x: 8, y: 8 } });

@@ -19,6 +19,7 @@ import {
 import { searchKnowledge } from './wiki-links.js';
 import { markdownTitle } from './wiki-format.js';
 import { readWikiTree, type WikiBlob } from './wiki-tree.js';
+import { trackWikiUsage } from './wiki-usage.js';
 
 type WikiLocation = Pick<Project, 'projectDir' | 'repo' | 'projectId'>;
 
@@ -198,8 +199,9 @@ export async function syncBound(p: WikiLocation) {
   });
 }
 
-export async function sync(projectDir: string) {
-  return syncBound(await binding(projectDir));
+export async function sync(projectDir: string, fromAgent = false) {
+  const project = await binding(projectDir);
+  return fromAgent ? trackWikiUsage(project, 'skill', () => syncBound(project)) : syncBound(project);
 }
 export async function getProject(projectDir: string) {
   const p = await binding(projectDir);

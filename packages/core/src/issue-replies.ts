@@ -4,6 +4,9 @@ import { parseCuratorReceipt } from './curator-receipt.js';
 export interface IssueTimelineEvent {
   event: string;
   id?: number;
+  actor?: { login: string } | null;
+  label?: { name: string } | null;
+  created_at?: string;
   assignee?: { login: string } | null;
   user?: { login: string } | null;
   body?: string;
@@ -37,4 +40,47 @@ export async function issueTimeline(
     { signal },
   );
   return (JSON.parse(pages) as IssueTimelineEvent[][]).flat();
+}
+
+// Queue membership always comes from the current fields. Only a team claim
+// permits release. A direct assignment, including a single label+owner PATCH,
+// must not turn a personal decision into an open team task.
+export function humanStep(events: IssueTimelineEvent[], login: string) {
+  const member = login.toLowerCase();
+  const owners = new Set<string>();
+  let start: IssueTimelineEvent | undefined;
+  let claimed = false;
+  let replied = false;
+  for (const event of events) {
+    if (event.label?.name.toLowerCase() === 'needs-human' && ['labeled', 'unlabeled'].includes(event.event)) {
+      start = event.event === 'labeled' ? event : undefined;
+      claimed = replied = false;
+    }
+    const owner = event.assignee?.login.toLowerCase();
+    if (owner && (event.event === 'assigned' || event.event === 'unassigned')) {
+      if (owner === member) replied = false;
+      if (event.event === 'unassigned') owners.delete(owner);
+      else {
+        if (
+          start &&
+          !owners.size &&
+          event.actor?.login.toLowerCase() === owner &&
+          (!start.created_at || start.created_at !== event.created_at)
+        )
+          claimed = true;
+        owners.add(owner);
+      }
+    }
+    if (
+      start &&
+      owners.has(member) &&
+      event.event === 'commented' &&
+      event.user?.login.toLowerCase() === member &&
+      event.body?.trim() &&
+      !parseCuratorReceipt(event.body) &&
+      !/<!-- superwiki:member-(?:reply|handoff) [a-f0-9]{64} -->$/.test(event.body.trimEnd())
+    )
+      replied = true;
+  }
+  return { transferable: claimed && owners.has(member), replied };
 }

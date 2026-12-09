@@ -79,13 +79,13 @@ export const assistantCommands = [
   defineCommand({
     name: 'assistant configure',
     flags: settings,
-    description: '配置本地整理和提问跟进',
+    description: '配置本地整理和 Issue、PR 跟进',
     run: (ctx) => configure(ctx),
   }),
   ...(
     [
       ['review', 'assistant review', '从项目新增或续写的 Codex 会话整理个人经验'],
-      ['scan', 'assistant scan', '检查分派给我的问题'],
+      ['scan', 'assistant scan', '检查分派给我的 Issue 和 PR'],
     ] as const
   ).map(([task, name, description]) =>
     defineCommand({
@@ -97,14 +97,14 @@ export const assistantCommands = [
       },
       format: () =>
         '已请求' +
-        (task === 'review' ? '整理个人经验' : '检查分派给我的问题') +
+        (task === 'review' ? '整理个人经验' : '检查分派给我的 Issue 和 PR') +
         '。运行 superwiki assistant status 查看进度。',
     }),
   ),
   defineCommand({
     name: 'assistant reply',
     requiredFlags: ['issue', 'revision', 'body-file'],
-    description: '先用 assistant status 预览讨论版本，再确认回复原 Issue',
+    description: '先用 assistant status 预览讨论版本，再确认回复原 Issue 或 PR',
     async run({ project, values }) {
       if (!values.issue || !values.revision || !values['body-file'])
         throw new core.SuperWikiError(

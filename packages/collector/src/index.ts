@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { binding, githubCodeName, local, locked, readJson, writeJson } from '@superwiki/core';
 export { collectorSettings, saveCollectorSettings, type CollectorSettingsInput } from './provider.js';
 export { redact as redactExperienceText } from './privacy.js';
@@ -23,14 +24,31 @@ import { renderSession } from './render.js';
 import { codexFiles, readSessionFile, type SessionFile } from './sessions.js';
 import { SessionProjects, type SessionProject } from './session-project.js';
 
-export { recentProjectSessions } from './session-index.js';
+export { createProjectSessionList } from './session-index.js';
 import { indexedRollout } from './session-index.js';
 
-export async function summarizeProjectSession(projectDir: string, id: string) {
+async function projectSession(projectDir: string, path: string, id?: string) {
   const project = await binding(projectDir);
-  const file = await readSessionFile(await indexedRollout(id));
+  const file = await readSessionFile(path);
+  if (id !== undefined && file.meta.threadId !== id) throw Error('所选会话已变化，请重新选择。');
   const route = await new SessionProjects(undefined, project).forProject(file.meta);
-  if (file.meta.threadId !== id || !route) throw Error('所选会话与当前项目不符，请重新打开列表。');
+  if (!route) throw Error('所选会话与当前项目不符，请选择属于当前项目的 Codex 会话。');
+  return { route, file };
+}
+
+export async function inspectProjectSessionFile(projectDir: string, path: string) {
+  const { file } = await projectSession(projectDir, await realpath(path));
+  return { id: file.meta.threadId, path: file.path, name: basename(path) };
+}
+
+export async function summarizeProjectSession(
+  projectDir: string,
+  source: string | { id: string; path: string },
+) {
+  const { route, file } =
+    typeof source === 'string'
+      ? await projectSession(projectDir, await indexedRollout(source), source)
+      : await projectSession(projectDir, source.path, source.id);
   const ready = await prepare(route, file);
   return (await complete([ready]))[0]!;
 }

@@ -1,6 +1,5 @@
 import { readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { findBinding, git } from '@superwiki/core';
 import { traceHome } from './sessions.js';
 
 function within(root: string, path: string) {
@@ -17,64 +16,96 @@ async function openIndex() {
   const name = names
     .filter((n) => /^state_\d+\.sqlite$/.test(n))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0];
-  if (!name) throw Error('找不到本机 Codex 会话索引，可以在原会话复制并使用提示词。');
+  if (!name) throw Error('找不到本机 Codex 会话索引。');
   const { DatabaseSync } = await import('node:sqlite');
   return new DatabaseSync(join(home, name), { readOnly: true });
 }
 
-export async function recentProjectSessions(projectDir: string, limit = 50) {
-  if (!Number.isSafeInteger(limit) || limit < 1) throw Error('无效的会话数量。');
-  const worktrees = (await git(projectDir, ['worktree', 'list', '--porcelain', '-z']))
-    .split('\0')
-    .filter((x) => x.startsWith('worktree '))
-    .map((x) => x.slice(9));
-  const root = await realpath(projectDir);
-  const roots = new Set([root, projectDir]);
-  for (const dir of worktrees) {
-    if (!roots.has(dir) && !(await findBinding(dir).catch(() => true))) roots.add(dir);
-  }
-  const db = await openIndex();
-  try {
-    const folders = db.prepare('SELECT DISTINCT cwd FROM threads WHERE archived=0').all();
-    const dirs: string[] = [];
-    for (const { cwd } of folders) {
-      if (typeof cwd !== 'string' || !isAbsolute(cwd)) continue;
-      if (roots.has(cwd)) dirs.push(cwd);
-      else if ([...roots].some((dir) => within(dir, cwd))) {
-        const top = await git(cwd, ['rev-parse', '--show-toplevel']).catch(() => null);
-        if (top && roots.has(top)) dirs.push(cwd);
-      }
-    }
-    if (!dirs.length) return [];
-    const columns = new Set(
-      db
-        .prepare('PRAGMA table_info(threads)')
-        .all()
-        .map((row) => row.name),
-    );
-    const title = columns.has('name') ? "COALESCE(NULLIF(name,''),title)" : 'title';
-    const updated = columns.has('updated_at_ms')
-      ? 'COALESCE(updated_at_ms, updated_at*1000)'
-      : 'updated_at*1000';
-    return db
+interface SessionCursor {
+  updated: number;
+  id: string;
+}
+
+const pageSize = 50;
+
+const mainSessions = "archived=0 AND source NOT LIKE '%subagent%' AND agent_role IS NULL";
+
+type SessionIndex = Awaited<ReturnType<typeof openIndex>>;
+
+async function sessionScope(db: SessionIndex, projectDir: string, columns: ReadonlySet<unknown>) {
+  const root = await realpath(projectDir).catch(() => projectDir);
+  const roots = JSON.stringify([...new Set([projectDir, root])]);
+  const hasCatalog =
+    columns.has('project_id') &&
+    db
       .prepare(
-        `SELECT id, ${title} AS title, ${updated} AS updated FROM threads
-      WHERE archived=0 AND source NOT LIKE '%subagent%' AND agent_role IS NULL
-      AND cwd IN (SELECT value FROM json_each(?))
-      ORDER BY updated DESC,id DESC LIMIT ?`,
+        "SELECT COUNT(*) AS count FROM sqlite_schema WHERE type='table' AND name IN ('projects', 'project_roots')",
       )
-      .all(JSON.stringify(dirs), limit)
-      .map((row) => ({
-        id: String(row.id),
-        title: String(row.title || row.id)
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 160),
-        updated: new Date(Number(row.updated)).toISOString(),
-      }));
-  } finally {
-    db.close();
-  }
+      .get()?.count === 2;
+  const ids = hasCatalog
+    ? db
+        .prepare(
+          `SELECT roots.project_id FROM project_roots AS roots JOIN projects ON projects.id = roots.project_id
+          GROUP BY roots.project_id
+          HAVING MIN(roots.path IN (SELECT value FROM json_each(?))) = 1`,
+        )
+        .all(roots)
+        .map((row) => String(row.project_id))
+    : null;
+  return { roots, ids };
+}
+
+export function createProjectSessionList(projectDir: string) {
+  let scope: Awaited<ReturnType<typeof sessionScope>> | undefined;
+  let cursor: SessionCursor | undefined;
+
+  return async (more = false) => {
+    if (more && !cursor) return { rows: [], hasMore: false };
+    const before = more ? cursor : undefined;
+    const db = await openIndex();
+    try {
+      const columns = new Set(
+        db
+          .prepare('PRAGMA table_info(threads)')
+          .all()
+          .map((row) => row.name),
+      );
+      scope ??= await sessionScope(db, projectDir, columns);
+      const title = columns.has('name') ? "COALESCE(NULLIF(name,''),title)" : 'title';
+      const updated = columns.has('updated_at_ms')
+        ? 'COALESCE(updated_at_ms, updated_at*1000)'
+        : 'updated_at*1000';
+      const cwd = 'cwd IN (SELECT value FROM json_each(?))';
+      const filter = scope.ids
+        ? `((project_id IS NULL AND ${cwd}) OR project_id IN (SELECT value FROM json_each(?)))`
+        : cwd;
+      const args = scope.ids ? [scope.roots, JSON.stringify(scope.ids)] : [scope.roots];
+      const batch = db
+        .prepare(
+          `SELECT id, ${title} AS title, ${updated} AS updated FROM threads
+          WHERE ${mainSessions} AND ${filter}
+          AND (? IS NULL OR (${updated}, id) < (?, ?))
+          ORDER BY updated DESC,id DESC LIMIT ?`,
+        )
+        .all(...args, before?.updated ?? null, before?.updated ?? null, before?.id ?? null, pageSize + 1);
+      const last = batch[pageSize - 1];
+      cursor =
+        batch.length > pageSize && last ? { updated: Number(last.updated), id: String(last.id) } : undefined;
+      return {
+        hasMore: !!cursor,
+        rows: batch.slice(0, pageSize).map((row) => ({
+          id: String(row.id),
+          title: String(row.title || row.id)
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 160),
+          updated: new Date(Number(row.updated)).toISOString(),
+        })),
+      };
+    } finally {
+      db.close();
+    }
+  };
 }
 
 export async function indexedRollout(id: string) {
@@ -82,9 +113,7 @@ export async function indexedRollout(id: string) {
   let path;
   try {
     path = db
-      .prepare(
-        "SELECT rollout_path FROM threads WHERE id=? AND archived=0 AND source NOT LIKE '%subagent%' AND agent_role IS NULL",
-      )
+      .prepare(`SELECT rollout_path FROM threads WHERE id=? AND ${mainSessions}`)
       .get(id)?.rollout_path;
   } finally {
     db.close();

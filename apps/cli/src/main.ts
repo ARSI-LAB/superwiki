@@ -10,6 +10,7 @@ const groups: Record<string, string> = {
   wiki: '管理团队知识库，同步和搜索知识',
   draft: '预览草稿并分享为 PR',
   member: '查看个人活动，分享成员首页',
+  task: '查看、认领和交接 Issue 与 PR',
   question: '查阅或发布团队问题',
   assistant: '管理个人自动化，整理经验和跟进提问',
   curator: '运行和管理团队自动化',

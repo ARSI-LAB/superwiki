@@ -29,6 +29,7 @@ export {
 export {
   init,
   inspectDirectory,
+  inspectWikiConnection,
   inspectWikiRepository,
   listWikiProjects,
   addWikiProject,
@@ -37,6 +38,7 @@ export {
   projectPrompt,
 } from './workspace.js';
 export { snapshotImage, sync, listKnowledge, listTeamKnowledge, getProject } from './knowledge.js';
+export { wikiUsage, trackWikiUsage } from './wiki-usage.js';
 export { checkWikiPath, readWikiTree, InvalidWikiTree } from './wiki-tree.js';
 export { readWikiFormat, previewWikiFormat, publishWikiFormat } from './wiki-format-edit.js';
 export {
@@ -69,9 +71,9 @@ export {
   readCachedActivity,
   listBounties,
   getBounty,
-  assistantBounty,
-  assignedBountyNumbers,
-  listReviews,
+  assistantWork,
+  assignedWork,
+  type WorkKind,
   createBounty,
   type TeamQuestion,
 } from './activity.js';
@@ -113,3 +115,19 @@ export {
 export { shareProfile } from './member-profile.js';
 export { codexCommand } from './codex-command.js';
 export { openAgentTools, tool, type AgentTools } from './agent-tools.js';
+export {
+  workRoute,
+  reviewStatus,
+  type PullReviews,
+  readWork,
+  handoffWork,
+  projectPull,
+  projectIssue,
+  changeTask,
+  maintainsWiki,
+  workChanged,
+  WorkChangedError,
+  type TaskAction,
+  type WorkSnapshot,
+  type WorkTarget,
+} from './work-items.js';

@@ -1,18 +1,11 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "status",
-    "summary",
-    "resolved"
-  ],
+  "required": ["status", "summary", "resolved", "next", "owners"],
   "properties": {
     "status": {
       "type": "string",
-      "enum": [
-        "completed",
-        "tool_error"
-      ],
+      "enum": ["completed", "tool_error"],
       "description": "completed 表示本轮可执行的步骤已完成，包括已发起求证、等待人工回复、没有新材料或缺少可选的 <projectId>/curator/memory.md。tool_error 仅用于必要的工具或服务发生技术故障，例如 GitHub 返回 503，恢复后需要用相同输入重试。"
     },
     "summary": {
@@ -22,6 +15,18 @@
     "resolved": {
       "type": "boolean",
       "description": "证据已覆盖原问题且可以关闭时为 true。"
+    },
+    "next": {
+      "type": "string",
+      "enum": ["none", "assign", "team", "personal"],
+      "description": "none 表示已解决或等待明确的结果，assign 邀请个人助手求证，team 整体阻塞交团队认领，personal 必须由特定成员本人处理。"
+    },
+    "owners": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "assign 或 personal 时的目标 GitHub 账号集合，其他情况为空。"
     }
   }
 }

@@ -43,6 +43,11 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
   await page.getByText(/bad.md.*UTF-8/).waitFor();
   await page.getByText(/中文.md.*命名/).waitFor();
   await page.locator('[data-act="draft"][aria-current=true]').filter({ hasText: '最近的草稿' }).waitFor();
+  await page.getByLabel('搜索草稿').fill('不存在的标题');
+  await page.getByText('没有匹配的草稿').waitFor();
+  assert.equal(await button('预览分享').count(), 0);
+  await button('清空搜索').click();
+  await page.locator('.draft-identity').getByRole('heading', { name: '最近的草稿' }).waitFor();
   await page.getByLabel('搜索草稿').fill('更早');
   assert.equal(await page.locator('[data-act="draft"]').count(), 1);
   await page.locator('[data-act="draft"]').click();
@@ -54,8 +59,11 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
     const file = section + '/index.md';
     await page.getByRole('searchbox', { name: '搜索团队知识' }).fill(file);
     await page.locator('[data-act=article][data-value="' + file + '"]').click();
-    await page.getByText('这个栏目还没有团队条目。').waitFor();
-    await button('贡献第一份经验').waitFor();
+    await page.locator('article .knowledge-path').filter({ hasText: file }).waitFor();
+    await page.locator('article .knowledge-title').waitFor();
+    assert.equal(await page.getByText('这个栏目还没有团队条目。').count(), 0);
+    assert.equal(await button('向团队提问').count(), 0);
+    assert.equal(await button('贡献第一份经验').count(), 0);
     await button('编辑知识库').waitFor();
   }
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -89,7 +97,7 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
 test('目录搬迁时可取消移除并重新定位到原来的绑定', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
-  const old = path.join(f.temp, 'old'),
+  const old = path.join(f.temp, 'old-' + 'x'.repeat(120)),
     moved = path.join(f.temp, 'moved');
   await cp(f.project, old, { recursive: true });
   await rename(old, moved);
@@ -99,11 +107,28 @@ test('目录搬迁时可取消移除并重新定位到原来的绑定', async (t
   await writeFile(configFile, JSON.stringify(settings));
   const { page, app } = await f.openProfile(f.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 520));
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.getByRole('button', { name: /^切换项目/ }).click();
   await page.getByTitle(old, { exact: true }).click();
   await button('从工作台移除该记录').click();
   const modal = page.getByRole('dialog', { name: '从工作台移除此项目？' });
   await modal.getByText(old, { exact: true }).waitFor();
+  assert.ok(
+    await modal.evaluate((node) => {
+      const description = node.querySelector('.modal-body > p');
+      const path = node.querySelector('.modal-body code');
+      const footer = node.querySelector('footer');
+      const bounds = node.getBoundingClientRect();
+      return (
+        getComputedStyle(description).color === getComputedStyle(node).color &&
+        path.scrollWidth <= path.clientWidth &&
+        bounds.top >= 0 &&
+        footer.getBoundingClientRect().bottom <= window.innerHeight &&
+        node.contains(document.activeElement)
+      );
+    }),
+  );
   await modal.getByRole('button', { name: '取消' }).click();
   await modal.waitFor({ state: 'hidden' });
   await page.locator('#project-popup:popover-open').waitFor();

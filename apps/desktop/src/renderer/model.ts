@@ -14,7 +14,7 @@ export const labels = {
   knowledge: '知识库',
   ask: 'Agent 助手',
   bounties: '团队问答',
-  reviews: '审阅分享',
+  teamTasks: '团队待办',
   curator: '团队自动化',
   settings: '项目设置',
 };

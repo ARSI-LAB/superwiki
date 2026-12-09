@@ -119,7 +119,7 @@ export function assetsRoot() {
 
 export function memberPrompt(repo: string, guide = officialInstallGuide) {
   if (!/^https:\/\/[^\s]+$/.test(guide)) throw new Error('安装指南需要有效的 HTTPS 地址。');
-  return `请在当前代码项目中运行以下命令，接入团队 Wiki：
+  return `请在当前代码项目中运行以下命令，接入团队 Wiki。确认当前 gh 登录账号拥有该知识库的 Write 或更高权限。
 superwiki wiki projects ${repoURL(repo)} --json
 请成员从列表选择项目，用所选标识替换 PROJECT_ID 后运行：
 superwiki project join ${repoURL(repo)} --project-id PROJECT_ID --json

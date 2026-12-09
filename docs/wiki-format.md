@@ -99,7 +99,7 @@ Dreaming 首次收录带有已核实仓库来源的知识时补充登记。成�
 
 ## 阅读和自动化
 
-同步得到所选项目的固定版本快照，入口是 `PROJECT.md`。引用使用 GitHub 上的实际文件路径，例如 `https://github.com/acme/team-wiki/blob/<commit>/storefront/workflow/退款处理.md`。提问、检索、活动和编辑都跟随当前项目。团队提问同时带有 `bounty` 和 `project:<标识>` 标签。
+同步得到所选项目的固定版本快照，入口是 `PROJECT.md`。引用使用 GitHub 上的实际文件路径，例如 `https://github.com/acme/team-wiki/blob/<commit>/storefront/workflow/退款处理.md`。提问、检索、活动和编辑都跟随当前项目。团队提问同时带有 `bounty` 和 `project:<标识>` 标签。裁决 Issue 和项目 PR 也标明项目。人工待办统一使用 `needs-human` 和 GitHub 负责人，详见[协作规则](issue-pr-workflow.md)。
 
 例如同一人把本地检出从商城改绑到商家后台，执行 `superwiki project join acme/team-wiki --project-id merchant-console` 后，新的投稿进入 `merchant-console/members/alice/`。若需要同时使用两套知识，可以给两个本地检出分别绑定项目。修改根目录的 `format.md` 会影响此 Wiki 的所有项目。
 

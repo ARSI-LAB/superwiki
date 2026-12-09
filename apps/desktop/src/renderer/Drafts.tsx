@@ -3,10 +3,19 @@ import type { draftsLoader } from './loaders';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate, useRevalidator } from 'react-router-dom';
 import { api, errorText, when } from './model';
+import { Icon } from './Icon';
 import { DraftDiff } from './DraftDiff';
-import { SharePreview } from './SharePreview';
+import { MarkdownArticle } from './SharePreview';
 import { Button, Empty, Heading, Modal, Refresh } from './ui';
 import { useWorkbench } from './workbench';
+
+const draftTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
 
 type Draft = Awaited<ReturnType<typeof api.draft>>;
 type Preview = Awaited<ReturnType<typeof api.preview>>;
@@ -25,6 +34,7 @@ function Editor({ draft }: { draft: Draft }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const editing = new URLSearchParams(location.search).has('edit') && !draft.readOnly;
   const [diff, setDiff] = useState<Preview['diff'] | null>(null);
+  const [readingPath, setReadingPath] = useState('');
   const [diffError, setDiffError] = useState('');
   useEffect(() => {
     if (editing || draft.kind === 'issue') return;
@@ -98,19 +108,23 @@ function Editor({ draft }: { draft: Draft }) {
     return () => window.removeEventListener('beforeunload', unload);
   }, [flush, report]);
   return (
-    <section className="detail">
+    <section className="detail draft-detail" aria-label="草稿详情">
       <div className="toolbar flex flex-wrap items-center justify-between">
-        <span
-          className={conflict ? 'meta warning' : 'meta'}
-          id="save-status"
-          data-saved={status === '已保存到本机' || undefined}
-          role="status"
-        >
-          {editing ? status || '已保存到本机' : draft.title}
-        </span>
+        <div className="draft-identity">
+          <h2 title={draft.title}>{draft.title}</h2>
+          <span
+            className={conflict ? 'meta warning' : 'meta'}
+            id="save-status"
+            data-saved={status === '已保存到本机' || undefined}
+            role="status"
+          >
+            {editing ? status || '已保存到本机' : draft.id}
+          </span>
+        </div>
         <div className="actions">
           {!draft.readOnly && (
             <Button
+              icon={editing ? 'git' : 'rename'}
               disabled={publishing || busy}
               action={() =>
                 run(async () => {
@@ -121,13 +135,19 @@ function Editor({ draft }: { draft: Draft }) {
                 })
               }
             >
-              {editing ? '查看差异' : '编辑草稿'}
+              {editing ? '预览正文' : '编辑草稿'}
             </Button>
           )}
-          <Button disabled={publishing || busy} action={() => setConfirmDelete(true)}>
+          <Button
+            icon="trash"
+            kind="link draft-discard"
+            disabled={publishing || busy}
+            action={() => setConfirmDelete(true)}
+          >
             {draft.readOnly ? '放弃改稿' : '删除草稿'}
           </Button>
           <Button
+            icon="reviews"
             kind="primary"
             disabled={publishing || busy}
             action={() => run(async () => setPreview(await api.preview(draft.file)))}
@@ -139,30 +159,15 @@ function Editor({ draft }: { draft: Draft }) {
       {!editing &&
         (draft.kind === 'issue' ? (
           <section aria-label="争议依据">
-            <pre>{draft.body}</pre>
+            <MarkdownArticle body={draft.body} label="讨论内容" />
           </section>
         ) : diffError ? (
           <p role="alert">{diffError}</p>
         ) : diff ? (
-          <DraftDiff files={diff} />
+          <DraftDiff files={diff} onSelect={setReadingPath} />
         ) : (
-          <p role="status">正在读取文件差异…</p>
+          <p role="status">正在读取草稿…</p>
         ))}
-      {editing && (
-        <textarea
-          ref={editor}
-          className="draft-editor"
-          aria-label="草稿正文"
-          spellCheck={false}
-          readOnly={draft.readOnly || busy || publishing}
-          defaultValue={saved.current}
-          onChange={() => {
-            setStatus('正在保存…');
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => void flush().catch((err) => report(errorText(err))), 180);
-          }}
-        />
-      )}
       <div id="save-recovery" hidden={!conflict}>
         <p>文件已有其他修改。你可以先把编辑框里的内容复制到剪贴板，再打开最新的文件。</p>
         <Button
@@ -179,6 +184,21 @@ function Editor({ draft }: { draft: Draft }) {
           复制我的修改，再打开最新内容
         </Button>
       </div>
+      {editing && (
+        <textarea
+          ref={editor}
+          className="draft-editor"
+          aria-label="草稿正文"
+          spellCheck={false}
+          readOnly={draft.readOnly || busy || publishing}
+          defaultValue={saved.current}
+          onChange={() => {
+            setStatus('正在保存…');
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => void flush().catch((err) => report(errorText(err))), 180);
+          }}
+        />
+      )}
       {confirmDelete && (
         <Modal
           title={draft.readOnly ? '放弃改稿' : '删除草稿'}
@@ -240,24 +260,26 @@ function Editor({ draft }: { draft: Draft }) {
             </>
           }
         >
-          {preview.pr && (
-            <p>
-              {preview.pr?.kind === 'issue' ? 'Issue' : 'PR'} 标题　{preview.pr.title}
-              <br />
-              目标仓库　{preview.repo} / {preview.projectId}
-              <br />
-              {preview.pr?.kind === 'issue' ? 'Issue' : 'PR'} 说明　{preview.pr.body}
-              <br />
-              {preview.pr?.kind === 'issue' ? '讨论位置' : '投稿路径'}　{preview.pr.path}
-            </p>
-          )}
-          {preview.pr?.kind !== 'issue' && <DraftDiff files={preview.diff} />}
-          {!preview.changes && (
-            <details>
-              <summary>查看渲染后的正文</summary>
-              <SharePreview {...preview} />
-            </details>
-          )}
+          <div className="draft-confirm">
+            <header>
+              <span className="meta">
+                <Icon name="git" />
+                {preview.repo} / {preview.projectId}
+                {preview.diff.length > 1 &&
+                  preview.pr?.kind !== 'issue' &&
+                  ` · 共提交 ${preview.diff.length} 个文件`}
+              </span>
+              {preview.pr?.kind === 'issue' && <h3>{preview.pr.title}</h3>}
+            </header>
+            {preview.pr?.kind === 'issue' ? (
+              <section className="draft-issue">
+                <h4>Issue 说明</h4>
+                <MarkdownArticle body={preview.pr.body} label="Issue 正文" />
+              </section>
+            ) : (
+              <DraftDiff files={preview.diff} pr={preview.pr} initialPath={readingPath} />
+            )}
+          </div>
         </Modal>
       )}
     </section>
@@ -285,16 +307,22 @@ export function Drafts() {
   const [showPrompt, setShowPrompt] = useState(false);
   return (
     <>
-      <Heading title="待分享" desc="先看看这次要分享哪些内容，确认后再提交给团队审阅。">
+      <Heading title="待分享" desc="核对草稿内容，预览后再提交给团队审阅。">
         <div className="actions">
-          <Button kind={draft ? 'secondary' : 'primary'} action={() => setShowPrompt(true)}>
+          <Button
+            icon="conversation"
+            kind={draft ? 'secondary' : 'primary'}
+            action={() => setShowPrompt(true)}
+          >
             整理单个会话
           </Button>
           <Button
+            icon="plus"
             disabled={busy}
             action={() =>
               run(async () => {
                 const file = await api.createExampleDraft();
+                setFilter('');
                 await navigate('/drafts?edit=1&file=' + encodeURIComponent(file));
               })
             }
@@ -346,6 +374,7 @@ export function Drafts() {
                   run(async () => {
                     const file = await api.importDraft(importing.name, importing.hash);
                     setImporting(undefined);
+                    setFilter('');
                     await navigate('/drafts?file=' + encodeURIComponent(file));
                   })
                 }
@@ -359,7 +388,7 @@ export function Drafts() {
             {importing.name} → {home.team?.repo} / {home.team?.title} / {importing.id}.md
           </p>
           {importing.conflict && <p role="alert">目标已有同名内容。请调整源文件名后再导入。</p>}
-          <pre>{importing.body}</pre>
+          <MarkdownArticle body={importing.body} label="导入预览" />
         </Modal>
       )}
       {loaded.warnings.map((w) => (
@@ -392,43 +421,83 @@ export function Drafts() {
         </section>
       )}
       {drafts.length ? (
-        <div className="split">
+        <div className="split draft-workspace">
           <section className="index" aria-label="草稿列表">
-            <input
-              type="search"
-              aria-label="搜索草稿"
-              placeholder="搜索标题、标识或正文"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            {!visibleDrafts.length && <p>没有匹配的草稿</p>}
-            {visibleDrafts.map((item) => (
-              <button
-                type="button"
-                className="list-button"
-                data-act="draft"
-                data-value={item.file}
-                aria-current={item.file === draft.file}
-                key={item.file}
-                onClick={() => go('/drafts?file=' + encodeURIComponent(item.file))}
-              >
-                <strong>{item.title}</strong>
-                {term && !titleMatches(item) && (
-                  <small>
-                    {item.body.slice(
-                      Math.max(0, item.body.toLowerCase().indexOf(term) - 15),
-                      item.body.toLowerCase().indexOf(term) + term.length + 35,
+            <div className="draft-search">
+              <div className="draft-count">
+                <strong>草稿</strong>
+                <span role="status">
+                  {term ? `${visibleDrafts.length} / ${drafts.length}` : drafts.length}
+                </span>
+              </div>
+              <div className="draft-query">
+                <Icon name="search" />
+                <input
+                  type="search"
+                  aria-label="搜索草稿"
+                  placeholder="标题、标识或正文"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="draft-results">
+              {!visibleDrafts.length && (
+                <div className="draft-no-results">
+                  <p role="status">没有匹配的草稿</p>
+                  <Button action={() => setFilter('')}>清空搜索</Button>
+                </div>
+              )}
+              {visibleDrafts.map((item) => (
+                <button
+                  type="button"
+                  className="list-button"
+                  data-act="draft"
+                  data-value={item.file}
+                  aria-current={item.file === draft.file}
+                  key={item.file}
+                  onClick={() => go('/drafts?file=' + encodeURIComponent(item.file))}
+                >
+                  <small className="draft-meta">
+                    <span>
+                      {item.kind === 'issue'
+                        ? '团队讨论'
+                        : item.readOnly
+                          ? '改稿'
+                          : !item.file.endsWith('.md')
+                            ? 'Skill'
+                            : '经验'}
+                    </span>
+                    {item.modifiedAt && (
+                      <time dateTime={item.modifiedAt} title={when(item.modifiedAt)}>
+                        {draftTime.format(new Date(item.modifiedAt))}
+                      </time>
                     )}
                   </small>
-                )}
-                <small>
-                  {item.id}
-                  {item.modifiedAt && ' · ' + when(item.modifiedAt)}
-                </small>
-              </button>
-            ))}
+                  <strong title={item.title}>{item.title}</strong>
+                  {term && !titleMatches(item) && (
+                    <small>
+                      {item.body.slice(
+                        Math.max(0, item.body.toLowerCase().indexOf(term) - 15),
+                        item.body.toLowerCase().indexOf(term) + term.length + 35,
+                      )}
+                    </small>
+                  )}
+                  <small className="draft-id" title={item.id}>
+                    {item.id}
+                  </small>
+                </button>
+              ))}
+            </div>
           </section>
-          {draft && <Editor key={location.key + draft.file} draft={draft} />}
+          {draft ? (
+            <Editor key={location.key + draft.file} draft={draft} />
+          ) : (
+            <div className="draft-placeholder">
+              <Icon name="search" />
+              <span>换个关键词，或清空搜索查看全部草稿</span>
+            </div>
+          )}
         </div>
       ) : (
         !latestShare && (

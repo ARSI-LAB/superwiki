@@ -1,7 +1,12 @@
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { recheckPull } from './pull-recheck.js';
 import { runIssueAgent, withTeamCheckout } from './team-agent.js';
 import {
+  workRoute,
+  reviewStatus,
+  projectPull,
+  workChanged,
   commitGitTree,
   git,
   repositoryFileUrl,
@@ -12,7 +17,7 @@ import {
   type CuratorReceipt,
 } from '@superwiki/core';
 import {
-  isBounty,
+  isProjectQuestion,
   memberPull,
   makeHost,
   type Host,
@@ -28,9 +33,13 @@ import { prepareWikiTree } from './dreaming.js';
 
 export interface ProcessOptions extends Options {
   host?: Host;
-  agent?: { bounty: typeof runIssueAgent };
+  agent?: { bounty: typeof runIssueAgent; recheckPull?: typeof recheckPull };
 }
+const recheckMs = 24 * 60 * 60 * 1000;
 interface Journal {
+  revision?: { head: string; at: number; owners: string[]; amend: boolean; evidence: string };
+  pendingNotice?: { reason: string; input: string; owners: string[]; head?: string };
+  escalatedReview?: string;
   resolution?: { version: string; base: string; summary: string; owners: string[]; input: string };
   archive?: { head: string; path?: string; source: string };
   bounty?: { completedInput: string; summary: string; owners: string[] };
@@ -132,13 +141,35 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     await save();
     return journal.result;
   }
+  // A field update can succeed even when the subsequent explanation was not delivered.
+  async function sendNotice(item: Issue, head?: string) {
+    const pending = journal.pendingNotice;
+    if (!pending) return;
+    const route = workRoute(item);
+    if (
+      item.state === 'open' &&
+      route.human &&
+      pending.head === head &&
+      isDeepStrictEqual(route.owners, pending.owners)
+    )
+      await report('review', pending.reason, item.html_url, pending.input);
+    delete journal.pendingNotice;
+    await save();
+  }
+  async function assignmentTime(owners: string[]) {
+    const last = (await host.assignmentEvents(number)).find(
+      (e) => e.action === 'assigned' && owners.includes(e.login.toLowerCase()),
+    );
+    const at = Date.parse(last?.at ?? '');
+    return Number.isFinite(at) ? Math.min(Date.now(), at) : Date.now();
+  }
   if (kind === 'bounty') {
     return bounty(await host.issue(number));
   }
   return submission(await host.pull(number));
 
   async function bounty(issue: Issue) {
-    if (!isBounty(issue, options.projectId))
+    if (!isProjectQuestion(issue, options.projectId))
       return stamp(kind, number, 'skipped', '当前 Issue 不是团队提问', issue.html_url);
     async function closed(closedIssue: Issue) {
       if (journal.result?.status === 'closed' && !journal.resolution) return journal.result;
@@ -157,6 +188,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       await save();
       return result;
     }
+    await sendNotice(issue);
     if (issue.state === 'closed') return closed(issue);
     async function waitForHuman(current: Issue) {
       delete journal.resolution;
@@ -195,7 +227,16 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     const input = digest(['issue-resolution-v1', version, knowledge]);
     const ownersOf = (i: Issue) => i.assignees.map((a) => a.login.toLowerCase()).sort();
     const prior = journal.bounty;
+    const sameOwners = prior && isDeepStrictEqual(prior.owners, ownersOf(issue));
+    const lastCheck =
+      sameOwners && journal.result
+        ? Date.parse(journal.result.at)
+        : issue.assignees.length
+          ? await assignmentTime(ownersOf(issue))
+          : Date.now();
+    const reassess = Date.now() - lastCheck >= recheckMs;
     if (
+      !reassess &&
       prior?.completedInput === input &&
       journal.result &&
       journal.result.status !== 'closed' &&
@@ -209,7 +250,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         if (latest.state === 'closed') return closed(latest);
         if (hasLabel(latest, 'needs-human')) return waitForHuman(latest);
         if (
-          !isBounty(latest, options.projectId) ||
+          !isProjectQuestion(latest, options.projectId) ||
           discussionVersion(latest, rows) !== plan.version ||
           !isDeepStrictEqual(ownersOf(latest), plan.owners)
         )
@@ -243,6 +284,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         projectId: options.projectId,
         base,
         number,
+        reassess,
         receipt: withCuratorReceipt('', { v: 1, kind: 'bounty', input, status: 'reviewed' }).trim(),
       });
       if (!decision.resolved) return { ...decision, commit: base };
@@ -274,7 +316,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     const [current, rows] = await Promise.all([host.issue(number), host.comments(number)]);
     if (current.state === 'closed') return closed(current);
     if (hasLabel(current, 'needs-human')) return waitForHuman(current);
-    if (!isBounty(current, options.projectId) || discussionVersion(current, rows) !== version)
+    if (!isProjectQuestion(current, options.projectId) || discussionVersion(current, rows) !== version)
       return changed();
     if (resolved) {
       if (!isDeepStrictEqual(ownersOf(issue), ownersOf(current))) return changed();
@@ -301,6 +343,26 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return finishResolution(journal.resolution);
     }
     delete journal.resolution;
+    if (outcome.next && outcome.next !== 'none') {
+      if (!isDeepStrictEqual(ownersOf(issue), ownersOf(current))) return changed();
+      const human = outcome.next !== 'assign';
+      const target = { human, owners: outcome.next === 'team' ? [] : outcome.owners };
+      if (human) {
+        journal.pendingNotice = {
+          reason: summary,
+          input: digest([input, target]),
+          owners: [...new Set(target.owners.map((o) => o.toLowerCase()))].sort(),
+        };
+        await save();
+      }
+      const saved = await host.handoff(current, target);
+      if (human) {
+        const latest = await host.issue(number);
+        await sendNotice(latest);
+        return hasLabel(latest, 'needs-human') ? waitForHuman(latest) : changed();
+      }
+      current.assignees = saved.assignees ?? [];
+    }
     const owners = ownersOf(current);
     journal.bounty = { completedInput: input, summary, owners };
     journal.result = {
@@ -319,6 +381,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
   async function submission(pr: Pull) {
     if (pr.base.ref !== meta.default_branch)
       return stamp(kind, number, 'skipped', '此 PR 不属于当前默认分支的同仓分享', pr.html_url);
+    await sendNotice(pr, pr.head.sha);
     const archive = journal.archive;
     async function recordTerminal(status: 'merged' | 'closed' | 'review', summary: string) {
       if (journal.result?.status === status && journal.result.summary === summary) return journal.result;
@@ -340,32 +403,125 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     }
     if (pr.state !== 'open') return recordTerminal('closed', '分享已关闭');
     const source = digest([repo.toLowerCase(), number, pr.head.sha]);
-    const manual = async (reason: string) => {
-      const result = await report(
-        'review',
-        reason + ' 请负责人处理后移除 needs-human。',
-        pr.html_url,
-        digest([source, reason]),
-      );
-      await host.label(number, 'needs-human');
-      return result;
-    };
     if (pr.draft) return stamp(kind, number, 'draft', '等待作者完成草稿 PR', pr.html_url);
-    const reviewOutsideMemberDirectory = async () => {
-      const paths = await host.pullPaths(number);
+    const paths = hasLabel(pr, 'project:' + options.projectId) ? [] : await host.pullPaths(number);
+    if (!projectPull(pr, options.projectId, paths))
+      return stamp(kind, number, 'skipped', '此 PR 不属于当前项目。', pr.html_url);
+    const changed = () => stamp(kind, number, 'changed', '投稿或分派已变化，等待重新检查。', pr.html_url);
+    async function transition(human: boolean, owners: string[]) {
+      const current = await host.pull(number);
       if (
-        !hasLabel(pr, 'project:' + options.projectId) &&
-        !paths.some((path) => path.startsWith(options.projectId + '/'))
+        current.head.sha !== pr.head.sha ||
+        current.base.sha !== pr.base.sha ||
+        current.state !== 'open' ||
+        current.draft ||
+        workChanged(pr, current)
       )
-        return stamp(kind, number, 'skipped', '此 PR 不属于当前项目。', pr.html_url);
-      if (hasLabel(pr, 'needs-human')) return recordTerminal('review', '等待人工处理。');
-      return manual('请维护者认领、审阅并手动合并此知识变更，或关闭 PR。');
+        return false;
+      await host.handoff(current, { human, owners });
+      return true;
+    }
+    const route = workRoute(pr);
+    const review = await host.pullReview(number);
+    const { request, needsChanges, revised } = reviewStatus(review, pr.head.sha);
+    const reviewId = digest([pr.head.sha, request?.submittedAt, request?.author?.login]);
+    const manual = async (reason: string, owners: string[] = []) => {
+      journal.pendingNotice = {
+        reason: reason + (owners.length ? '' : ' 请在团队待办认领。'),
+        input: digest([source, reason, owners]),
+        owners: [...new Set(owners.map((o) => o.toLowerCase()))].sort(),
+        head: pr.head.sha,
+      };
+      await save();
+      if (!(await transition(true, owners))) {
+        delete journal.pendingNotice;
+        await save();
+        return changed();
+      }
+      delete journal.revision;
+      journal.escalatedReview = needsChanges ? reviewId : undefined;
+      await save();
+      const current = await host.pull(number);
+      await sendNotice(current, current.head.sha);
+      return journal.result?.status === 'review' ? journal.result : changed();
     };
-    if (!memberPull(pr, repo)) return reviewOutsideMemberDirectory();
+    const author = pr.user?.login?.toLowerCase();
+    const decision = pr.head.ref.startsWith('decisions/' + options.projectId + '/');
+    const newVersion = revised || (journal.revision?.amend && journal.revision.head !== pr.head.sha);
+    if (newVersion && (!route.human || (route.owners.length === 1 && route.owners[0] === author)))
+      return manual('改稿已提交，请重新审阅当前版本。');
+    const amend = !!(
+      needsChanges &&
+      author &&
+      !decision &&
+      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.author_association)
+    );
+    const evidence = digest([pr.comments, pr.body, review.reviews, review.reviewDecision]);
+    if (amend && author) {
+      if (route.human && (route.owners.includes(author) || journal.escalatedReview === reviewId))
+        return recordTerminal('review', '等待人工处理。');
+      const alreadyInvestigating =
+        journal.revision?.amend &&
+        journal.revision.head === pr.head.sha &&
+        isDeepStrictEqual(journal.revision.owners, route.owners);
+      if (route.human || !route.owners.length || (!route.owners.includes(author) && !alreadyInvestigating)) {
+        if (!(await transition(false, [author]))) return changed();
+        journal.revision = { head: pr.head.sha, at: Date.now(), owners: [author], amend: true, evidence };
+        delete journal.escalatedReview;
+        await save();
+        return recordTerminal('review', '已交作者的个人助手核对审阅意见。');
+      }
+    }
+    if (route.human) return recordTerminal('review', '等待人工处理。');
+    const waiting = review.statusCheckRollup?.some((check) =>
+      check.status ? check.status !== 'COMPLETED' : ['PENDING', 'EXPECTED'].includes(check.state ?? ''),
+    );
+    if (route.queue === 'assistant') {
+      if (
+        !journal.revision ||
+        journal.revision.head !== pr.head.sha ||
+        journal.revision.amend !== amend ||
+        !isDeepStrictEqual(journal.revision.owners, route.owners)
+      ) {
+        journal.revision = {
+          head: pr.head.sha,
+          at: await assignmentTime(route.owners),
+          owners: route.owners,
+          amend,
+          evidence,
+        };
+        await save();
+      }
+      if ((Date.now() - journal.revision.at < recheckMs && journal.revision.evidence === evidence) || waiting)
+        return recordTerminal('review', '等待已分派的个人助手或自动检查。');
+      const comments = await host.comments(number);
+      const result = await (options.agent?.recheckPull ?? recheckPull)(pr, review, comments);
+      if (
+        !isDeepStrictEqual(comments, await host.comments(number)) ||
+        !isDeepStrictEqual(review, await host.pullReview(number))
+      )
+        return changed();
+      if (result.next === 'team' || result.next === 'personal') return manual(result.reason, result.owners);
+      if (result.next === 'resume' && needsChanges) throw Error('未解决修改请求，不能恢复合入。');
+      if (result.next !== 'wait') {
+        if (!(await transition(false, result.owners))) return changed();
+        if (result.next === 'resume') {
+          delete journal.revision;
+          await save();
+          return changed();
+        }
+        journal.revision.owners = result.owners.map((x) => x.toLowerCase()).sort();
+      }
+      journal.revision.at = Date.now();
+      journal.revision.evidence = evidence;
+      await save();
+      return recordTerminal('review', result.reason);
+    }
+    if (decision || !memberPull(pr, repo)) return manual('请审阅并手动合并此知识变更，或关闭 PR。');
     const base = await checkout(dirs.checkout, meta, options.projectId);
     await fetchSubmission(dirs.checkout, meta, pr);
     const changes = await memberChanges(dirs.checkout, pr, base, options.projectId);
-    if (!changes) return reviewOutsideMemberDirectory();
+    if (!changes) return manual('请审阅跨目录或共享知识变更。');
     const path = changes.entry;
     const latest = await host.pull(number);
     if (
@@ -379,18 +535,19 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       latest.user?.login !== pr.user?.login
     )
       return stamp(kind, number, 'changed', '投稿已更新，等待重新检查。', pr.html_url);
-    if (hasLabel(latest, 'needs-human')) return recordTerminal('review', '等待人工处理。');
-    if (latest.requested_reviewers?.length || latest.requested_teams?.length)
-      return manual('请指定的审阅人检查此投稿。');
-    const review = await host.pullReview(number);
-    if (review.reviewDecision === 'CHANGES_REQUESTED') return manual('请作者按审阅意见修改此投稿。');
-    if (review.reviewDecision === 'REVIEW_REQUIRED') return manual('请维护者认领并完成 GitHub 要求的审阅。');
-    const waiting = review.statusCheckRollup?.some((check) =>
-      check.status ? check.status !== 'COMPLETED' : ['PENDING', 'EXPECTED'].includes(check.state ?? ''),
-    );
-    if (waiting && ['blocked', 'unstable'].includes(latest.mergeable_state ?? ''))
-      return stamp(kind, number, 'changed', '等待 GitHub 自动检查完成。', pr.html_url);
+    if (workChanged(pr, latest)) return changed();
+    if (review.reviewDecision === 'REVIEW_REQUIRED' || needsChanges)
+      return manual('请完成 GitHub 要求的审阅。');
+    if (waiting) return stamp(kind, number, 'changed', '等待 GitHub 自动检查完成。', pr.html_url);
 
+    if (
+      review.statusCheckRollup?.some((c) =>
+        ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(
+          c.conclusion ?? c.state ?? '',
+        ),
+      )
+    )
+      return manual('自动检查未通过，请核对失败项。');
     if (['dirty', 'blocked', 'unstable', 'behind'].includes(latest.mergeable_state ?? ''))
       return manual('GitHub 合并状态为 ' + latest.mergeable_state + '，请检查冲突、审批和分支保护。');
 

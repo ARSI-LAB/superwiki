@@ -93,8 +93,8 @@ export function TeamTaskCard({
       actions={
         !skill &&
         kind !== 'dreaming' && (
-          <Button kind="link" action={() => go(review ? '/reviews' : '/bounties')}>
-            {review ? '查看待审阅分享' : '查看团队提问'}
+          <Button kind="link" action={() => go(review ? '/teamTasks' : '/bounties')}>
+            {review ? '查看团队待办' : '查看团队提问'}
           </Button>
         )
       }

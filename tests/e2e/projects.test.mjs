@@ -492,6 +492,7 @@ test('首次连接遇到无效目录和本地 Skill 修改时就地恢复，完�
   };
   await choose(f.temp);
   await page.getByRole('alert').getByText('无法使用这个目录').waitFor();
+  assert.equal(await page.locator('.access-status-problem').innerText(), '请重新选择本地项目仓库');
   assert.equal(await button('连接并同步').isDisabled(), true);
 
   const skill = path.join(f.project, '.agents/skills/superwiki/SKILL.md');
@@ -658,6 +659,62 @@ test('旧配置中的无目录记录不能进入工作台或出现在项目列�
   assert.deepEqual(home.teams, []);
   assert.deepEqual(home.wikis, []);
   assert.equal(await page.getByRole('button', { name: '项目设置' }).count(), 0);
+});
+
+test('连接页阻止只读成员接入，仓库授权后刷新即可连接', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f, { join: false });
+  const host = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
+  await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, viewerPermission: 'READ' }));
+  const { app, page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, f.project);
+  await button('选择知识库').click();
+  await page.getByLabel('GitHub 仓库地址').fill(f.repo);
+  await button('使用此知识库').click();
+  const permissionMessage = page.getByRole('alert').getByText(/连接知识库需要 GitHub 仓库的 Write 权限/);
+  await permissionMessage.waitFor();
+  const blocker = page.locator('.access-status-problem');
+  assert.equal(await blocker.innerText(), '需要知识库的 Write 权限');
+  await button('选择本地仓库').click();
+  assert.equal(await button('连接并同步').isDisabled(), true);
+  assert.equal(await button('添加项目').isDisabled(), true);
+  await assert.rejects(stat(path.join(f.project, '.superwiki/config.json')), { code: 'ENOENT' });
+  for (const size of [
+    [1150, 800],
+    [760, 520],
+  ]) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), size);
+    const backgrounds = new Set();
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      assert.ok(await permissionMessage.isVisible());
+      assert.ok(await permissionMessage.evaluate((message) => message.scrollWidth <= message.clientWidth));
+      assert.ok(await blocker.isVisible());
+      const [background, footerBackground, hasOverflow] = await blocker.evaluate((message) => {
+        const footer = message.closest('footer');
+        return [
+          getComputedStyle(message).backgroundColor,
+          getComputedStyle(footer).backgroundColor,
+          footer.scrollWidth > footer.clientWidth,
+        ];
+      });
+      assert.notEqual(background, footerBackground);
+      assert.equal(hasOverflow, false);
+      backgrounds.add(background);
+    }
+    assert.equal(backgrounds.size, 2);
+  }
+
+  await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, viewerPermission: 'WRITE' }));
+  await button('刷新项目').focus();
+  await page.keyboard.press('Enter');
+  await blocker.waitFor({ state: 'hidden' });
+  await button('连接并同步').click();
+  await button('进入项目').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
 });
 
 test('已接入的成员先选知识库再选本地目录，离线也能打开同一项目和草稿', async (t) => {

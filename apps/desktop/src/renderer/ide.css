@@ -412,6 +412,28 @@
   margin: 0 auto;
   padding: 22px clamp(18px, 2.4vw, 37px) 45px;
 }
+.knowledge-notices {
+  display: grid;
+  gap: 8px;
+  max-width: 760px;
+  margin: 16px auto 0;
+  padding-inline: clamp(18px, 2.4vw, 37px);
+}
+.knowledge-notice {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--canvas);
+}
+.knowledge-notice p {
+  margin: 0;
+}
+.knowledge-notice :is(p + p, summary + p, p + .actions) {
+  margin-block-start: 8px;
+}
+.knowledge-member-actions:not(:empty) {
+  margin-block-end: 16px;
+}
 .ide-status {
   grid-column: 1/-1;
   gap: 15px;
@@ -550,16 +572,6 @@
 .ide-resize:hover {
   background: var(--primary);
   outline: 0;
-}
-
-.draft-diff {
-  min-width: 0;
-  padding: 12px;
-}
-.draft-diff summary {
-  cursor: pointer;
-  overflow-wrap: anywhere;
-  padding: 6px 0;
 }
 
 .ide-tree button.file:focus-visible .ide-name {

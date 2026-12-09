@@ -92,7 +92,7 @@ export function Welcome() {
         .then((result) => {
           if (!current) return;
           setCatalog({ repo: wiki, revision, ...result });
-          if (result.initializationReason) return;
+          if (result.initializationReason || result.permissionError) return;
           const { projects } = result;
           setProjectId((id) =>
             projects.some((p) => p.id === id)
@@ -105,7 +105,14 @@ export function Welcome() {
           );
         })
         .catch((cause) => {
-          if (current) setCatalog({ repo: wiki, revision, projects: [], error: errorText(cause) });
+          if (current)
+            setCatalog({
+              repo: wiki,
+              revision,
+              projects: [],
+              permissionError: null,
+              error: errorText(cause),
+            });
         });
     return () => {
       current = false;
@@ -129,17 +136,18 @@ export function Welcome() {
     wiki &&
     !conflict &&
     project.projectId === projectId &&
-    (selected || list?.error)
+    (selected || list?.error || list?.permissionError)
   );
   const switching = !!(project?.personal && selected && (conflict || selected.id !== project.projectId));
   const canConnect = !!(project && wiki && (bound || (selected && canJoin)));
   const prepared = !!wiki && wiki === state.preparedRepo;
-  const emptyWiki = !!list && !list.error && !list.initializationReason && !list.projects.length;
+  const emptyWiki =
+    !!list && !list.error && !list.permissionError && !list.initializationReason && !list.projects.length;
   const wikiState: StepState = !wiki
     ? '待选择'
     : !list
       ? '检查中'
-      : list.error || list.initializationReason
+      : list.error || list.permissionError || list.initializationReason
         ? '需处理'
         : '已完成';
   const projectState: StepState =
@@ -151,20 +159,29 @@ export function Welcome() {
       : project
         ? '已完成'
         : '待选择';
+  const connectionProblem = connecting
+    ? ''
+    : dirError
+      ? '请重新选择本地项目仓库'
+      : joinError
+        ? '连接尚未完成'
+        : !bound && list?.permissionError
+          ? '需要知识库的 Write 权限'
+          : !bound && list?.error
+            ? '请检查知识库地址或访问权限'
+            : !bound && selected && project && !diagnostics.pending && !canJoin
+              ? '请检查本机环境'
+              : '';
   function connectionStatus() {
     if (connecting) return '正在连接项目…';
-    if (dirError) return '请重新选择本地项目仓库';
     if (checkingDir) return '正在检查本地项目仓库…';
     if (bound) return selected ? '此目录已连接到「' + selected.title + '」' : '可以打开此目录已绑定的项目';
     if (!wiki) return '下一步：选择或创建团队知识库';
     if (!list) return '正在读取项目…';
     if (list.initializationReason) return '请先初始化团队知识库';
-    if (list.error) return '请检查知识库地址或访问权限';
     if (!selected) return '请选择要连接的项目';
     if (!project) return '下一步：选择本地项目仓库';
     if (diagnostics.pending) return '正在检查本机环境…';
-    if (!canJoin) return '请检查本机环境';
-    if (joinError) return '连接尚未完成';
     if (switching) return '将「' + project.dir + '」切换到「' + selected.title + '」';
     return '将「' + project.dir + '」连接到「' + selected.title + '」';
   }
@@ -272,7 +289,13 @@ export function Welcome() {
             <StepStatus
               state={wikiState}
               label={
-                wikiState === '需处理' ? (list?.initializationReason ? '待初始化' : '无法读取') : wikiState
+                list?.permissionError
+                  ? '权限不足'
+                  : wikiState === '需处理'
+                    ? list?.initializationReason
+                      ? '待初始化'
+                      : '无法读取'
+                    : wikiState
               }
             />
             <div className="access-value">
@@ -300,6 +323,10 @@ export function Welcome() {
                 <h2 id="bind-project-label">选择要连接的项目</h2>
                 {!list ? (
                   <p role="status">正在读取项目…</p>
+                ) : list.permissionError ? (
+                  <div className="setup-feedback" role="alert">
+                    <p>{list.permissionError} 获得权限后，点击「刷新项目」重试。</p>
+                  </div>
                 ) : list.initializationReason ? (
                   <p role="status">{list.initializationReason} 初始化会写入当前 Wiki 格式。</p>
                 ) : list.error ? (
@@ -307,7 +334,7 @@ export function Welcome() {
                     <p>
                       {bound
                         ? '暂时无法读取远端项目列表。你仍可打开本地已绑定的项目。'
-                        : '无法读取项目。请检查网络连接和仓库访问权限，再点「刷新项目」。'}
+                        : '无法读取项目。请检查网络、仓库地址及当前 GitHub 账号的 Write 权限，再点「刷新项目」。'}
                     </p>
                     <details>
                       <summary>查看错误详情</summary>
@@ -352,7 +379,7 @@ export function Welcome() {
                     <Button
                       kind={emptyWiki ? 'primary' : 'link'}
                       icon="plus"
-                      disabled={busy || !list || !!list.error}
+                      disabled={busy || !list || !!list.error || !!list.permissionError}
                       action={() => run(async () => setAdding(true))}
                     >
                       添加项目
@@ -421,8 +448,15 @@ export function Welcome() {
           )}
           {!emptyWiki && (
             <footer className="access-status">
-              <div role="status">
-                <strong>{connectionStatus()}</strong>
+              <div role={connectionProblem ? undefined : 'status'}>
+                {connectionProblem ? (
+                  <strong className="access-status-problem">
+                    <Icon name="alert" />
+                    <span>{connectionProblem}</span>
+                  </strong>
+                ) : (
+                  <strong>{connectionStatus()}</strong>
+                )}
                 <p>
                   {conflict
                     ? '连接后会覆盖此目录原有的 ' + project?.repo + ' 绑定。'

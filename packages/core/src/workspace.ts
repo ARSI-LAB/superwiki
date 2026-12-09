@@ -154,6 +154,21 @@ export function inspectWikiRepository(input: string) {
   return scratch(async (dir) => wikiCatalog(dir, await fetchWikiHead(dir, repo)));
 }
 
+async function wikiWriteError(repo: string) {
+  const { viewerPermission } = JSON.parse(
+    await github(repo, ['repo', 'view', repo, '--json', 'viewerPermission']),
+  ) as { viewerPermission: string | null };
+  if (['WRITE', 'MAINTAIN', 'ADMIN'].includes(viewerPermission ?? '')) return null;
+  return '连接知识库需要 GitHub 仓库的 Write 权限。请联系仓库管理员为当前 GitHub 账号授权。';
+}
+
+export async function inspectWikiConnection(input: string) {
+  const repo = repoSlug(input);
+  const permissionError = await wikiWriteError(repo);
+  if (permissionError) return { projects: [], permissionError, initializationReason: undefined };
+  return { ...(await inspectWikiRepository(repo)), permissionError };
+}
+
 export async function listWikiProjects(input: string) {
   const catalog = await inspectWikiRepository(input);
   if (catalog.initializationReason) throw new InvalidWikiTree(catalog.initializationReason);
@@ -335,7 +350,6 @@ export async function join(
   const candidate = repoSlug(input);
   projectId(id);
   const state = await checked(root, '.superwiki/state/join.lock');
-  await excludeLocal(root);
   const result = await locked(state, async () => {
     const config = await checked(root, '.superwiki/config.json');
     const binding = await readBinding(root);
@@ -353,6 +367,9 @@ export async function join(
     if (keepLocalSkill !== 'skip') await inspectMemberSkill(root, keepLocalSkill);
     // A first-time member needs a GitHub identity before fetching the Wiki.
     const firstLogin = !prior?.memberLogin ? await currentLogin() : undefined;
+    const permissionError = await wikiWriteError(repo);
+    if (permissionError) throw Error(permissionError);
+    await excludeLocal(root);
     await mkdir(await local(project, 'drafts'), { recursive: true });
     const snapshot = await syncBound(project);
     const memberLogin = (

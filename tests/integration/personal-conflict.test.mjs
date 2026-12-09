@@ -115,9 +115,13 @@ for (const team of [false, true]) {
       });
       assert.equal(pending.commit, base);
     } else {
-      issue = await shareConflictIssue(repo, project, d, author);
-      assert.equal((await shareConflictIssue(repo, project, d, author)).number, issue.number);
+      issue = await shareConflictIssue(repo, project, d, author, root);
+      await save({ ...(await state()), listLag: true });
+      assert.equal((await shareConflictIssue(repo, project, d, author, root)).number, issue.number);
+      await save({ ...(await state()), listLag: false });
     }
+    assert.ok(issue.labels.some((l) => l.name === 'needs-human'));
+    assert.deepEqual(issue.assignees, team ? [] : [{ login: author }]);
     assert.ok(issue.body.includes('## 双方观察'));
     async function run(decision = 'resolved') {
       return reconcileConflicts(
@@ -129,7 +133,7 @@ for (const team of [false, true]) {
         async (ctx) => {
           assert.deepEqual(
             ctx.humanOpinions.map((c) => c.text),
-            ['保留前导零'],
+            ctx.humanOpinions.length === 2 ? ['保留前导零', '确认修订后重开'] : ['保留前导零'],
           );
           assert.equal(ctx.source, issue.html_url);
           return {
@@ -166,13 +170,37 @@ for (const team of [false, true]) {
     assert.equal(result.status, 'resolved');
     const pr = (await state()).pr;
     assert.equal(pr.isDraft, false);
+    assert.ok(pr.labels.some((l) => l.name === 'needs-human'));
+    assert.deepEqual(pr.assignees, []);
+    assert.ok(!(await state()).issue.labels.some((l) => l.name === 'needs-human'));
+    assert.deepEqual((await state()).issue.assignees, []);
     assert.equal(await git(dir, ['--git-dir', bare, 'diff', '--name-only', base, pr.headRefName]), target);
     assert.match(
       await git(dir, ['--git-dir', bare, 'show', pr.headRefName + ':' + target]),
       /issues\/7#issuecomment-/,
     );
     assert.equal((await run())[0].url, result.url);
+    const requested = await state();
+    requested.pr.assignees = [{ login: 'reviewer' }];
+    requested.pr.reviews = [
+      { state: 'CHANGES_REQUESTED', body: '请注明核实范围。', submittedAt: new Date().toISOString() },
+    ];
+    await save(requested);
+    assert.equal((await run())[0].status, 'resolved');
+    assert.deepEqual((await state()).pr.assignees, []);
+    assert.equal((await run())[0].url, result.url);
+    const closed = await state();
+    closed.pr.state = 'CLOSED';
+    closed.pr.closedAt = new Date().toISOString();
+    await save(closed);
+    assert.equal((await run())[0].status, 'pr-closed');
+    assert.ok((await state()).issue.labels.some((l) => l.name === 'needs-human'));
+    assert.deepEqual((await state()).issue.assignees, team ? [] : [{ login: author }]);
+    await addComment(team ? 'maintainer' : 'anna', '确认修订后重开');
+    assert.equal((await run())[0].status, 'resolved');
     const s = await state();
+    assert.equal(s.pr.state, 'OPEN');
+    assert.ok(!s.issue.labels.some((l) => l.name === 'needs-human'));
     await git(dir, [
       '--git-dir',
       bare,

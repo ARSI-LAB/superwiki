@@ -3,44 +3,16 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useLoaderData, type LoaderFunctionArgs } from 'react-router-dom';
 import { api, base, errorText } from './model';
 import { markdown } from './markdown';
-import { Button, Modal } from './ui';
+import { Button, Modal, Tool } from './ui';
 import { useWorkbench } from './workbench';
 
-import { flushSync } from 'react-dom';
+import { fileShortcut, WikiLayout, WikiPath } from './WikiLayout';
 import { Icon } from './Icon';
 import { useSelectionMarker } from './useSelectionMarker';
-import { EditorExplorer, FileGlyph } from './EditorExplorer';
+import { FileGlyph } from './EditorExplorer';
 import type { BufferState } from './CodePane';
-import './ide.css';
-const CodePane = lazy(() => import('./CodePane'));
-function Tool({
-  label,
-  icon,
-  action,
-  pressed,
-  disabled,
-}: {
-  label: string;
-  icon: string;
-  action: () => void;
-  pressed?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      className="ide-tool"
-      title={label}
-      aria-label={label}
-      aria-pressed={pressed}
-      disabled={disabled}
-      onClick={action}
-    >
-      <Icon name={icon} />
-    </button>
-  );
-}
 
+const CodePane = lazy(() => import('./CodePane'));
 export async function editorLoader({ request }: LoaderFunctionArgs) {
   const workspace = await api.wikiEditor();
   const requested = new URL(request.url).searchParams.get('file') ?? workspace.projectId + '/PROJECT.md';
@@ -68,19 +40,15 @@ export function WikiEditor() {
   const [diff, setDiff] = useState('');
   const [reviewRevision, setReviewRevision] = useState('');
   const [tabs, setTabs] = useState(initial.path ? [initial.path] : []);
-  const [explorerWidth, setExplorerWidth] = useState(() =>
-    Math.max(170, Math.min(245, window.innerWidth * 0.18)),
-  );
-  const resize = (width: number) => setExplorerWidth(Math.round(Math.max(145, Math.min(360, width))));
   const tabStrip = useRef<HTMLDivElement>(null);
   const selectedTab = useSelectionMarker('horizontal');
   useLayoutEffect(() => {
     tabStrip.current?.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [path, action, tabs]);
-  const [exploring, setExploring] = useState(true);
+
   const [position, setPosition] = useState([1, 1]);
   const [openOutline, setOpenOutline] = useState(true);
-  const search = useRef<HTMLInputElement>(null);
+
   const jump = useRef<((line: number) => void) | null>(null);
   const [buffers] = useState(() => new Map<string, BufferState>());
   useEffect(
@@ -97,22 +65,6 @@ export function WikiEditor() {
         buffers.delete(p);
       }
   }, [tabs, buffers]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        e.key.toLowerCase() === 'p' &&
-        !document.querySelector('dialog[open]')
-      ) {
-        e.preventDefault();
-        flushSync(() => setExploring(true));
-        search.current?.focus();
-        search.current?.select();
-      }
-    };
-    window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
-  }, []);
   const headings = useMemo(() => {
     if (!path.toLowerCase().endsWith('.md') || !body) return [];
     let fence = '';
@@ -217,129 +169,56 @@ export function WikiEditor() {
   const reviewOpen = action === 'review';
   const isMarkdown = /\.md$/i.test(path);
   const language = isMarkdown ? 'Markdown' : path.split('.').at(-1)?.toUpperCase();
-  const shortcut = navigator.platform.includes('Mac') ? '⌘ P' : 'Ctrl P';
+  const files = useMemo(() => {
+    const term = filter.trim().toLowerCase();
+    return term ? workspace.files.filter((f) => f.path.toLowerCase().includes(term)) : workspace.files;
+  }, [filter, workspace.files]);
+  const openFile = (p: string) => run(() => select(p));
   const duplicateName = (p: string) => tabs.some((other) => other !== p && base(other) === base(p));
   return (
-    <div
-      style={exploring ? { gridTemplateColumns: explorerWidth + 'px minmax(0,1fr)' } : undefined}
-      className={'ide' + (!exploring ? ' explorer-hidden' : '')}
-    >
-      <h1 className="sr-only" tabIndex={-1}>
-        编辑知识库
-      </h1>
-      {exploring && (
-        <section className="ide-explorer" aria-label="资源管理器">
-          <div className="ide-section-title">
-            <strong>资源管理器</strong>
-            <Tool label="新建文件" icon="addFile" action={() => fileAction('new')} />
-          </div>
-          <label className="workbench-search">
-            <Icon name="search" />
-            <input
-              ref={search}
-              aria-label="筛选工作区文件"
-              placeholder="查找文件"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setFilter('');
-                  e.currentTarget.blur();
-                }
-                if ((e.key === 'Enter' || e.key === 'ArrowDown') && filter) {
-                  const matches = workspace.files.filter((f) =>
-                    f.path.toLowerCase().includes(filter.trim().toLowerCase()),
-                  );
-                  const f = matches.length === 1 ? matches[0] : undefined;
-                  if (!f) {
-                    document.querySelector<HTMLButtonElement>('.ide-tree button.file')?.focus();
-                  }
-                  if (f) {
-                    run(() => select(f.path));
-                    setFilter('');
-                    e.currentTarget.blur();
-                  }
-                }
-              }}
-            />
-            <kbd>{shortcut}</kbd>
-          </label>
-          <div className="ide-root">
-            <Icon name="folder" />
-            <strong title={workspace.repo + ' / ' + workspace.projectId}>
-              {base(workspace.repo)} / {workspace.projectId}
-            </strong>
-          </div>
-          <EditorExplorer
-            files={workspace.files}
-            active={path}
-            filter={filter}
-            select={(p) => run(() => select(p))}
-          />
-          {headings.length > 0 && !reviewOpen && (
-            <div className="ide-outline">
-              <button aria-expanded={openOutline} onClick={() => setOpenOutline(!openOutline)}>
-                <i className={openOutline ? 'expanded' : ''}>
-                  <Icon name="right" />
-                </i>
-                大纲
-              </button>
-              {openOutline && (
-                <ul>
-                  {headings.map((h) => (
-                    <li key={h.line}>
-                      <button onClick={() => jump.current?.(h.line)}>
-                        <span>H{h.level}</span>
-                        {h.title}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-          <button
-            className={'ide-scm' + (reviewOpen ? ' selected' : '')}
-            aria-label="查看改动"
-            disabled={busy}
-            onClick={review}
-          >
-            <Icon name="git" />
-            查看改动<span>{workspace.changes}</span>
-          </button>
-          <div
-            className="ide-resize"
-            role="separator"
-            aria-label="调整资源管理器宽度"
-            aria-orientation="vertical"
-            aria-valuenow={explorerWidth}
-            aria-valuemin={145}
-            aria-valuemax={360}
-            tabIndex={0}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              e.preventDefault();
-            }}
-            onPointerMove={(e) => {
-              if (e.currentTarget.hasPointerCapture(e.pointerId))
-                resize(e.clientX - e.currentTarget.parentElement!.getBoundingClientRect().left);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                e.preventDefault();
-                resize(explorerWidth + (e.key === 'ArrowLeft' ? -12 : 12));
-              }
-            }}
-          />
-        </section>
-      )}
-      <section className="ide-stage">
-        <div className="ide-tabs">
-          <Tool
-            label={exploring ? '隐藏资源管理器' : '显示资源管理器'}
-            icon="panel"
-            action={() => setExploring(!exploring)}
-          />
+    <>
+      <WikiLayout
+        title="编辑知识库"
+        repo={workspace.repo}
+        projectId={workspace.projectId}
+        tools={<Tool label="新建文件" icon="addFile" action={() => fileAction('new')} />}
+        search={{ files, active: path, value: filter, change: setFilter, select: openFile, open: openFile }}
+        explorer={
+          <>
+            {headings.length > 0 && !reviewOpen && (
+              <div className="ide-outline">
+                <button aria-expanded={openOutline} onClick={() => setOpenOutline(!openOutline)}>
+                  <i className={openOutline ? 'expanded' : ''}>
+                    <Icon name="right" />
+                  </i>
+                  大纲
+                </button>
+                {openOutline && (
+                  <ul>
+                    {headings.map((h) => (
+                      <li key={h.line}>
+                        <button onClick={() => jump.current?.(h.line)}>
+                          <span>H{h.level}</span>
+                          {h.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <button
+              className={'ide-scm' + (reviewOpen ? ' selected' : '')}
+              aria-label="查看改动"
+              disabled={busy}
+              onClick={review}
+            >
+              <Icon name="git" />
+              查看改动<span>{workspace.changes}</span>
+            </button>
+          </>
+        }
+        tabs={
           <div ref={tabStrip} className="ide-tabscroll" aria-label="已打开的文件">
             {tabs.map((p) => (
               <div
@@ -369,8 +248,12 @@ export function WikiEditor() {
               </div>
             )}
           </div>
-          <div className="ide-tabtools">
-            {!exploring && <Tool label="查看改动" icon="git" action={review} disabled={busy} />}
+        }
+        tabTools={
+          <>
+            <span className="collapsed-review">
+              <Tool label="查看改动" icon="git" action={review} disabled={busy} />
+            </span>
             {path && isMarkdown && !reviewOpen && (
               <Tool
                 label="预览 Markdown"
@@ -380,8 +263,39 @@ export function WikiEditor() {
               />
             )}
             <Tool label="返回正式知识" icon="book" action={() => go('/knowledge')} />
-          </div>
-        </div>
+          </>
+        }
+        status={
+          <>
+            <span title={'基准提交 ' + workspace.base}>
+              <Icon name="git" />
+              {workspace.base.slice(0, 8)}
+            </span>
+            <span className="ide-save-status">
+              {body !== saved.current ? (
+                <span className="share-spinner" aria-hidden="true" />
+              ) : (
+                <Icon name="check" />
+              )}
+              {body !== saved.current ? '正在保存…' : '已保存到本地'}
+            </span>
+            {workspace.receipt && (
+              <button onClick={() => run(() => api.open(workspace.receipt!.url))}>
+                在 GitHub 查看 PR <Icon name="external" />
+              </button>
+            )}
+            <div />
+            {path && !reviewOpen && (
+              <>
+                <span>
+                  行 {position[0]}，列 {position[1]}
+                </span>
+                <span>{language}</span>
+              </>
+            )}
+          </>
+        }
+      >
         {reviewOpen ? (
           <div className="ide-review">
             <div className="ide-crumb">
@@ -452,21 +366,13 @@ export function WikiEditor() {
           </div>
         ) : path ? (
           <>
-            <div className="ide-crumb">
-              <div>
-                {path.split('/').map((s, i) => (
-                  <span key={i}>
-                    {i > 0 && <Icon name="right" />}
-                    {s}
-                  </span>
-                ))}
-              </div>
+            <WikiPath path={path}>
               <div className="ide-commands">
                 <Tool label="保存" icon="save" action={() => run(async () => report('已保存到本地工作区'))} />
                 <Tool label="移动或重命名" icon="rename" action={() => fileAction('move')} />
                 <Tool label="删除文件" icon="trash" action={() => fileAction('remove')} />
               </div>
-            </div>
+            </WikiPath>
             {body === null ? (
               <p className="ide-empty">此条目不支持文本预览，可移动或删除。</p>
             ) : (
@@ -521,39 +427,11 @@ export function WikiEditor() {
           <div className="ide-empty">
             <Icon name="book" />
             <h2>打开知识文件</h2>
-            <p>从资源管理器选择文件，或按 {shortcut} 查找。</p>
+            <p>从资源管理器选择文件，或按 {fileShortcut} 查找。</p>
             <Button action={() => fileAction('new')}>新建文件</Button>
           </div>
         )}
-      </section>
-      <footer className="ide-status">
-        <span title={'基准提交 ' + workspace.base}>
-          <Icon name="git" />
-          {workspace.base.slice(0, 8)}
-        </span>
-        <span className="ide-save-status">
-          {body !== saved.current ? (
-            <span className="share-spinner" aria-hidden="true" />
-          ) : (
-            <Icon name="check" />
-          )}
-          {body !== saved.current ? '正在保存…' : '已保存到本地'}
-        </span>
-        {workspace.receipt && (
-          <button onClick={() => run(() => api.open(workspace.receipt!.url))}>
-            在 GitHub 查看 PR <Icon name="external" />
-          </button>
-        )}
-        <div />
-        {path && !reviewOpen && (
-          <>
-            <span>
-              行 {position[0]}，列 {position[1]}
-            </span>
-            <span>{language}</span>
-          </>
-        )}
-      </footer>
+      </WikiLayout>
       {action && action !== 'review' && (
         <Modal
           title={{ new: '新建文件', move: '移动或重命名', remove: '删除文件' }[action]}
@@ -577,6 +455,6 @@ export function WikiEditor() {
           )}
         </Modal>
       )}
-    </div>
+    </>
   );
 }

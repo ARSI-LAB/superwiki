@@ -64,7 +64,7 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       await core.init(repo);
       return { repo };
     },
-    inspectWikiRepository: core.inspectWikiRepository,
+    inspectWikiRepository: core.inspectWikiConnection,
     addWikiProject: async (repo, input) => {
       const { id, title } = namedProject(input);
       return core.addWikiProject(repo, id, title);
@@ -125,6 +125,7 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       await persist(next);
     },
     project: () => core.getProject(session.current()),
+    wikiUsage: () => core.wikiUsage(session.current()),
     memberPrompt: async () => {
       const dir = session.current();
       await verifySelection({ ...session.activeTeam(), dir });

@@ -70,6 +70,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
   ];
   host.issues[1].labels.push(label('needs-human'));
   host.pulls.mine = pull(21, '我的分享收到修改请求', 'demo', ['needs-human'], 'CHANGES_REQUESTED');
+  host.pulls.mine.assignees = [{ login: 'demo' }];
   host.pulls.review = pull(22, '团队规则待审', 'worker', ['needs-human'], 'REVIEW_REQUIRED');
   host.pulls.unrelated = {
     ...host.pulls.review,
@@ -132,6 +133,10 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await item('分派给我的验证').click();
     assert.equal(await button('在 GitHub 中查看 Issue').getAttribute('data-value'), host.issues[1].url);
     assert.match(await page.getByRole('dialog').innerText(), /问题的现场条件/);
+    assert.equal(await button('退出分派').count(), 0);
+    assert.equal(await button('转交').count(), 0);
+    await go('已回复，交回自动处理');
+    await page.getByRole('alert').filter({ hasText: '原帖回复' }).waitFor();
     await go('关闭详情');
 
     assert.equal(await button('消息').count(), 0);
@@ -160,10 +165,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
       JSON.parse(await readFile(path.join(data, 'project-workspaces.json'), 'utf8')).teams.find(
         (team) => team.repo === repo,
       ).notified;
-    assert.deepEqual((await receipts()).sort(), [
-      repo + '#user:demo:12:assigned',
-      repo + '#user:demo:21:changes-requested',
-    ]);
+    assert.deepEqual((await receipts()).sort(), [repo + '#user:demo:12', repo + '#user:demo:21']);
 
     await page.clock.install();
     await go('团队问答');
@@ -289,6 +291,10 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
     await item('分派给我的验证').waitFor({ state: 'hidden' });
     host.pulls.review.reviewRequests = [{ login: 'demo' }];
+    await writeFile(env.GH_STATE, JSON.stringify(host));
+    await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+    assert.equal(await item('团队规则待审').count(), 0);
+    host.pulls.review.assignees = [{ login: 'demo' }];
     host.issues[1].comments.push({ author: { login: 'worker' }, body: '还需要 Windows 的日志。' });
     host.issues[1].labels.push(label('needs-human'));
     await writeFile(env.GH_STATE, JSON.stringify(host));
@@ -296,7 +302,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await item('团队规则待审').waitFor();
     await item('分派给我的验证').waitFor();
     host.issues[1].labels.pop();
-    host.pulls.review.reviewRequests = [];
+    host.pulls.review.assignees = [];
     await writeFile(env.GH_STATE, JSON.stringify(host));
     await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
     await item('团队规则待审').waitFor({ state: 'hidden' });
@@ -322,23 +328,57 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     assert.equal(await items.count(), 1);
     assert.match(await items.innerText(), /我的分享收到修改请求/);
     assert.equal(await button('维护工具').count(), 0);
-    await go('审阅分享');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await go('团队待办');
     await item('团队规则待审').waitFor();
-    assert.equal(
-      await button('查看仓库全部 PR').getAttribute('data-value'),
-      'https://github.com/' + repo + '/pulls',
-    );
-    assert.equal(await items.count(), 3);
-    await item('我的分享收到修改请求').waitFor();
+    await refreshing.waitFor({ state: 'hidden' });
+    assert.equal(await items.count(), 2);
+    assert.equal(await item('我的分享收到修改请求').count(), 0);
+    await go('Issue');
+    assert.equal(await items.count(), 0);
+    await go('PR');
+    assert.equal(await items.count(), 2);
     await item('直接修正 Wiki 首页').waitFor();
     await item('团队规则待审').click();
     const reviewActions = page.getByRole('dialog').locator('footer').getByRole('button');
-    assert.deepEqual(await reviewActions.allTextContents(), ['关闭详情', '在 GitHub 中审阅']);
+    assert.deepEqual(await reviewActions.allTextContents(), ['认领', '关闭详情', '在 GitHub 中审阅']);
     assert.equal(await button('在 GitHub 中审阅').getAttribute('data-value'), host.pulls.review.url);
     await button('在 GitHub 中审阅').click();
     assert.ok((await app.evaluate(() => globalThis.openedReminderUrls)).includes(host.pulls.review.url));
     assert.match(await page.getByRole('dialog').innerText(), /需要维护者确认规则适用范围/);
     await go('关闭详情');
+    await item('团队规则待审').click();
+    await go('认领');
+    await item('团队规则待审').waitFor({ state: 'hidden' });
+    await go('我的待办');
+    await item('团队规则待审').click();
+    const receiver = page.getByRole('textbox', { name: '接收人 GitHub 账号' });
+    await receiver.focus();
+    assert.ok(await receiver.evaluate((el) => el === document.activeElement));
+    assert.ok(await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await receiver.fill('demo');
+    await button('转交').click();
+    await page.getByRole('alert').filter({ hasText: '请选择其他成员' }).waitFor();
+    await receiver.fill('worker');
+    await button('转交').click();
+    await page.getByRole('alert').filter({ hasText: '不能将审阅转交 PR 作者' }).waitFor();
+    await receiver.fill('lin');
+    await go('转交');
+    await item('团队规则待审').waitFor({ state: 'hidden' });
+    const transferred = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
+    assert.deepEqual(transferred.pulls.review.assignees, [{ login: 'lin' }]);
+    transferred.pulls.review.assignees = [{ login: 'demo' }];
+    transferred.pulls.review.timeline.push(
+      { event: 'unassigned', assignee: { login: 'lin' } },
+      { event: 'assigned', assignee: { login: 'demo' }, actor: { login: 'lin' } },
+    );
+    await writeFile(env.GH_STATE, JSON.stringify(transferred));
+    await page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+    await item('团队规则待审').click();
+    await go('退出分派');
+    await item('团队规则待审').waitFor({ state: 'hidden' });
+    host.pulls.mine.labels = [];
     host.issues[0].state = 'CLOSED';
     host.pulls.mine.reviewDecision = 'APPROVED';
     await writeFile(env.GH_STATE, JSON.stringify(host));
@@ -356,7 +396,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
   const session = await openProfile(data);
   await writeFile(env.GH_STATE + '.offline-prs', '1');
   try {
-    await session.page.getByRole('button', { name: '审阅分享', exact: true }).click();
+    await session.page.getByRole('button', { name: '团队待办', exact: true }).click();
     await session.page.getByText(/GitHub 暂时不可读 · 上次刷新/).waitFor();
     await session.page.getByRole('button', { name: /团队规则待审/ }).waitFor();
   } finally {
@@ -369,8 +409,8 @@ test(
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const fixture = await desktopFixture(t);
-    const expired = fixture.repo + '#user:demo:21:changes-requested';
-    const other = fixture.repo + '#user:someone:21:changes-requested';
+    const expired = fixture.repo + '#user:demo:21';
+    const other = fixture.repo + '#user:someone:21';
     await prepareWorkspace(fixture, { notified: [expired, other] });
     const offline = fixture.env.GH_STATE + '.offline-prs';
     await writeFile(offline, '1');

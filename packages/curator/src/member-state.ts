@@ -37,6 +37,7 @@ export interface MemberConfig extends MemberOptions {
   lastEnabledAt?: string;
 }
 export interface Reply {
+  kind: 'Issue' | 'PR';
   number: number;
   title: string;
   url: string;
@@ -54,6 +55,12 @@ export interface RunDiscussion {
   title: string;
 }
 export type ReportMemberStep = (message: string, discussion?: RunDiscussion) => Promise<void>;
+export interface DraftRequiringReview {
+  file: string;
+  title: string;
+  reason: string;
+  detail?: string;
+}
 export interface MemberRun {
   task: MemberTask;
   workerToken: string;
@@ -71,7 +78,7 @@ export interface MemberProgress {
   lastScan?: string;
   activity?: string;
   error?: string;
-  result?: string;
+  reviewResult?: { summary: string; pendingDrafts: DraftRequiringReview[] };
   nextRun?: string;
 }
 export async function memberPaths(cwd: string) {

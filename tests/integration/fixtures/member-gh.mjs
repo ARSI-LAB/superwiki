@@ -14,14 +14,111 @@ function matching(rows) {
     const requestedState = args.includes('--state') ? value('--state') : 'open';
     return (
       (requestedState === 'all' || row.state.toLowerCase() === requestedState) &&
-      args.every((arg, i) => arg !== '--label' || row.labels.some((label) => label.name === args[i + 1])) &&
+      args.every(
+        (arg, i) =>
+          arg !== '--label' ||
+          row.labels.some((label) => label.name.toLowerCase() === args[i + 1].toLowerCase()),
+      ) &&
       (!args.includes('--author') || row.author?.login === value('--author')) &&
       (!args.includes('--assignee') ||
-        row.assignees.some((assignee) => assignee.login === value('--assignee')))
+        (row.assignees ?? []).some((assignee) => assignee.login === value('--assignee')))
     );
   });
 }
+function timelineOf(row) {
+  return (
+    row.timeline ?? [
+      ...(row.assignees ?? []).map((assignee) => ({ event: 'assigned', assignee })),
+      ...(row.labels ?? []).map((label) => ({ event: 'labeled', label })),
+      ...(row.comments ?? []).map((c) => ({ event: 'commented', user: c.author, body: c.body })),
+    ]
+  );
+}
+const apiPath = args.find((arg) => arg.startsWith('repos/'));
+const itemId = apiPath?.match(/\/issues\/(\d+)$/);
+if (args[0] === 'api' && itemId) {
+  const n = Number(itemId[1]);
+  const pr = Object.values(state.pulls ?? {}).find((p) => p.number === n);
+  const row = pr ?? state.issues?.find((i) => i.number === n);
+  if (!row) process.exit(1);
+  if (
+    pr?.advanceAfterPush &&
+    args[2] !== 'PATCH' &&
+    execFileSync('git', ['rev-parse', 'refs/heads/' + pr.headRefName], {
+      cwd: process.env.GH_BARE,
+      encoding: 'utf8',
+    }).trim() !== pr.advanceAfterPush
+  ) {
+    const previous = pr.updatedAt;
+    delete pr.advanceAfterPush;
+    pr.updatedAt = new Date(Date.now() + 5000).toISOString();
+    writeFileSync(store, JSON.stringify(state));
+    pr.updatedAt = previous;
+  }
+  if (args[2] === 'PATCH') {
+    const patch = JSON.parse(readFileSync(0, 'utf8'));
+    if (
+      row.timeline ||
+      row.labels.some((l) => l.name === 'needs-human') ||
+      patch.labels?.includes('needs-human')
+    ) {
+      row.timeline = timelineOf(row);
+      const changed = (before, after, add, remove, field, key) => {
+        if (!after) return;
+        const append = (event, value) =>
+          row.timeline.push({ event, actor: { login }, [field]: { [key]: value } });
+        for (const value of before) if (!after.includes(value)) append(remove, value);
+        for (const value of after) if (!before.includes(value)) append(add, value);
+      };
+      changed(
+        (row.assignees ?? []).map((a) => a.login),
+        patch.assignees,
+        'assigned',
+        'unassigned',
+        'assignee',
+        'login',
+      );
+      changed(
+        row.labels.map((l) => l.name),
+        patch.labels,
+        'labeled',
+        'unlabeled',
+        'label',
+        'name',
+      );
+    }
+    if (patch.labels) row.labels = patch.labels.map((name) => ({ name }));
+    if (patch.assignees) row.assignees = patch.assignees.map((login) => ({ login }));
+    row.updatedAt = new Date().toISOString();
+    writeFileSync(store, JSON.stringify(state));
+  }
+  emit({
+    ...row,
+    updated_at: row.updatedAt ?? row.updated_at,
+    state: row.state.toLowerCase(),
+    user: row.user ?? row.author,
+    pull_request: pr ? {} : undefined,
+  });
+  process.exit(0);
+} else if (args[0] === 'api' && /\/pulls\/\d+\/comments/.test(apiPath)) {
+  emit([[]]);
+  process.exit(0);
+} else if (args[0] === 'api' && apiPath?.includes('/collaborators/')) {
+  emit({ permission: 'write' });
+  process.exit(0);
+}
+
 switch (command) {
+  case 'pr diff':
+    emit(Object.values(state.pulls).find((p) => p.number === Number(args[2])).patch ?? '');
+    break;
+  case 'pr comment': {
+    const pr = Object.values(state.pulls).find((p) => p.number === Number(args[2]));
+    (pr.comments ??= []).push({ author: { login }, body: readFileSync(0, 'utf8') });
+    writeFileSync(store, JSON.stringify(state));
+    emit(pr.url);
+    break;
+  }
   case 'repo view':
     emit({
       hasIssuesEnabled: true,
@@ -52,7 +149,7 @@ switch (command) {
       (row) => row.number === Number(args[2]) || row.url === args[2],
     );
     if (!pr) process.exit(1);
-    if (value('--json')?.includes('headRefOid') && pr.state === 'OPEN') {
+    if (!pr.headRefOid && value('--json')?.includes('headRefOid') && pr.state === 'OPEN') {
       pr.headRefOid = execFileSync('git', ['rev-parse', 'refs/heads/' + pr.headRefName], {
         cwd: process.env.GH_BARE,
         encoding: 'utf8',
@@ -78,13 +175,10 @@ switch (command) {
     }
     const timeline = args[3]?.match(/\/issues\/(\d+)\/timeline\?per_page=100$/);
     if (timeline && args[2] === '--slurp') {
-      const issue = state.issues.find((i) => i.number === Number(timeline[1]));
-      emit([
-        issue.timeline ?? [
-          ...issue.assignees.map((assignee) => ({ event: 'assigned', assignee })),
-          ...issue.comments.map((c) => ({ event: 'commented', user: c.author, body: c.body })),
-        ],
-      ]);
+      const issue = [...(state.issues ?? []), ...Object.values(state.pulls ?? {})].find(
+        (i) => i.number === Number(timeline[1]),
+      );
+      emit([timelineOf(issue)]);
       break;
     }
     if (
@@ -106,7 +200,9 @@ switch (command) {
   }
   case 'issue comment': {
     const issue = state.issues.find((i) => i.number === Number(args[2]));
-    issue.comments.push({ author: { login }, body: readFileSync(0, 'utf8') });
+    const body = readFileSync(0, 'utf8');
+    issue.comments.push({ author: { login }, body });
+    issue.timeline?.push({ event: 'commented', user: { login }, body });
     writeFileSync(store, JSON.stringify(state));
     emit(issue.url);
     break;
@@ -176,9 +272,11 @@ switch (command) {
         ...data,
         labels: data.labels.map((name) => ({ name })),
         author: { login },
-        assignees: [],
+        assignees: (data.assignees ?? []).map((login) => ({ login })),
         comments: [],
         updated_at: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        url: 'https://github.com/' + process.env.SUPERWIKI_TEST_REPO + '/issues/' + number,
         number,
         state: 'open',
         user: { login },
@@ -220,6 +318,7 @@ switch (command) {
       labels: args.flatMap((v, i) => (v === '--label' ? [{ name: args[i + 1] }] : [])),
       author: { login },
       comments: [],
+      assignees: [],
       files: [],
       mergeCommit: null,
     };

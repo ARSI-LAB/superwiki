@@ -37,17 +37,21 @@ function Reply({ result, askTeam, pending }: { result: ChatResult; askTeam(): vo
       {result.proposals.map((proposal) => (
         <AgentEdit key={proposal.token} proposal={proposal} />
       ))}
-      {result.operations.map((op, i) =>
-        op.url ? (
-          <External key={i} url={op.url}>
-            {op.title}
-          </External>
-        ) : (
-          <p key={i} role="status">
-            {op.title}
-            {op.file ? ' · ' + op.file : ''}
-          </p>
-        ),
+      {result.operations.length > 0 && (
+        <div className="chat-operations">
+          {result.operations.map((op, i) =>
+            op.url ? (
+              <External key={i} url={op.url}>
+                {op.title}
+              </External>
+            ) : (
+              <p key={i} role="status">
+                {op.title}
+                {op.file ? ' · ' + op.file : ''}
+              </p>
+            ),
+          )}
+        </div>
       )}
       {sources.length > 0 && (
         <div className="chat-sources">
@@ -97,8 +101,10 @@ function Waiting({ id }: { id: string }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <div>
-      <span className="meta">正在处理…</span> <small>{seconds} 秒</small>{' '}
+    <div className="chat-waiting actions">
+      <span className="meta">
+        正在处理… <small>{seconds} 秒</small>
+      </span>
       <Button action={() => run(() => api.stopAgentTurn(id))}>停止本轮</Button>
     </div>
   );
@@ -143,21 +149,23 @@ export function KnowledgeChat() {
     <section className="knowledge-chat" data-empty={!turns.length}>
       <header className="chat-header">
         <h1 tabIndex={-1}>{labels.ask}</h1>
-        <span title={home.project?.repo}>
+        <span className="chat-repository" title={home.project?.repo}>
           <Icon name="git" />
-          {home.project?.repo}
+          <span>{home.project?.repo}</span>
         </span>
-        <Button
-          icon="plus"
-          disabled={busy || pending || !turns.length}
-          action={() => {
-            chat.startNew();
-            composer.current?.querySelector('textarea')?.focus({ preventScroll: true });
-          }}
-        >
-          新对话
-        </Button>
-        {chat.canRestore && <Button action={chat.restore}>恢复上段对话</Button>}
+        <div className="chat-header-actions actions">
+          <Button
+            icon="plus"
+            disabled={busy || pending || !turns.length}
+            action={() => {
+              chat.startNew();
+              composer.current?.querySelector('textarea')?.focus({ preventScroll: true });
+            }}
+          >
+            新对话
+          </Button>
+          {chat.canRestore && <Button action={chat.restore}>恢复上段对话</Button>}
+        </div>
       </header>
       <div className="chat-body">
         <div className="chat-scroll" role="log" aria-label="当前对话" ref={viewport}>

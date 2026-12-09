@@ -138,6 +138,24 @@
 .access-status strong {
   font-size: 14px;
 }
+.access-status-problem {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--control-radius);
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.access-status-problem .app-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-self: flex-start;
+  margin-top: 2px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
 .access-status p,
 .setup-note {
   font-size: 13px;
@@ -460,6 +478,12 @@ dialog:has(#wiki-address) .modal-footer .actions {
 .skill-changes pre {
   max-height: 32vh;
   overflow: auto;
+}
+.skill-changes p {
+  overflow-wrap: anywhere;
+}
+.skill-replace-actions {
+  margin-block-start: 12px;
 }
 @media (max-width: 620px) {
   .connection-result {

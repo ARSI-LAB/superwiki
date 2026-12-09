@@ -32,9 +32,10 @@ if (args[0] === '--version') {
 } else if (
   command === 'api --paginate' &&
   args[2] === '--slurp' &&
-  [repo + '/pulls?state=open&per_page=100', repo + '/issues?per_page=100&labels=bounty&state=open'].includes(
-    args[3],
-  )
+  [
+    repo + '/pulls?state=open&per_page=100',
+    repo + '/issues?per_page=100&labels=project:storefront&state=open',
+  ].includes(args[3])
 ) {
   appendFileSync(state + '.scans', args[3] + '\n');
   while (existsSync(state + '.hold-curator-scan')) await delay(50);

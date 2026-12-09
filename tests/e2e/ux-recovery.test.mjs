@@ -48,6 +48,7 @@ test('搜索提问与未发送消息按上下文恢复，当前项目的 Markdow
   assert.equal(await readFile(file, 'utf8'), '# 航行手册\n\n星云是正文关键词。');
   await button('知识库').click();
   await button('编辑知识库').click();
+  await page.getByRole('heading', { name: '编辑知识库', level: 1 }).waitFor();
   const find = page.getByPlaceholder('查找文件');
   await find.fill('index');
   const folder = page.locator('.ide-tree button[aria-expanded]').first();

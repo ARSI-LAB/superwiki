@@ -442,9 +442,9 @@
 }
 .chat-header {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   padding: 0 2px 12px;
   border-bottom: 1px solid var(--line);
 }
@@ -453,11 +453,23 @@
   font-size: 22px;
   flex: none;
 }
-.chat-header span {
-  margin-left: auto;
+.chat-repository {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 9em;
+  min-width: 0;
   color: var(--muted);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.chat-repository .app-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.chat-header-actions {
+  margin-inline-start: auto;
 }
 .chat-header .secondary {
   flex: none;
@@ -501,6 +513,21 @@
   line-height: 1.8;
   white-space: pre-wrap;
 }
+.chat-answer:empty {
+  display: none;
+}
+.chat-operations {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-block: 12px;
+}
+.chat-operations p {
+  margin: 0;
+}
+.chat-waiting {
+  margin-block-start: 8px;
+}
 .chat-sources {
   border-left: 2px solid var(--line);
   padding-left: 12px;
@@ -536,20 +563,6 @@
   }
 }
 
-.chat-header {
-  align-items: center;
-}
-.chat-header span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.chat-header span .app-icon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
 .chat-body {
   position: relative;
   min-height: 0;

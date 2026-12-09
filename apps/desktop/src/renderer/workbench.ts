@@ -1,5 +1,5 @@
 import { createContext, useContext, type Context, type RefObject } from 'react';
-import type { DesktopUpdateStatus, ShareStatus, Workspace } from '../shared';
+import type { DesktopUpdateStatus, SessionDraftSource, ShareStatus, Workspace } from '../shared';
 import type { useChatSession } from './useChatSession';
 
 export interface SummaryTask {
@@ -9,7 +9,7 @@ export interface SummaryTask {
 }
 export interface Workbench {
   summary: SummaryTask | null;
-  summarize(id: string): void;
+  summarize(source: SessionDraftSource): void;
   dismissSummary(): void;
   chat: ReturnType<typeof useChatSession>;
   shares: ShareStatus[];
@@ -20,7 +20,7 @@ export interface Workbench {
   report(message: string): void;
   go(path: string): void;
   run(task: () => Promise<unknown>, saveFirst?: boolean): void;
-  reader: RefObject<{ article: string; expanded: Map<string, boolean> }>;
+  reader: RefObject<{ article: string; collapsed: Set<string>; visible: boolean; width: number }>;
   save: RefObject<(() => Promise<void>) | null>;
 }
 // React Refresh can replace consumers before the existing provider remounts.

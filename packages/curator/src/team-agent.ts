@@ -17,6 +17,7 @@ export interface TeamTask {
   manual?: boolean;
   number?: number;
   receipt?: string;
+  reassess?: boolean;
 }
 
 export type TeamAgent = (dir: string, task: TeamTask) => Promise<string>;
@@ -113,7 +114,7 @@ async function runTask(skill: string, dir: string, task: TeamTask, schema: strin
   if (!summary || !['completed', 'tool_error'].includes(result.status))
     throw Error('团队 Agent 返回的任务结果无效。');
   if (result.status === 'tool_error') throw new TeamAgentToolError('团队 Agent 本轮受阻：' + summary);
-  return { summary, resolved: result.resolved };
+  return { summary, resolved: result.resolved, next: result.next, owners: result.owners };
 }
 
 export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
@@ -121,7 +122,26 @@ export async function runTeamAgent(skill: string, dir: string, task: TeamTask) {
 }
 
 export async function runIssueAgent(dir: string, task: TeamTask) {
-  const { summary, resolved } = await runTask('superwiki-issue', dir, task, 'issue-result.schema.json');
+  const { summary, resolved, next, owners } = await runTask(
+    'superwiki-issue',
+    dir,
+    task,
+    'issue-result.schema.json',
+  );
   if (typeof resolved !== 'boolean') throw Error('团队 Agent 未返回问题解决状态。');
-  return { summary, resolved };
+  if (
+    !['none', 'assign', 'team', 'personal'].includes(next) ||
+    !Array.isArray(owners) ||
+    owners.some((n) => typeof n !== 'string' || !/^[a-z0-9][a-z0-9-]*$/i.test(n)) ||
+    owners.length > 10 ||
+    (resolved && next !== 'none') ||
+    ['personal', 'assign'].includes(next) !== owners.length > 0
+  )
+    throw Error('团队 Agent 返回的交接无效。');
+  return {
+    summary,
+    resolved,
+    next: next as 'none' | 'assign' | 'team' | 'personal',
+    owners: owners as string[],
+  };
 }

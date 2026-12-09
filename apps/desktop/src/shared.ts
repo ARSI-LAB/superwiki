@@ -1,7 +1,7 @@
 import type {
   collectorSettings,
   draftListing,
-  recentProjectSessions,
+  createProjectSessionList,
   saveCollectorSettings,
   summarizeProjectSession,
 } from '@superwiki/collector';
@@ -18,10 +18,12 @@ import type {
 } from '@superwiki/curator';
 
 export type PublishedPreview = Awaited<ReturnType<typeof core.preview>>;
+export type SessionDraftSource = { id: string } | { fileToken: string };
 export interface DraftFileDiff {
   path: string;
   status: '新增' | '修改' | '删除';
   patch: string;
+  text?: string;
   reason?: string;
   localBefore?: string;
   mode?: string;
@@ -36,7 +38,7 @@ export interface ShareStatus {
   error?: string;
 }
 export type ProjectInfo = Awaited<ReturnType<typeof core.getProject>>;
-export type ActivitySource = 'personal' | 'bounties' | 'reviews';
+export type ActivitySource = 'personal' | 'bounties';
 export type ActivitySnapshot = core.Activity & { limited?: boolean };
 export const activityRefreshMs = 60_000;
 export interface ProjectSelection {
@@ -117,7 +119,7 @@ export interface DesktopApi {
   chooseDirectory(): Promise<string | null>;
   create(owner: string, name: string, visibility: 'private' | 'public'): Promise<{ repo: string }>;
   initialize(repo: string): Promise<{ repo: string }>;
-  inspectWikiRepository(repo: string): ReturnType<typeof core.inspectWikiRepository>;
+  inspectWikiRepository(repo: string): ReturnType<typeof core.inspectWikiConnection>;
   addWikiProject(repo: string, title: string): ReturnType<typeof core.addWikiProject>;
   join(projectDir: string, repo: string, projectId: string): ReturnType<typeof core.join>;
   projectSkillStatus(): ReturnType<typeof core.projectSkillStatus>;
@@ -129,6 +131,7 @@ export interface DesktopApi {
   switchProject(selection: ProjectSelection): Promise<void>;
   removeProject(selection?: ProjectSelection): Promise<void>;
   project(): Promise<ProjectInfo>;
+  wikiUsage(): ReturnType<typeof core.wikiUsage>;
   draftImportChoices(): ReturnType<typeof core.draftImportChoices>;
   previewDraftImport(name: string): ReturnType<typeof core.previewDraftImport>;
   importDraft(name: string, hash: string): ReturnType<typeof core.importDraft>;
@@ -154,6 +157,12 @@ export interface DesktopApi {
   changeWikiFile(revision: string, change: core.WikiChange): ReturnType<typeof core.changeWikiFile>;
   wikiDiff(revision: string): ReturnType<typeof core.wikiDiff>;
   publishWikiEdit(revision: string, title: string, pushRepo: string): ReturnType<typeof core.publishWikiEdit>;
+  changeTask(
+    number: number,
+    action: core.TaskAction,
+    recipient?: string,
+    expectedUpdate?: string,
+  ): ReturnType<typeof core.changeTask>;
   activityCache(source: ActivitySource): Promise<ActivitySnapshot | null>;
   refreshActivity(source: ActivitySource, afterPending?: boolean): Promise<ActivitySnapshot>;
   onPersonalActivity(listener: (activity: ActivitySnapshot) => void): () => void;
@@ -178,15 +187,12 @@ export interface DesktopApi {
     control: Parameters<typeof configureMember>[1],
     options: Partial<MemberOptions>,
   ): ReturnType<typeof memberStatus>;
-  recentSessions(limit?: number): ReturnType<typeof recentProjectSessions>;
-  summarizeSession(id: string): ReturnType<typeof summarizeProjectSession>;
+  recentSessions(
+    id?: string,
+  ): Promise<Awaited<ReturnType<ReturnType<typeof createProjectSessionList>>> & { id: string }>;
+  chooseSessionFile(): Promise<{ token: string; name: string } | null>;
+  summarizeSession(source: SessionDraftSource): ReturnType<typeof summarizeProjectSession>;
   requestAssistant(task: Parameters<typeof requestMemberTask>[1]): Promise<void>;
-  assistantReply(
-    number: number,
-    version: string,
-    body: string,
-    action: 'save' | 'send' | 'dismiss' | 'draft',
-  ): Promise<void>;
   memberPrompt(): Promise<string>;
   copyDraftText(body: string): Promise<void>;
   open(url: string): Promise<void>;

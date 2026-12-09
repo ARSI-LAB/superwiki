@@ -50,7 +50,7 @@ export function createItemQueue(
       enqueue(
         'submission',
         p.number,
-        digest([p.head.sha, p.base.sha, p.base.ref, p.updated_at, p.draft, p.labels]),
+        digest([p.head.sha, p.base.sha, p.base.ref, p.updated_at, p.draft, p.labels, p.assignees]),
       );
     }
     // Tracked submissions can close or merge outside the open feed, including manual reviews.

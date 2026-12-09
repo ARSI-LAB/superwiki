@@ -5,6 +5,49 @@ import { defineCommand } from './command.js';
 
 export const projectCommands = [
   defineCommand({
+    name: 'task list',
+    description: '查看我的待办和团队待办',
+    async run({ project }) {
+      const result = await core.listActivity(project);
+      return {
+        mine: result.items.filter((i) => i.myAction),
+        team: result.teamTasks ?? [],
+        stale: result.stale,
+        error: result.error,
+      };
+    },
+    format({ mine, team, stale, error }) {
+      const describe = (i: core.ActivityItem) =>
+        (i.kind === 'submission' ? 'PR' : 'Issue') + ' #' + i.number + ' ' + i.title + '  ' + i.url;
+      return [
+        stale ? '活动暂未刷新 ' + error : '',
+        '我的待办（' + mine.length + '）',
+        ...mine.map(describe),
+        '团队待办（' + team.length + '）',
+        ...team.map(describe),
+      ]
+        .filter(Boolean)
+        .join('\n');
+    },
+  }),
+  ...(['claim', 'release', 'finish', 'transfer'] as const).map((action) =>
+    defineCommand({
+      name: 'task ' + action,
+      argument: '<编号>',
+      description: {
+        claim: '认领团队待办',
+        release: '退出人工分派',
+        finish: '已回复，交回自动处理',
+        transfer: '转交其他成员',
+      }[action],
+      requiredFlags: action === 'transfer' ? ['to'] : [],
+      run: ({ project, argument, values }) => core.changeTask(project, Number(argument), action, values.to),
+      format: (r) =>
+        '已更新 #' + r.number + ' · ' + (r.human ? r.owners.join('、') || '等待认领' : '自动处理'),
+    }),
+  ),
+
+  defineCommand({
     name: 'project join',
     requiredFlags: ['project-id'],
     flags: ['keep-local-skill'],
@@ -75,7 +118,8 @@ export const projectCommands = [
   defineCommand({
     name: 'wiki sync',
     description: '同步正式知识快照',
-    run: ({ project }) => core.sync(project),
+    flags: ['from-agent'],
+    run: ({ project, values }) => core.sync(project, values['from-agent']),
     format(result) {
       return `${result.stale ? '使用上次成功同步的知识快照' : '知识已同步'} · ${result.repo} / ${result.projectId}\n版本  ${result.commit}\n目录  ${result.root}\n同步时间  ${result.syncedAt}${result.syncError ? '\n同步失败  ' + result.syncError + '\n重试  superwiki wiki sync' : ''}`;
     },

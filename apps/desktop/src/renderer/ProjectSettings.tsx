@@ -210,9 +210,8 @@ export function Settings() {
         </dl>
       </section>
 
-      <section className="settings-members">
-        <h2>项目 Skill</h2>
-        <ProjectSkill key={project.dir} />
+      <section className="settings-members project-skill-card" aria-labelledby="project-skill-heading">
+        <ProjectSkill key={JSON.stringify([project.dir, project.repo, project.projectId])} />
       </section>
       <CollectorModelSettings />
       <div className="local-settings">

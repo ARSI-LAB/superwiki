@@ -271,7 +271,13 @@ export async function publish(
           .some((s) => typeof s === 'string' && redact(s) !== s)
       )
         throw Error('争议材料包含敏感内容。');
-      const issue = await core.shareConflictIssue(p.repo, p.projectId, dispute, login);
+      const issue = await core.shareConflictIssue(
+        p.repo,
+        p.projectId,
+        dispute,
+        login,
+        await core.local(p, 'state'),
+      );
       const receipt = {
         repo: p.repo,
         id: g.id,

@@ -14,6 +14,7 @@ const statuses = {
     'assigned',
     'related',
     'reviewed',
+    'review',
     'maintainer',
     'unclaimed',
     'clarification',

@@ -64,7 +64,7 @@ function register() {
     {
       ...workbench.requests,
       ...projectRequests(session, persist),
-      ...assistantRequests(session, refreshTray),
+      ...assistantRequests(session, refreshTray, workbench.current),
       ...edits.requests,
       appearance: () => session.settings.appearance,
       setAppearance: async (value) => {
@@ -120,6 +120,8 @@ function register() {
       changeWikiFile: (revision, change) => core.changeWikiFile(current(), revision, change),
       wikiDiff: (revision) => core.wikiDiff(current(), revision),
       publishWikiEdit: (revision, title, target) => core.publishWikiEdit(current(), revision, title, target),
+      changeTask: (number, action, recipient, expectedUpdate) =>
+        core.changeTask(current(), number, action, recipient, expectedUpdate),
       activityCache: feed.readCache,
       refreshActivity: feed.refresh,
       getBounty: (number) => core.getBounty(current(), number),

@@ -48,6 +48,15 @@ export async function desktopFixture(t) {
   };
   await writeFile(env.GH_STATE, JSON.stringify({ pulls: {}, labels: [] }));
   const git = (...args) => run('git', args, { env, cwd: project });
+  const executable = process.env.SUPERWIKI_TEST_DESKTOP_EXECUTABLE;
+  const cli = executable
+    ? path.resolve(
+        path.dirname(executable),
+        process.platform === 'darwin' ? '../Resources' : 'resources',
+        'cli/dist/cli.js',
+      )
+    : fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
+  const callCli = (...args) => run(process.execPath, [cli, ...args, '--json'], { cwd: project, env });
   await git('init', '-q', '-b', 'main');
   await git('init', '-q', '--bare', '-b', 'main', gitdir);
   await git(
@@ -76,28 +85,20 @@ export async function desktopFixture(t) {
     }
     return session;
   }
-  return { temp, env, repo, project, gitdir, git, data, openProfile, openApps };
+  return { temp, env, repo, project, gitdir, git, callCli, data, openProfile, openApps };
 }
 
 export async function prepareWorkspace(fixture, { join = true, notified = [] } = {}) {
-  const { env, repo, project, data } = fixture;
+  const { repo, project, data, callCli } = fixture;
   const executable = process.env.SUPERWIKI_TEST_DESKTOP_EXECUTABLE;
-  const cli = executable
-    ? path.resolve(
-        path.dirname(executable),
-        process.platform === 'darwin' ? '../Resources' : 'resources',
-        'cli/dist/cli.js',
-      )
-    : fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
-  const call = (...args) => run(process.execPath, [cli, ...args, '--json'], { cwd: project, env });
-  const { stdout } = await call('wiki', 'init', repo);
-  await call('wiki', 'add-project', repo, '--project-id', 'storefront');
+  const { stdout } = await callCli('wiki', 'init', repo);
+  await callCli('wiki', 'add-project', repo, '--project-id', 'storefront');
   const team = JSON.parse(stdout);
   if (executable) {
     await fixture.git('--git-dir', fixture.gitdir, 'cat-file', '-e', 'HEAD:templates/member/index.md');
   }
   if (!join) return team;
-  await call('project', 'join', repo, '--project-id', 'storefront');
+  await callCli('project', 'join', repo, '--project-id', 'storefront');
   await mkdir(data, { recursive: true });
   await writeFile(
     path.join(data, 'project-workspaces.json'),

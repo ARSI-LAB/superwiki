@@ -4,7 +4,9 @@ import {
   tool,
   github,
   knowledgeSource,
+  trackWikiUsage,
   type KnowledgeSource,
+  type Project,
   type Snapshot,
 } from '@superwiki/core';
 import { searchKnowledge } from '@superwiki/core/wiki-links';
@@ -53,6 +55,7 @@ export function draftTools(dir: string, changed = new Set<string>()) {
 }
 
 export function wikiTools(
+  project: Project,
   load: () => Promise<{
     snapshot: Pick<Snapshot, 'repo' | 'projectId' | 'commit' | 'stale'>;
     entries: { path: string; title: string; body: string }[];
@@ -69,41 +72,45 @@ export function wikiTools(
       pending = undefined;
       throw error;
     }));
+  const track = <T extends { stale: boolean }>(call: () => Promise<T>) =>
+    trackWikiUsage(project, 'assistant', call);
   return {
     search_wiki: tool(
       '在整个固定版本 Wiki 搜索。空查询列目录，可以更换关键词或分页。',
       { query: '关键词或路径', offset: '结果起点，首次填 0' },
-      async ({ query, offset }) => {
-        const { entries, snapshot } = await getCatalog();
-        const start = Number(offset);
-        if (!Number.isSafeInteger(start) || start < 0) throw Error('无效的起点。');
-        const matches = searchKnowledge(entries, query);
-        return {
-          commit: snapshot.commit,
-          stale: snapshot.stale,
-          matches: matches.slice(start, start + 50).map(({ path, title }) => ({ path, title })),
-          nextOffset: start + 50 < matches.length ? start + 50 : null,
-        };
-      },
+      ({ query, offset }) =>
+        track(async () => {
+          const { entries, snapshot } = await getCatalog();
+          const start = Number(offset);
+          if (!Number.isSafeInteger(start) || start < 0) throw Error('无效的起点。');
+          const matches = searchKnowledge(entries, query);
+          return {
+            commit: snapshot.commit,
+            stale: snapshot.stale,
+            matches: matches.slice(start, start + 50).map(({ path, title }) => ({ path, title })),
+            nextOffset: start + 50 < matches.length ? start + 50 : null,
+          };
+        }),
     ),
     read_wiki: tool(
       '读取 Wiki 正文、固定引用和后续分页位置。',
       { path: '搜索结果的 path', offset: '字符起点，首次填 0' },
-      async ({ path, offset }) => {
-        const { catalog, snapshot } = await getCatalog();
-        const entry = catalog.get(path);
-        const start = Number(offset);
-        if (!entry || !Number.isSafeInteger(start) || start < 0 || start > entry.body.length)
-          throw Error('路径或读取位置无效。');
-        const source = knowledgeSource(snapshot, entry);
-        checked.set(path, source);
-        return {
-          ...source,
-          stale: snapshot.stale,
-          text: entry.body.slice(start, start + 16000),
-          nextOffset: start + 16000 < entry.body.length ? start + 16000 : null,
-        };
-      },
+      ({ path, offset }) =>
+        track(async () => {
+          const { catalog, snapshot } = await getCatalog();
+          const entry = catalog.get(path);
+          const start = Number(offset);
+          if (!entry || !Number.isSafeInteger(start) || start < 0 || start > entry.body.length)
+            throw Error('路径或读取位置无效。');
+          const source = knowledgeSource(snapshot, entry);
+          checked.set(path, source);
+          return {
+            ...source,
+            stale: snapshot.stale,
+            text: entry.body.slice(start, start + 16000),
+            nextOffset: start + 16000 < entry.body.length ? start + 16000 : null,
+          };
+        }),
     ),
   };
 }

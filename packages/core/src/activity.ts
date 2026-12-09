@@ -1,8 +1,9 @@
-import { conflictIssues } from './conflict-issues.js';
+import { projectIssue, workRoute, projectPull, reviewStatus, type PullReviews } from './work-items.js';
+import { conflictIssues, readConflictBody } from './conflict-issues.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { repositoryFileUrl } from './wiki-links.js';
 import { hasLabel } from './github-items.js';
-import { issueTimeline, assignmentReplies } from './issue-replies.js';
+import { issueTimeline, assignmentReplies, humanStep } from './issue-replies.js';
 import { currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, locked, readJson, writeJson } from './local.js';
 import { memberDirectory, validWikiSegment } from './wiki-format.js';
@@ -27,11 +28,14 @@ export interface ActivityItem {
   curatorReply?: string;
   files?: string[];
   assignmentId?: number;
+  transferable?: boolean;
+  decisionScope?: 'personal' | 'team';
   authoredByMe?: boolean;
   assignedToMe?: boolean;
   myAction?: string;
 }
 export interface Activity {
+  teamTasks?: ActivityItem[];
   limited?: boolean;
   login?: string;
   items: ActivityItem[];
@@ -60,7 +64,10 @@ interface PR extends Fields {
   mergeCommit: { oid: string } | null;
   files: { path: string; changeType?: string }[];
   assignees?: { login: string }[];
-  reviewRequests?: { login?: string; slug?: string }[];
+  isDraft?: boolean;
+  headRefOid?: string;
+  body?: string;
+  reviews?: PullReviews['reviews'];
   reviewDecision?: string;
 }
 interface Issue extends Fields {
@@ -69,14 +76,18 @@ interface Issue extends Fields {
 }
 
 const prFields =
-  'number,url,title,state,updatedAt,labels,comments,author,isCrossRepository,mergeCommit,files,reviewDecision,reviewRequests,assignees';
+  'number,url,title,state,updatedAt,labels,comments,author,isCrossRepository,mergeCommit,files,reviewDecision,isDraft,assignees';
 const issueFields = 'number,url,title,state,updatedAt,labels,comments,author,assignees,body';
 const listLimit = 100;
 // gh paginates filtered open queues to exhaustion. History views have a separate display limit.
 const openQueueLimit = 2147483647;
 const byUpdated = (a: ActivityItem, b: ActivityItem) => (b.updatedAt || '').localeCompare(a.updatedAt || '');
 function belongsToProject(pr: PR, project: string) {
-  return hasLabel(pr, 'project:' + project) || pr.files.some((f) => f.path.startsWith(project + '/'));
+  return projectPull(
+    pr,
+    project,
+    pr.files.map((f) => f.path),
+  );
 }
 function ownFiles(pr: PR, project: string) {
   const login = pr.author?.login;
@@ -140,25 +151,26 @@ function submission(
     state = 'review';
     next = '请在 GitHub 完成人工处理并移除 needs-human。';
   } else {
-    next = ownFiles(pr, projectId) ? '等待合入成员目录。' : '等待仓库成员合入。';
+    next = pr.assignees?.length
+      ? '等待已分派的个人助手处理。'
+      : ownFiles(pr, projectId)
+        ? '等待合入成员目录。'
+        : '等待仓库成员合入。';
   }
-  const changesRequested = pr.reviewDecision === 'CHANGES_REQUESTED';
-  const reviewers = pr.reviewRequests ?? [];
-  const owners = changesRequested
-    ? [pr.author?.login]
-    : reviewers.length
-      ? reviewers.map((r) => r.login ?? (r.slug ? '@' + r.slug : undefined))
-      : (pr.assignees ?? []).map((a) => a.login);
+  const route = workRoute(pr, login);
   let myAction: string | undefined;
-  if (state === 'review') {
-    if (!owners.length) {
-      state = 'unclaimed';
-      next = '待认领，请在 GitHub 指定负责人。';
-    } else if (changesRequested) state = 'changes-requested';
-    if (owners.some((owner) => isUser(owner, login)))
-      myAction = changesRequested
-        ? '查看审阅意见并修改稿件。'
-        : '请审阅或处理此 PR，完成后移除 needs-human。';
+  if (route.queue === 'team') {
+    state = 'unclaimed';
+    next = isUser(pr.author?.login, login) ? '等待其他成员认领审阅。' : '等待团队认领审阅。';
+  } else if (route.queue === 'personal') {
+    const changesRequested = pr.reviewDecision === 'CHANGES_REQUESTED' && isUser(pr.author?.login, login);
+    if (route.mine) {
+      if (changesRequested) state = 'changes-requested';
+      myAction = changesRequested ? '查看审阅意见并修改稿件。' : '请在 GitHub 审阅或处理此 PR。';
+    } else next = '等待指定成员处理。';
+  } else if (pr.isDraft && pr.state === 'OPEN') {
+    state = 'submitted';
+    next = '等待草稿提交审阅。';
   }
   return {
     kind: 'submission',
@@ -171,7 +183,8 @@ function submission(
     updatedAt: pr.updatedAt,
     recentReply: cleanReply(pr.comments.at(-1)),
     authoredByMe: isUser(pr.author?.login, login),
-    assignees: owners.filter((owner): owner is string => !!owner),
+    assignees: route.owners,
+    assignedToMe: route.assigned,
     draftId: localRecord?.id,
     author: pr.author?.login,
     curatorReply: receipt?.body,
@@ -183,16 +196,19 @@ function submission(
 function bounty(issue: Issue, login?: string, replied = false): ActivityItem {
   const receipt = latestReceipt(issue.comments, 'bounty');
   const author = issue.author?.login;
-  const assignees = issue.assignees.map((a) => a.login);
+  const route = workRoute(issue, login);
+  const { owners: assignees, assigned: assignedToMe, human } = route;
   const authoredByMe = isUser(author, login);
-  const assignedToMe = assignees.some((a) => isUser(a, login));
-  const human = hasLabel(issue, 'needs-human');
+
   const state =
-    issue.state === 'CLOSED' ? 'closed' : assignees.length ? 'assigned' : human ? 'unclaimed' : 'unassigned';
-  const myAction =
-    state === 'assigned' && assignedToMe && human
-      ? '请完成人工处理，在原帖说明结果并移除 needs-human。'
-      : undefined;
+    issue.state.toLowerCase() === 'closed'
+      ? 'closed'
+      : assignees.length
+        ? 'assigned'
+        : human
+          ? 'unclaimed'
+          : 'unassigned';
+  const myAction = route.mine ? '请在原帖补充结果，再交回自动处理。' : undefined;
   const next =
     state === 'closed'
       ? '已关闭，可查看原讨论。'
@@ -225,10 +241,14 @@ function bounty(issue: Issue, login?: string, replied = false): ActivityItem {
 
 async function personalBounty(repo: string, issue: Issue, login: string, signal?: AbortSignal) {
   const mine = issue.state === 'OPEN' && issue.assignees.some((a) => isUser(a.login, login));
-  const assignment = mine
-    ? assignmentReplies(await issueTimeline(repo, issue.number, signal)).get(login.toLowerCase())
-    : undefined;
-  return { ...bounty(issue, login, assignment?.replied), assignmentId: assignment?.id };
+  const events = mine ? await issueTimeline(repo, issue.number, signal) : [];
+  const assignment = assignmentReplies(events).get(login.toLowerCase());
+  const item = bounty(issue, login, assignment?.replied);
+  return {
+    ...item,
+    assignmentId: assignment?.id,
+    transferable: item.myAction ? humanStep(events, login).transferable : undefined,
+  };
 }
 
 async function bountyIssues(
@@ -244,9 +264,9 @@ async function bountyIssues(
       '--state',
       openHuman ? 'open' : 'all',
       '--label',
-      'bounty',
-      '--label',
       'project:' + projectId,
+      '--label',
+      'bounty',
       ...filters,
       ...(openHuman ? ['--label', 'needs-human'] : []),
       '--limit',
@@ -348,56 +368,115 @@ export async function getBounty(projectDir: string, number: number) {
   const { repo, projectId } = await binding(projectDir);
   const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
-  if (!hasLabel(issue, 'bounty') || !hasLabel(issue, 'project:' + projectId))
+  if (!hasLabel(issue, 'bounty') || !projectIssue(issue, projectId))
     throw Error('该 Issue 没有团队问题标签。');
   return bounty(issue);
 }
 
-/** Fetch the current discussion before preparing or publishing a member reply. */
-export async function assistantBounty(
+export type WorkKind = 'Issue' | 'PR';
+export async function assistantWork(
   repo: string,
   projectId: string,
   number: number,
   login: string,
+  kind: WorkKind,
   signal?: AbortSignal,
 ) {
-  if (!Number.isSafeInteger(number) || number < 1) throw Error('团队问题编号无效。');
+  if (!Number.isSafeInteger(number) || number < 1) throw Error('无效的分派编号。');
+  if (kind === 'PR') {
+    const pr: PR & {
+      headRefName: string;
+      headRefOid: string;
+      baseRefName: string;
+    } = JSON.parse(
+      await github(
+        repo,
+        [
+          'pr',
+          'view',
+          String(number),
+          '--json',
+          prFields + ',headRefName,headRefOid,baseRefName,body,reviews',
+        ],
+        { signal },
+      ),
+    );
+    const eligible =
+      pr.number === number && belongsToProject(pr, projectId) && workRoute(pr, login).automatic;
+    const thread = { ...submission(repo, projectId, pr, undefined, login), body: pr.body };
+    const revision = {
+      head: pr.headRefOid,
+      branch: pr.headRefName,
+      base: pr.baseRefName,
+      author: pr.author?.login,
+      own: ownFiles(pr, projectId) && thread.authoredByMe === true,
+      needsChanges: reviewStatus(pr, pr.headRefOid).needsChanges,
+      reviews: pr.reviews,
+    };
+    const diff = eligible
+      ? (await github(repo, ['pr', 'diff', String(number), '--patch'], { signal })).slice(0, 100000)
+      : '';
+    const inline = eligible
+      ? JSON.parse(
+          await github(
+            repo,
+            ['api', '--paginate', '--slurp', 'repos/' + repo + '/pulls/' + number + '/comments?per_page=100'],
+            { signal },
+          ),
+        )
+          .flat()
+          .map((c: { path: string; body: string; commit_id: string; user: { login: string } }) => ({
+            path: c.path,
+            body: c.body,
+            commit: c.commit_id,
+            author: c.user.login,
+          }))
+      : [];
+    return { thread, eligible, comments: pr.comments, revision, diff, inline };
+  }
   const issue: Issue = JSON.parse(
     await github(repo, ['issue', 'view', String(number), '--json', issueFields], { signal }),
   );
   const thread = await personalBounty(repo, issue, login, signal);
   const eligible =
-    thread.state === 'assigned' &&
-    !hasLabel(issue, 'needs-human') &&
-    Boolean(thread.assignedToMe) &&
-    hasLabel(issue, 'bounty') &&
-    hasLabel(issue, 'project:' + projectId);
-  return { thread, eligible, comments: issue.comments };
+    issue.number === number &&
+    workRoute(issue, login).automatic &&
+    projectIssue(issue, projectId) &&
+    !readConflictBody(projectId, issue.body ?? '');
+  return {
+    thread,
+    eligible,
+    comments: issue.comments,
+    revision: undefined,
+    diff: undefined,
+    inline: undefined,
+  };
 }
 
-export async function assignedBountyNumbers(
-  repo: string,
-  projectId: string,
-  login: string,
-  signal?: AbortSignal,
-) {
-  const rows = await github(
-    repo,
-    [
-      'api',
-      '--paginate',
-      'repos/' +
-        repo +
-        '/issues?state=open&labels=bounty,project:' +
-        projectId +
-        '&per_page=100&assignee=' +
-        encodeURIComponent(login),
-      '--jq',
-      '.[] | select(.pull_request == null) | .number',
-    ],
-    { signal },
-  );
-  return rows.split(/\s+/).filter(Boolean).map(Number);
+export async function assignedWork(repo: string, projectId: string, login: string, signal?: AbortSignal) {
+  const args = [
+    'list',
+    '--state',
+    'open',
+    '--assignee',
+    login,
+    '--limit',
+    String(openQueueLimit),
+    '--json',
+    'number,labels,state,assignees',
+  ];
+  const [issues, prs] = await Promise.all([
+    github(repo, ['issue', ...args, '--label', 'project:' + projectId], { signal }),
+    github(repo, ['pr', ...args.slice(0, -1), 'number,labels,state,assignees,files,isDraft'], { signal }),
+  ]);
+  return [
+    ...(JSON.parse(issues) as Issue[])
+      .filter((i) => projectIssue(i, projectId) && workRoute(i, login).automatic)
+      .map((i) => ({ number: i.number, kind: 'Issue' as const })),
+    ...(JSON.parse(prs) as PR[])
+      .filter((pr) => belongsToProject(pr, projectId) && workRoute(pr, login).automatic)
+      .map((pr) => ({ number: pr.number, kind: 'PR' as const })),
+  ];
 }
 
 export async function listBounties(projectDir: string) {
@@ -413,27 +492,20 @@ export async function listBounties(projectDir: string) {
   };
 }
 
-export async function listReviews(repo: string, projectId: string) {
-  const prs: PR[] = JSON.parse(
-    await github(repo, [
-      'pr',
-      'list',
-      '--state',
-      'open',
-      '--label',
-      'needs-human',
-      '--limit',
-      String(openQueueLimit),
-      '--json',
-      prFields,
-    ]),
-  );
+function issueTask(issue: Issue, projectId: string, login: string): ActivityItem {
+  const item = bounty(issue, login);
+  const dispute = readConflictBody(projectId, issue.body ?? '');
+  if (!dispute) return item;
+  const myAction = item.myAction ? '请在原 Issue 明确回复裁决意见。' : undefined;
   return {
-    items: prs
-      .filter((pr) => belongsToProject(pr, projectId))
-      .map((pr) => submission(repo, projectId, pr))
-      .sort(byUpdated),
-    limited: false,
+    ...item,
+    kind: 'conflict',
+    decisionScope: dispute.scope,
+    files: dispute.targets,
+    draftId: dispute.id,
+    body: issue.body?.split('\n\n<!-- superwiki:decision ')[0],
+    myAction,
+    next: myAction ?? (dispute.scope === 'team' ? '等待维护者认领裁决。' : '等待成员本人裁决。'),
   };
 }
 
@@ -449,12 +521,13 @@ async function readActivityFile(file: string) {
 
 export async function readCachedActivity(projectDir: string): Promise<Activity | null> {
   const p = await binding(projectDir);
-  const saved = await readActivityFile(await local(p, 'state/activity-v3.json'));
+  const saved = await readActivityFile(await local(p, 'state/activity-v4.json'));
   if (!saved || saved.repo !== p.repo || !isUser(saved.login, p.memberLogin)) return null;
   return {
     login: saved.login,
     limited: saved.limited,
     items: saved.items,
+    teamTasks: saved.teamTasks,
     refreshedAt: saved.refreshedAt,
     stale: false,
   };
@@ -462,7 +535,7 @@ export async function readCachedActivity(projectDir: string): Promise<Activity |
 
 export async function listActivity(projectDir: string): Promise<Activity> {
   const p = await binding(projectDir);
-  const cache = await local(p, 'state/activity-v3.json');
+  const cache = await local(p, 'state/activity-v4.json');
   const records = await readSubmissions(p);
   const memberRecords = (login: string | undefined) => records.filter((r) => isUser(r.login, login ?? ''));
   let login: string | undefined;
@@ -495,7 +568,20 @@ export async function listActivity(projectDir: string): Promise<Activity> {
       ]),
       bountyIssues(p.repo, p.projectId, ['--assignee', login]),
       bountyIssues(p.repo, p.projectId, ['--author', login]),
-      bountyIssues(p.repo, p.projectId, ['--assignee', login], true),
+      github(p.repo, [
+        'issue',
+        'list',
+        '--state',
+        'open',
+        '--label',
+        'project:' + p.projectId,
+        '--label',
+        'needs-human',
+        '--limit',
+        String(openQueueLimit),
+        '--json',
+        issueFields,
+      ]),
       conflictIssues(p.repo, p.projectId, 'all', login),
     ]);
     const pulls = [
@@ -507,11 +593,26 @@ export async function listActivity(projectDir: string): Promise<Activity> {
     for (const r of mine.filter((r) => r.kind !== 'issue' && !pulls.some((pr) => pr.number === r.number))) {
       pulls.push(JSON.parse(await github(p.repo, ['pr', 'view', String(r.number), '--json', prFields])));
     }
-    const issues = new Map([...assigned, ...authored, ...humanIssues].map((issue) => [issue.number, issue]));
-    const items = [
+    const humanRows = (JSON.parse(humanIssues) as Issue[]).filter(
+      (i) => projectIssue(i, p.projectId) && hasLabel(i, 'needs-human') && i.state.toLowerCase() === 'open',
+    );
+    const issues = new Map(
+      [
+        ...assigned,
+        ...authored,
+        ...humanRows.filter((i) => hasLabel(i, 'bounty') && workRoute(i, account).mine),
+      ].map((issue) => [issue.number, issue]),
+    );
+    const taskIssues = humanRows.map((i) => issueTask(i, p.projectId, account));
+    const taskPulls = pulls
+      .filter((pr) => belongsToProject(pr, p.projectId) && workRoute(pr).queue === 'team')
+      .map((pr) => submission(p.repo, p.projectId, pr, undefined, account));
+    const teamTasks = [...taskIssues.filter((i) => i.state === 'unclaimed'), ...taskPulls].sort(byUpdated);
+    const items: ActivityItem[] = [
       ...disputes
         .filter(
           ({ issue, dispute }) =>
+            !taskIssues.some((i) => i.number === issue.number && i.myAction) &&
             isUser(issue.user.login, account) &&
             isUser(dispute.login, account) &&
             dispute.id.startsWith('pc-'),
@@ -533,6 +634,7 @@ export async function listActivity(projectDir: string): Promise<Activity> {
           files: dispute.targets,
           draftId: dispute.id,
         })),
+      ...taskIssues.filter((i) => i.myAction && !issues.has(i.number)),
       ...pulls
         .filter((pr) => belongsToProject(pr, p.projectId) || mine.some((r) => r.number === pr.number))
         .map((pr) =>
@@ -547,8 +649,21 @@ export async function listActivity(projectDir: string): Promise<Activity> {
         .filter((item) => item.authoredByMe || item.myAction || item.draftId),
       ...(await Promise.all(Array.from(issues.values(), (issue) => personalBounty(p.repo, issue, account)))),
     ].sort(byUpdated);
+    await Promise.all(
+      items.map(async (item) => {
+        if (
+          !item.myAction ||
+          item.transferable !== undefined ||
+          item.decisionScope === 'personal' ||
+          item.state === 'changes-requested'
+        )
+          return;
+        item.transferable = humanStep(await issueTimeline(p.repo, item.number), account).transferable;
+      }),
+    );
     const result: Activity = {
       login: account,
+      teamTasks,
       items,
       limited:
         assigned.length >= listLimit || authored.length >= listLimit || JSON.parse(prs).length >= listLimit,
@@ -579,6 +694,7 @@ export async function listActivity(projectDir: string): Promise<Activity> {
       login: account,
       items,
       limited: valid?.limited,
+      teamTasks: valid?.teamTasks,
       refreshedAt: valid?.refreshedAt ?? null,
       stale: true,
       error: e instanceof Error ? e.message : String(e),
