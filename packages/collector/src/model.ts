@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { assetsRoot } from '@superwiki/core';
+import { assetsRoot, experienceDigest } from '@superwiki/core';
 import { collectorProvider } from './provider.js';
 import { accountExtract } from './account.js';
 import { maskedSecret, redactExperienceText } from './privacy.js';
@@ -135,9 +135,7 @@ async function requestStructured(
   }
 
   try {
-    const text = await responseText(res);
-    if (text.includes(key)) throw Error('响应包含凭据。');
-    return record(JSON.parse(text));
+    return record(JSON.parse(await responseText(res)));
   } catch (cause) {
     throw Error('模型响应无效或不完整，请重试。', { cause });
   }
@@ -185,22 +183,30 @@ export async function extract(
   if (Object.keys(value).length !== 1 || !Array.isArray(value.experiences))
     throw Error('模型返回的经验列表不符合格式，请重试。');
   const slugs = new Set<string>();
-  return value.experiences.map((item: unknown) => {
+  const candidates = value.experiences.map((item: unknown) => {
     const entry = record(item);
     const { summary, slug } = entry;
+    if (Object.keys(entry).length !== 2 || typeof summary !== 'string' || typeof slug !== 'string')
+      throw Error('模型返回的经验正文或短名不符合格式，请重试。');
+    const safeSummary = redactExperienceText(summary, key).trim();
+    const safeSlug = redactExperienceText(slug, key) === slug ? slug : '';
     if (
-      Object.keys(entry).length !== 2 ||
-      typeof summary !== 'string' ||
-      !/^# [^\r\n]+\r?\n\s*\S/.test(summary.trim()) ||
-      typeof slug !== 'string' ||
-      slug.length > 96 ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
-      slugs.has(slug)
+      !/^# [^\r\n]+\r?\n\s*\S/.test(safeSummary) ||
+      (safeSlug &&
+        (safeSlug.length > 96 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(safeSlug) || slugs.has(safeSlug))) ||
+      !slug
     )
       throw Error('模型返回的经验正文或短名不符合格式，请重试。');
-    if (redactExperienceText(summary) !== summary || redactExperienceText(slug) !== slug)
-      throw Error('经验包含敏感内容，未写入成员草稿目录。');
-    slugs.add(slug);
-    return { summary: summary.trim(), slug };
+    if (safeSlug) slugs.add(safeSlug);
+    return { summary: safeSummary, slug: safeSlug };
   });
+  for (const candidate of candidates) {
+    if (candidate.slug) continue;
+    const base = 'experience-' + experienceDigest(candidate.summary).slice(0, 16);
+    let slug = base;
+    for (let suffix = 2; slugs.has(slug); suffix++) slug = base + '-' + suffix;
+    candidate.slug = slug;
+    slugs.add(slug);
+  }
+  return candidates;
 }

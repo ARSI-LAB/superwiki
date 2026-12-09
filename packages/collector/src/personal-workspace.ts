@@ -36,14 +36,16 @@ async function directory(root: string, projectId: string, login: string) {
   const files = new Map<string, string>(),
     names = new Set<string>();
   for (const name of await readdir(root)) {
+    if (redactExperienceText(name) !== name) throw Error('工作区经验文件名包含凭据。');
     personalPage(projectId, login, name);
     const path = join(root, name),
       stat = await lstat(path);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 240000 || names.has(name.toLowerCase()))
       throw Error('工作区含有无效经验文件：' + name);
-    const body = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
-    if (!body.trim() || redactExperienceText(body) !== body)
-      throw Error('工作区经验为空或含敏感信息：' + name);
+    const original = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
+    const body = redactExperienceText(original);
+    if (!body.trim()) throw Error('工作区经验为空：' + name);
+    if (body !== original) await writeFile(path, body);
     files.set(name, body);
     names.add(name.toLowerCase());
   }

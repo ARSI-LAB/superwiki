@@ -328,7 +328,12 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   const multi = await rollout(path.join(root, 'multiple.jsonl'), project, 'multiple-topics');
   const secondTopic = {
     slug: 'report-entrypoint',
-    summary: '# 查阅旧报告\n\n先确认结果目录已包含报告。\n\n通过 ' + diagnosticEndpoint + ' 查看状态。',
+    summary:
+      '# 查阅旧报告\n\n先确认结果目录已包含报告。\n\n通过 ' +
+      diagnosticEndpoint +
+      ' 查看状态。\n\n服务回显 ' +
+      echoedKey +
+      '。\n\nBearer abcdefghijklmnop+fixture_suffix',
   };
   model.responses.push(extraction(exampleExperience, { ...secondTopic, slug: exampleExperience.slug }));
   const beforeMulti = model.managerRequests.length;
@@ -350,8 +355,12 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   const originalSecond = await readFile(secondTopicFile, 'utf8');
   assert.match(originalSecond, /查阅旧报告/);
   assert.ok(originalSecond.includes(diagnosticEndpoint));
+  assert.match(originalSecond, /Bearer \[REDACTED_SECRET\]/);
+  assert.ok(!originalSecond.includes(echoedKey));
+  assert.ok(!originalSecond.includes('fixture_suffix'));
   const managerInput = JSON.stringify(model.managerRequests.at(-1).body);
   assert.ok(managerInput.includes(diagnosticEndpoint));
+  assert.ok(!managerInput.includes(echoedKey));
   assert.match(originalSecond, /Codex 会话 `multiple-topics`/);
 
   await appendFile(multi, jsonl([message('user', '细化检查点的使用条件')]));
@@ -425,7 +434,10 @@ test('Codex 登录模式传递指定的模型，登录失效时不转用环境�
     }else{
       const args=process.argv.slice(2);
       if(args[args.indexOf('-m')+1]!=='account-model' || process.env.SUPERWIKI_COLLECTOR_API_KEY || process.env.OPENAI_API_KEY) process.exit(4);
-      fs.writeFileSync(args[args.indexOf('--output-last-message')+1], JSON.stringify({experiences:[{summary:'# Demo\\n\\nA result.',slug:'demo'}]}));
+      fs.writeFileSync(args[args.indexOf('--output-last-message')+1], JSON.stringify({experiences:[
+        {summary:'# Demo\\n\\nA result.',slug:'demo'},
+        {summary:'# Local diagnostic\\n\\nUse http://127.0.0.1:8765/?verbose=1 and Bearer abcdefghijklmnop+fixture_suffix.',slug:'sk-'+'x'.repeat(24)},
+      ]}));
     }
   `,
   );
@@ -450,9 +462,13 @@ test('Codex 登录模式传递指定的模型，登录失效时不转用环境�
     SUPERWIKI_COLLECTOR_API_KEY: 'unused-demo-key',
     OPENAI_API_KEY: 'unused-openai-key',
   };
-  assert.deepEqual(JSON.parse((await exec(process.execPath, [runner], { env })).stdout), [
-    { summary: '# Demo\n\nA result.', slug: 'demo' },
-  ]);
+  const [plain, diagnostic] = JSON.parse((await exec(process.execPath, [runner], { env })).stdout);
+  assert.deepEqual(plain, { summary: '# Demo\n\nA result.', slug: 'demo' });
+  assert.match(diagnostic.slug, /^experience-[\da-f]{16}$/);
+  assert.equal(
+    diagnostic.summary,
+    '# Local diagnostic\n\nUse http://127.0.0.1:8765/?verbose=1 and Bearer [REDACTED_SECRET]',
+  );
   await writeFile(path.join(root, 'logged-out'), '');
   await assert.rejects(exec(process.execPath, [runner], { env }), /codex login/);
 });
