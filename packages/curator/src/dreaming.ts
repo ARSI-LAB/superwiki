@@ -191,11 +191,14 @@ export function dream(
     const discussions = await dreamDiscussions(host, repo, projectId, pendingTargets);
     const issues = Object.fromEntries(discussions.map((d) => [d.number, digest(d)]));
     const discussionVersion = digest(issues);
+    // Compare both commits with the current prompt so a prompt-only update keeps the incremental base.
     const prior =
       saved?.completed &&
-      saved.strategy === strategy &&
+      saved.strategy &&
       /^[a-f0-9]{40,64}$/.test(saved.commit) &&
-      (await includesCommit(mirror, saved.commit, base))
+      (await includesCommit(mirror, saved.commit, base)) &&
+      (saved.strategy === strategy ||
+        (await strategyVersion(mirror, saved.commit, projectId, instructions)) === strategy)
         ? saved.commit
         : undefined;
     const changed = [...new Set([...Object.keys(issues), ...Object.keys(saved?.issues ?? {})])]
@@ -211,8 +214,11 @@ export function dream(
       changed,
       manual,
     );
-    if (!manual && prior && saved && !changes.length && !changed.length)
-      return publicReport({ ...saved, commit: base });
+    if (!manual && prior && saved && !changes.length && !changed.length) {
+      const checkpoint = { ...saved, commit: base, strategy };
+      if (saved.strategy !== strategy) await storeJson(done, checkpoint);
+      return publicReport(checkpoint);
+    }
     const links = new Set(discussions.flatMap((d) => [d.url, ...d.replies.map((r) => r.url)]));
     const auditDir = join(root, 'dreaming-runs');
     await mkdir(auditDir, { recursive: true });

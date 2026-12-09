@@ -80,8 +80,17 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     command('safe', 'verify-checkpoint'),
     output('safe', 'checkpoint passed; token=fixture-sensitive-content'),
     message('user', '可用以下端点做诊断 ' + diagnosticEndpoint),
-    output('echo', '服务回显 ' + echoedKey),
+    { ...output('echo', '服务回显 ' + echoedKey), timestamp: '2026-12-07T11:22:33+08:00' },
   ]);
+  const sourceTime = '2026-12-07T03:22:33.000Z';
+  model.managerResponses.push(({ sources }) => {
+    const [source] = sources;
+    assert.ok(source.text.includes(sourceTime));
+    const withoutDate = source.text
+      .replace(/^<!-- superwiki-source .*?-->\n/, '')
+      .replace('，会话证据更新时间 `' + sourceTime + '`', '');
+    return { files: { ['experience-' + source.name]: withoutDate }, reason: '已核对会话。' };
+  });
   const runs = await Promise.all([run(path.relative(elsewhere, file)), run(file)]);
   const result = runs.find((r) => r.status === 'created');
   assert.equal(runs.filter((r) => r.status === 'unchanged').length, 1);
@@ -92,7 +101,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.equal(route, '/v1/responses');
   assert.equal(
     createHash('sha256').update(body.instructions).digest('hex'),
-    'cb1ac4aa0553ab93a3d28958132646943346ea7d48d81fe90cecef7d079d09a6',
+    '3dab856183a1b21bafefa67ebed2bb6a3f1dacb316c82c5c844a399d19e4c5ee',
   );
   assert.deepEqual(body.text.format.schema.required, ['experiences']);
   assert.equal(body.store, false);
@@ -108,9 +117,17 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.ok(text.includes(diagnosticEndpoint));
   assert.ok(!text.includes(echoedKey));
   assert.equal(path.dirname(result.draftPath), path.join(state, 'member-drafts/member'));
-  assert.match(await readFile(result.draftPath, 'utf8'), /real-thread/);
-  assert.match(await readFile(result.draftPath, 'utf8'), /https:\/\/github\.com\/example\/source-code/);
-  await appendFile(file, jsonl([{ type: 'event_msg', payload: { type: 'token_count' } }]));
+  const draftBody = await readFile(result.draftPath, 'utf8');
+  assert.match(draftBody, /real-thread/);
+  assert.match(draftBody, /https:\/\/github\.com\/example\/source-code/);
+  assert.ok(draftBody.includes('会话证据更新时间 `' + sourceTime + '`'));
+  const [rawSource] = result.experiences;
+  const rawBody = await readFile(rawSource.sourcePath, 'utf8');
+  assert.ok(rawBody.includes('会话证据更新时间 `' + sourceTime + '`'));
+  await appendFile(
+    file,
+    jsonl([{ type: 'event_msg', timestamp: '2026-12-08T00:00:00Z', payload: { type: 'token_count' } }]),
+  );
   assert.equal((await run(file)).status, 'unchanged');
   assert.equal(model.requests.length, 1);
   assert.deepEqual(await readdir(path.join(elsewhere, '.superwiki')), ['config.json']);
@@ -140,7 +157,24 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   });
   assert.equal(model.requests.length, 1);
 
-  await appendFile(file, jsonl([output('retest', 'new evidence 2')]));
+  await appendFile(
+    file,
+    jsonl([{ ...message('user', '这段续写没有新的可复用知识。'), timestamp: '2026-12-09T00:00:00Z' }]),
+  );
+  model.responses.push(extraction(exampleExperience));
+  assert.equal((await run(file)).status, 'unchanged');
+  assert.equal(model.requests.length, 2);
+  assert.equal(model.managerRequests.length, 1);
+  assert.equal(await readFile(result.draftPath, 'utf8'), draftBody);
+  assert.equal(
+    (await readFile(rawSource.sourcePath, 'utf8')).split('\n').slice(1).join('\n'),
+    rawBody.split('\n').slice(1).join('\n'),
+  );
+
+  await appendFile(
+    file,
+    jsonl([{ ...output('retest', 'new evidence 2'), timestamp: '2026-12-10T00:00:00Z' }]),
+  );
   model.responses.push(
     503,
     { experiences: [{ summary: 'truncated' }] },
@@ -151,7 +185,9 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.match(await readFile(result.draftPath, 'utf8'), /临时项目回放/);
   const update = await run(file);
   assert.equal(update.changeSets[0].files[0], path.basename(result.draftPath));
-  assert.match(await readFile(update.draftPath, 'utf8'), /临时项目回放[\s\S]+第二次验证/);
+  const revisedDraft = await readFile(update.draftPath, 'utf8');
+  assert.match(revisedDraft, /临时项目回放[\s\S]+第二次验证/);
+  assert.match(revisedDraft, /会话证据更新时间 `2026-12-10T00:00:00\.000Z`/);
   assert.ok(
     model.requests
       .at(-1)
@@ -354,6 +390,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.match(await readFile(firstTopicFile, 'utf8'), /恢复前先核对检查点/);
   const originalSecond = await readFile(secondTopicFile, 'utf8');
   assert.match(originalSecond, /查阅旧报告/);
+  assert.match(originalSecond, /会话文件修改时间 `\d{4}-\d{2}-\d{2}T[^`]+Z`/);
   assert.ok(originalSecond.includes(diagnosticEndpoint));
   assert.match(originalSecond, /Bearer \[REDACTED_SECRET\]/);
   assert.ok(!originalSecond.includes(echoedKey));

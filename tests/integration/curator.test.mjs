@@ -1102,8 +1102,23 @@ test('来源重命名和撤回后，历史固定链接仍可查，独立来源�
     await put(dir, 'storefront/PROJECT.md', '# Wiki\n[检查报告](runbooks/check.md)');
     return '新增手册';
   });
+  const beforePromptChange = g(f.repo, ['rev-parse', 'main']);
+  const promptAssets = join(f.stateDir, 'prompt-assets');
+  const promptPath = 'curator/superwiki-dreaming/SKILL.md';
+  const baselinePrompt = await readFile(new URL('../../assets/' + promptPath, import.meta.url), 'utf8');
+  await put(promptAssets, promptPath, baselinePrompt + '\n以本轮材料为起点。\n');
+  const previousAssets = process.env.SUPERWIKI_ASSETS_DIR;
+  try {
+    process.env.SUPERWIKI_ASSETS_DIR = promptAssets;
+    const unchanged = await act(false, () => assert.fail('提示词变化不应独立触发复核'));
+    assert.equal(unchanged.commit, beforePromptChange);
+  } finally {
+    if (previousAssets === undefined) delete process.env.SUPERWIKI_ASSETS_DIR;
+    else process.env.SUPERWIKI_ASSETS_DIR = previousAssets;
+  }
   const another = await advance(() => put(f.work, second, '# 独立重建\n共同观察\n'), '独立复测');
-  await act(false, async (dir) => {
+  await act(false, async (dir, task) => {
+    assert.equal(task.previousCommit, beforePromptChange);
     await put(
       dir,
       page,

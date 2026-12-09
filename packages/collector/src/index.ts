@@ -20,6 +20,7 @@ import { extract } from './model.js';
 import type { Candidate } from './personal-types.js';
 export { consolidateProject } from './personal-store.js';
 import { renderSession } from './render.js';
+import { datedSessionSource, sessionSourceLine } from './source-date.js';
 import { codexFiles, readSessionFile, type SessionFile } from './sessions.js';
 import { SessionProjects, type SessionProject } from './session-project.js';
 
@@ -120,17 +121,17 @@ async function prepare(
       return ready;
     }
     const ledger = await readLedger(await ledgerPath(project));
-    const topics = Object.values(ledger.runs)
-      .map(({ candidate }) => candidate)
-      .filter((c) => c.thread === threadId && scopeOf(c) === scope && !ledger.sources[c.key]?.withdrawn)
-      .map(({ slug, markdown }) => ({ slug, title: markdown.split('\n', 1)[0] }));
+    const known = new Map(
+      Object.values(ledger.runs)
+        .map(({ candidate }) => candidate)
+        .filter((c) => c.thread === threadId && scopeOf(c) === scope && !ledger.sources[c.key]?.withdrawn)
+        .map(({ slug, markdown }) => [slug, markdown]),
+    );
+    const topics = Array.from(known, ([slug, markdown]) => ({ slug, title: markdown.split('\n', 1)[0] }));
     const experiences = await extract(file, rendered.text, signal, topics);
     const source =
-      '来源：Codex 会话 `' +
-      sessionId +
-      '`' +
-      (threadId === sessionId ? '' : '，线程 `' + threadId + '`') +
-      '。';
+      '来源：Codex 会话 `' + sessionId + '`' + (threadId === sessionId ? '' : '，线程 `' + threadId + '`');
+    const datedSource = datedSessionSource(source, rendered.updatedAt, file.mtime);
     let repository = '';
     if (codeRepo) {
       const url = 'https://github.com/' + codeRepo;
@@ -158,10 +159,16 @@ async function prepare(
     progress.pending = {
       ordinal: file.meta.ordinal,
       version,
-      experiences: experiences.map(({ slug, summary }) => ({
-        slug,
-        markdown: summary + '\n\n' + source + repository + '\n',
-      })),
+      experiences: experiences.map(({ slug, summary }) => {
+        const previous = known.get(slug);
+        const undated = summary + '\n\n' + source + '。' + repository + '\n';
+        // A newer session timestamp alone should not trigger another Inbox edit.
+        const markdown =
+          previous?.replace(sessionSourceLine, '$1。') === undated
+            ? previous
+            : summary + '\n\n' + datedSource + repository + '\n';
+        return { slug, markdown };
+      }),
       source: {
         session: sessionId,
         thread: threadId,

@@ -11,6 +11,7 @@ import {
 } from '@superwiki/core';
 import { editInbox } from './personal-manager.js';
 import { redactExperienceText } from './privacy.js';
+import { sessionSourceLine } from './source-date.js';
 import { sourceName, type Candidate, type Page } from './personal-types.js';
 
 export interface Material {
@@ -31,7 +32,12 @@ export function sourceMarkdown(c: Candidate, body = c.markdown, version = c.vers
     body
   );
 }
-async function directory(root: string, projectId: string, login: string) {
+async function directory(
+  root: string,
+  projectId: string,
+  login: string,
+  completeSources?: (name: string, body: string) => string,
+) {
   if (!(await lstat(root)).isDirectory()) throw Error('工作区目录被替换。');
   const files = new Map<string, string>(),
     names = new Set<string>();
@@ -43,7 +49,8 @@ async function directory(root: string, projectId: string, login: string) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 240000 || names.has(name.toLowerCase()))
       throw Error('工作区含有无效经验文件：' + name);
     const original = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
-    const body = redactExperienceText(original);
+    const safe = redactExperienceText(original);
+    const body = completeSources ? completeSources(name, safe) : safe;
     if (!body.trim()) throw Error('工作区经验为空：' + name);
     if (body !== original) await writeFile(path, body);
     files.set(name, body);
@@ -157,7 +164,23 @@ export async function integrateWorkspace(
     (await readFile(join(work, 'experience_diff.md'), 'utf8')) !== inputDiff
   )
     throw Error('整合工作区的只读输入发生变化。');
-  const outputs = await directory(join(work, 'inbox'), projectId, login),
+  const datedSources = new Map<string, Set<string>>();
+  for (const { candidate, withdrawn } of materials) {
+    if (withdrawn) continue;
+    const citation = [...candidate.markdown.matchAll(sessionSourceLine)].at(-1);
+    if (!citation?.[1] || !citation[2]) continue;
+    const entries = datedSources.get(citation[1]) ?? new Set<string>();
+    entries.add(citation[0]);
+    datedSources.set(citation[1], entries);
+  }
+  const outputs = await directory(join(work, 'inbox'), projectId, login, (name, body) => {
+      const before = pages.get(name)?.body;
+      return body.replace(sessionSourceLine, (line, source: string) => {
+        if (before?.includes(line)) return line;
+        const entries = datedSources.get(source);
+        return entries?.size === 1 ? (entries.values().next().value ?? line) : line;
+      });
+    }),
     notes = await directory(join(work, 'conflicts'), projectId, login);
   const expected = new Set(materials.filter((m) => !m.withdrawn).map((m) => sourceName(m.candidate)));
   const raw = join(work, 'raw-experiences');
