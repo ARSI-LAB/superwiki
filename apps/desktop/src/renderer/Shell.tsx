@@ -106,7 +106,10 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         ...r.conflicts.map((c) => ({ file: c.id, label: '处理冲突：' + c.question })),
         ...r.changeSets.map((c) => ({
           file: r.draftPath ?? c.id,
-          label: '查看草稿：' + (c.files[0] ?? c.id),
+          label:
+            c.files.length > 1
+              ? '查看草稿（' + c.files.length + ' 份）'
+              : '查看草稿：' + (c.files[0] ?? c.id),
         })),
       ];
       const messages = {
@@ -148,7 +151,19 @@ function WorkbenchShell({ home }: { home: Workspace }) {
       unsubscribe();
     };
   }, []);
-  useEffect(() => api.onShares(setShares), []);
+  useEffect(
+    () =>
+      api.onShares((next) => {
+        setShares(next);
+        const submitted = new Set(next.filter((share) => share.result).map((share) => share.file));
+        if (!submitted.size) return;
+        setSummary((current) => {
+          if (!current?.targets.some((target) => submitted.has(target.file))) return current;
+          return { ...current, targets: current.targets.filter((target) => !submitted.has(target.file)) };
+        });
+      }),
+    [],
+  );
   const [tasks, setTasks] = useState({ count: 0, stale: false });
   useEffect(() => {
     if (!home.project?.dir) return;

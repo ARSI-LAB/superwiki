@@ -11,14 +11,14 @@ import {
 import type { Host } from './github.js';
 import { checkout } from './repository.js';
 import { digest, readJson, storeJson } from './state.js';
-import { withTeamCheckout, type TeamAgent } from './team-agent.js';
+import { runTeamAgent, TeamAgentToolError, withTeamCheckout, type TeamAgent } from './team-agent.js';
 import { bindDreamDirectories, dreamRepositories } from './dream-repositories.js';
 import { validateDreamTree } from './dream-edits.js';
 
 import { readDreamActions } from './dream-actions.js';
 import { dreamDiscussions, dreamingInstructions, materialDiff, strategyVersion } from './dream-material.js';
 import { checkNewEntrypoints } from './dream-navigation.js';
-import { runTeamAgent } from './team-agent.js';
+import { runDreamAgent } from './dream-workspace.js';
 import { reconcileConflicts } from './experience-conflicts.js';
 
 export interface DreamReport {
@@ -219,7 +219,7 @@ export function dream(
     const audit = await mkdtemp(join(auditDir, 'run-'));
     const diff = materials.get('team_experience_diff.md')!;
     await writeFile(join(audit, 'team_experience_diff.md'), diff);
-    return withTeamCheckout(mirror, base, projectId, async (dir) => {
+    async function attempt(dir: string, fileTools: boolean) {
       for (const [path, body] of materials) {
         await mkdir(dirname(join(dir, path)), { recursive: true });
         await writeFile(join(dir, path), body);
@@ -263,7 +263,12 @@ export function dream(
         await checkNewEntrypoints(mirror, base, official, projectId);
         return { official, actions };
       }
-      const summary = await (act ?? askDreaming)(dir, task);
+      const summary = fileTools
+        ? await runDreamAgent(dir, task, materials, audit, async () => {
+            await inspectEdits();
+            return { valid: true };
+          })
+        : await (act ?? askDreaming)(dir, task);
       const latest = await checkout(mirror, meta, projectId);
       if (latest !== base) throw Error('默认分支已更新，下轮从新提交重新整理。');
       const { official, actions } = await inspectEdits();
@@ -299,6 +304,18 @@ export function dream(
       if (commit !== base) await push(commit);
       await finish(receipt, commit);
       return publicReport(report);
-    });
+    }
+    try {
+      return await withTeamCheckout(mirror, base, projectId, (dir) => attempt(dir, false));
+    } catch (error) {
+      if (
+        act ||
+        process.platform !== 'win32' ||
+        !(error instanceof TeamAgentToolError) ||
+        !/package identity|包标识|包身份/i.test(error.message)
+      )
+        throw error;
+      return withTeamCheckout(mirror, base, projectId, (dir) => attempt(dir, true));
+    }
   });
 }

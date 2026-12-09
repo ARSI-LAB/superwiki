@@ -28,8 +28,18 @@ export function chunks(text: string) {
 const schema = {
   type: 'object',
   additionalProperties: false,
-  required: ['rollout_summary', 'rollout_slug'],
-  properties: { rollout_summary: { type: 'string' }, rollout_slug: { type: 'string' } },
+  required: ['experiences'],
+  properties: {
+    experiences: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['slug', 'summary'],
+        properties: { slug: { type: 'string' }, summary: { type: 'string' } },
+      },
+    },
+  },
 };
 
 function outputText(result: RecordValue) {
@@ -137,7 +147,8 @@ export async function extract(
   file: SessionFile,
   rendered: string,
   signal?: AbortSignal,
-): Promise<Experience> {
+  topics: { slug: string; title: string }[] = [],
+): Promise<Experience[]> {
   const assets = join(assetsRoot(), 'collector');
   const [system, template] = await Promise.all(
     ['stage_one_system_v2.md', 'stage_one_input_v2.md'].map((f) => readFile(join(assets, f), 'utf8')),
@@ -147,6 +158,7 @@ export async function extract(
     rollout_cwd: redact(basename(file.meta.cwd.replace(/\\/g, '/'))),
     rollout_git_branch: redact(file.meta.branch),
     rollout_contents: rendered,
+    existing_topics: JSON.stringify(topics),
   };
   const value = await requestStructured(
     system.replaceAll('\r\n', '\n').trimEnd(),
@@ -155,17 +167,25 @@ export async function extract(
     schema,
     signal,
   );
-  const summary = value.rollout_summary,
-    slug = value.rollout_slug;
-  if (
-    Object.keys(value).length !== 2 ||
-    typeof summary !== 'string' ||
-    typeof slug !== 'string' ||
-    !!summary !== !!slug ||
-    (summary && (!summary.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)))
-  )
-    throw Error('模型返回的经验正文或短名不符合格式，请重试。');
-  if ([summary, slug].some((value) => redact(value) !== value))
-    throw Error('经验包含敏感内容，未写入成员草稿目录。');
-  return { summary, slug };
+  if (Object.keys(value).length !== 1 || !Array.isArray(value.experiences))
+    throw Error('模型返回的经验列表不符合格式，请重试。');
+  const slugs = new Set<string>();
+  return value.experiences.map((item: unknown) => {
+    const entry = record(item);
+    const { summary, slug } = entry;
+    if (
+      Object.keys(entry).length !== 2 ||
+      typeof summary !== 'string' ||
+      !/^# [^\r\n]+\r?\n\s*\S/.test(summary.trim()) ||
+      typeof slug !== 'string' ||
+      slug.length > 96 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
+      slugs.has(slug)
+    )
+      throw Error('模型返回的经验正文或短名不符合格式，请重试。');
+    if (redact(summary) !== summary || redact(slug) !== slug)
+      throw Error('经验包含敏感内容，未写入成员草稿目录。');
+    slugs.add(slug);
+    return { summary: summary.trim(), slug };
+  });
 }

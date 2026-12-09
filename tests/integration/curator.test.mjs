@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { processItem } from '../../packages/curator/dist/index.js';
+import { callAgentTool } from './fixtures/agent-tools.mjs';
 
 // This test process only pushes to temporary bare repositories, including through Curator.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -667,6 +668,7 @@ test('正式入口把 Skill 和真实检出交给 CLI，Issue 和 Wiki 的改动
   const { read, host } = await isolatedGh(t, f, [{ ...f.issue, comments: [] }]);
   const bin = process.env.GH_CONFIG_DIR;
   const outage = join(bin, 'offline');
+  const packageProblem = join(bin, 'missing-package-identity');
   const script =
     process.platform === 'win32' ? join(bin, 'node_modules/@openai/codex/bin/codex.js') : join(bin, 'codex');
   await mkdir(dirname(script), { recursive: true });
@@ -679,6 +681,25 @@ const args=process.argv.slice(2), input=fs.readFileSync(0,'utf8');
 const output=args[args.indexOf('--output-last-message')+1];
 const schema=JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema')+1],'utf8'));
 assert.deepEqual(schema.properties.status.enum,['completed','tool_error']);
+if(fs.existsSync(${JSON.stringify(packageProblem)})){
+  const task=JSON.parse(input.trim().split('\\n').at(-1));
+  if(!args.some(a=>a.startsWith('mcp_servers.superwiki.url='))){
+    fs.writeFileSync('storefront/rule/unfinished.md','# 首次尝试的临时改动');
+    fs.writeFileSync(output,JSON.stringify({status:'tool_error',summary:'Windows command service has no package identity'}));
+  }else{
+    const call=${callAgentTool.toString()};
+    (async()=>{
+      const {paths}=await call('list_files',{prefix:'storefront/rule/',page:''});
+      assert.ok(!paths.includes('storefront/rule/unfinished.md'));
+      const diff=await call('read_file',{path:'team_experience_diff.md',revision:'',start:'',count:''});
+      assert.ok(diff.lines.length);
+      await call('write_file',{path:'storefront/rule/fallback.md',body:'# 已复核 [依据](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)'});
+      await call('write_file',{path:'storefront/PROJECT.md',body:'# Wiki [验收](rule/fallback.md)'});
+      assert.deepEqual(await call('check_changes',{}),{valid:true});
+      fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'通过文件工具复核'}));
+    })().catch(error=>{console.error(error);process.exitCode=1;});
+  }
+}else{
 if(fs.existsSync(${JSON.stringify(outage)})){
   fs.writeFileSync(output,JSON.stringify({status:'tool_error',summary:'GitHub HTTP 503'}));
   process.exit(0);
@@ -697,6 +718,7 @@ if(task.number){
   fs.writeFileSync('storefront/PROJECT.md','# Wiki [验收](rule/evidence.md)');
 }
 fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',...(task.number ? {resolved:false} : {})}));
+}
 `,
     { mode: 0o755 },
   );
@@ -722,6 +744,13 @@ fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',.
   assert.equal((await read()).issues[0].comments.length, 1);
   const report = await processWiki();
   assert.match(g(f.repo, ['show', report.commit + ':storefront/rule/evidence.md']), /已核实.*format.md/);
+  if (process.platform === 'win32') {
+    await writeFile(packageProblem, '');
+    const recovered = await dream(slug, 'storefront', f.stateDir, host, true);
+    assert.equal(recovered.summary, '通过文件工具复核');
+    assert.match(g(f.repo, ['show', recovered.commit + ':storefront/rule/fallback.md']), /已复核/);
+    assert.equal(g(f.repo, ['ls-tree', recovered.commit, 'storefront/rule/unfinished.md']), '');
+  }
 });
 test('直接通过 gh 发起求证后中断，按远端讨论继续', async (t) => {
   const f = await fixture(t);

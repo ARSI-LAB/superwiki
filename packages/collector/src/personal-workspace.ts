@@ -11,7 +11,7 @@ import {
 } from '@superwiki/core';
 import { editInbox } from './personal-manager.js';
 import { redact } from './privacy.js';
-import type { Candidate, Page } from './personal-types.js';
+import { sourceName, type Candidate, type Page } from './personal-types.js';
 
 export interface Material {
   candidate: Candidate;
@@ -118,7 +118,7 @@ export async function integrateWorkspace(
   for (const m of materials)
     if (m.integrated)
       await writeFile(
-        join(work, 'raw-experiences', m.candidate.thread + '.md'),
+        join(work, 'raw-experiences', sourceName(m.candidate)),
         sourceMarkdown(m.candidate, m.integrated, m.integratedVersion),
       );
   await gitWork('add', '-f', '--', '.');
@@ -136,7 +136,7 @@ export async function integrateWorkspace(
     '上次已整合的来源与本轮 Inbox',
   );
   for (const m of materials) {
-    const path = join(work, 'raw-experiences', m.candidate.thread + '.md');
+    const path = join(work, 'raw-experiences', sourceName(m.candidate));
     if (m.withdrawn) await rm(path, { force: true });
     else await writeFile(path, sourceMarkdown(m.candidate));
   }
@@ -155,12 +155,12 @@ export async function integrateWorkspace(
     throw Error('整合工作区的只读输入发生变化。');
   const outputs = await directory(join(work, 'inbox'), projectId, login),
     notes = await directory(join(work, 'conflicts'), projectId, login);
-  const expected = new Set([...materials.filter((m) => !m.withdrawn).map((m) => m.candidate.thread + '.md')]);
+  const expected = new Set(materials.filter((m) => !m.withdrawn).map((m) => sourceName(m.candidate)));
   const raw = join(work, 'raw-experiences');
   if (!(await lstat(raw)).isDirectory() || (await readdir(raw)).some((n) => !expected.has(n)))
     throw Error('只读来源材料发生变化。');
   for (const m of materials.filter((m) => !m.withdrawn)) {
-    const path = join(raw, m.candidate.thread + '.md');
+    const path = join(raw, sourceName(m.candidate));
     if (!(await lstat(path)).isFile() || (await readFile(path, 'utf8')) !== sourceMarkdown(m.candidate))
       throw Error('只读来源材料发生变化。');
   }

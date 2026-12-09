@@ -140,24 +140,24 @@ CLI 分享沿用下文的 `draft preview` 和 `draft publish`。回复团队提�
 superwiki collect "/path/to/rollout.jsonl"
 ```
 
-命令固定输出 JSON。拿到单文件结果后，可以在对应代码项目里预览和投稿。
+命令固定输出 JSON。`experiences` 列出本次提取的主题短名和来源 Markdown 路径。在对应代码项目里用 `changeSets` 返回的 ID 预览和投稿。
 
 ```sh
-superwiki draft preview "<上一步返回的 draftPath>"
-superwiki draft publish "<同一个 draftPath>"
+superwiki draft preview "<changeSets 返回的变更组 ID>"
+superwiki draft publish "<同一个变更组 ID>"
 ```
 
 个人经验提取和 Inbox 整理默认使用本机 Codex CLI 的 ChatGPT 登录账号。首次使用可运行 `codex login`。在桌面「项目设置 → 个人经验模型」可指定账号可用的模型，或选择第三方模型并填写 Responses 服务地址（含所需的 `/v1`）、模型名和 API Key。设置仅保存在当前用户的本机目录，供 CLI、桌面端和个人定时任务共用。未保存桌面设置时，仍可使用 `SUPERWIKI_COLLECTOR_BASE_URL`、`SUPERWIKI_COLLECTOR_MODEL` 和 `SUPERWIKI_COLLECTOR_API_KEY` 三个环境变量。会话文件可以使用相对或绝对路径。Collector 优先使用会话工作目录的项目绑定，然后查找同一 Git 仓库的其他工作树，最后按 Git 远端查找本机通过 `superwiki project join` 登记的检出。只有能确定唯一目标时才采集。找不到绑定或有多个可能目标时，错误 JSON 会写入标准错误。
 
-Collector 在本地按优先级筛选并脱敏，将用户发言、答复和执行证据放进一次模型请求。模型最多返回一篇经验。生成的 Markdown 带有 Codex 会话标识，能确认 GitHub 代码仓库时也附上仓库链接，供 Curator 判断归属。请求使用 [Codex Memory V2 输入模板](https://github.com/openai/codex/blob/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/memories/write/templates/memories/stage_one_input_v2.md)和 [SuperWiki 经验提取提示词](assets/collector/stage_one_system_v2.md)。
+Collector 在本地按优先级筛选并脱敏，将用户发言、答复和执行证据放进一次模型请求。同一会话可以提取零到多条经验，每个可独立使用的主题生成一份 Markdown。正文带有 Codex 会话标识，能确认 GitHub 代码仓库时也附上仓库链接，供 Curator 判断归属。请求使用 [Codex Memory V2 输入模板](https://github.com/openai/codex/blob/ad9d659a8491fc5169a00dcf7b7e6ca8a87adf69/codex-rs/memories/write/templates/memories/stage_one_input_v2.md)和 [SuperWiki 经验提取提示词](assets/collector/stage_one_system_v2.md)。
 
 成员可以直接克隆个人 fork。接入和采集时，SuperWiki 从 GitHub 读取并缓存源仓的仓库 ID，同一团队的成员 fork 共用一个代码项目。经验标出实际开发仓和会话头记录的起始提交；成员目录由本地 Wiki 绑定决定。首次跨 fork 选择另一个检出时还会核对当前 GitHub 账号。断网时可使用已核实的归属和成员绑定；首次离线且没有仓库元数据时，已绑定的原检出仍可保存标为待核实的经验。已有目录和独立下游仓的登记方法见[团队 Wiki 格式](docs/wiki-format.md#代码仓库与领域经验)。
 
-每个 Codex 线程的最新经验保存在项目的 `.superwiki/projects/<owner>/<wiki>/<projectId>/state/personal-experience/` 下，对应 `raw-experiences/<thread-id>.md`。追加测试输出会触发提取，重复会话可直接复用已保存的结果。提取返回空正文时，已有来源继续保留。
+每个 Codex 线程的经验保存在项目的 `.superwiki/projects/<owner>/<wiki>/<projectId>/state/personal-experience/` 下，对应 `raw-experiences/<thread-id>--<主题短名>.md`。续写后按主题短名更新已有经验，重复会话可直接复用已保存的结果。本轮未返回的主题继续保留。
 
 Personal Experience Manager 通过 Codex CLI 使用同一个 Collector 模型服务。Windows 版 Codex 无法限制工作区外读取时，可使用 WSL 2。在所用发行版中安装 Linux 版 Codex（例如运行 `npm install --prefix ~/.local/share/superwiki/codex-runtime @openai/codex`）。SuperWiki 自动查找默认发行版，也可用 `SUPERWIKI_COLLECTOR_WSL_DISTRO` 指定。模型地址须能从该发行版访问。它先读 `experience_diff.md`，再对照来源与本人成员目录中的经验，在隔离工作区直接编辑 Markdown。每次运行的脱敏材料、工具操作和 `inbox.diff` 留在本机。独立批次可分别预览和分享，关联同一待分享文档的修订一起预览。需要人选择的事项单独交给 Curator。
 
-在已绑定的项目执行 `superwiki assistant consolidate` 可重新整合已有来源。执行 `superwiki assistant source <thread-id> --withdraw` 可撤回一个来源，用 `--restore` 可恢复。撤回后仍有其他来源支持的经验会保留。成员用 `draft preview` 查看实际变动，通过 `draft publish` 确认分享。
+在已绑定的项目执行 `superwiki assistant consolidate` 可重新整合已有来源。执行 `superwiki assistant source <thread-id> --withdraw` 可撤回该线程的全部主题，用 `--restore` 可恢复。撤回后仍有其他来源支持的经验会保留。成员用 `draft preview` 查看实际变动，通过 `draft publish` 确认分享。
 
 `collect` 返回的 `changeSets` 列出改动的文件和理由，`conflicts` 列出可独立分享的争议。单文件另有可编辑的 `draftPath`。用 `superwiki draft preview <变更组ID>` 查看整组旧文、改稿和来源，确认后用 `superwiki draft publish <变更组ID>` 提交一个 PR。投稿前程序复核当前成员目录和本地文件。续改开放的经验投稿时，重新预览后更新原 PR，若远端版本已变化则重新核对。文件命令结束在本地，个人助手按成员的自动分享设置执行。
 

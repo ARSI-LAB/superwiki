@@ -219,7 +219,11 @@ export async function runDreamAgent(
     }
   }
   const result = await runCodex<{ status: string; summary: string }>(
-    await dreamingInstructions(),
+    (await dreamingInstructions()) +
+      '\n\n本轮使用 SuperWiki 工作区工具。用 list_files、search_files、read_file、file_history 查阅输入和依据，' +
+      '用 write_file、copy_file、delete_file 编辑正式文件及裁决材料。read_file 的当前版本 revision 留空。' +
+      '用 check_changes 核对 Git 差异、来源和导航。已有讨论可在 discussions/ 查阅。' +
+      '本轮无法通过 gh 创建或回复求证 Issue，把新的待求证事项写入 summary，并暂缓收录相关结论。',
     {
       status: { type: 'string', enum: ['completed', 'tool_error'] },
       summary: { type: 'string' },

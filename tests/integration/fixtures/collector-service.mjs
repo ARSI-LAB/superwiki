@@ -3,9 +3,11 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 export const exampleExperience = {
-  rollout_summary: '# 恢复前先核对检查点\n\n记录版本与产物一致时可以从检查点恢复。临时项目回放检查通过。',
-  rollout_slug: 'verify-checkpoint',
+  summary: '# 恢复前先核对检查点\n\n记录版本与产物一致时可以从检查点恢复。临时项目回放检查通过。',
+  slug: 'verify-checkpoint',
 };
+
+export const extraction = (...experiences) => ({ experiences });
 
 export async function collectorService(t) {
   const requests = [],
@@ -31,11 +33,8 @@ export async function collectorService(t) {
         const files = {};
         for (const item of input.sources.filter((s) => input.diff.includes(s.name))) {
           const source = { ...item, text: item.text.replace(/^<!-- superwiki-source .*?-->\n/, '') };
-          const id = source.name.slice(0, -3);
-          const old = input.documents.find(
-            (d) => d.text.includes('Codex 会话 `' + id + '`') || d.name === 'experience-' + id + '.md',
-          );
-          const name = old?.name ?? 'experience-' + id + '.md';
+          const name = 'experience-' + source.name;
+          const old = input.documents.find((d) => d.name === name);
           if (!old?.text.includes(source.text.trim()))
             files[name] = (old ? old.text.trimEnd() + '\n\n' : '') + source.text;
         }
@@ -49,7 +48,7 @@ export async function collectorService(t) {
       res.end(JSON.stringify(answer));
       return;
     }
-    const result = responses.shift() ?? exampleExperience;
+    const result = responses.shift() ?? extraction(exampleExperience);
     if (typeof result === 'number') {
       res.writeHead(result);
       res.end();

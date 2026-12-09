@@ -21,6 +21,8 @@ export interface TeamTask {
 
 export type TeamAgent = (dir: string, task: TeamTask) => Promise<string>;
 
+export class TeamAgentToolError extends Error {}
+
 /** The editable checkout and its index are private to this invocation. No push remote is configured. */
 export async function withTeamCheckout<T>(
   mirror: string,
@@ -110,7 +112,7 @@ async function runTask(skill: string, dir: string, task: TeamTask, schema: strin
   const summary = typeof result?.summary === 'string' ? result.summary.trim() : '';
   if (!summary || !['completed', 'tool_error'].includes(result.status))
     throw Error('团队 Agent 返回的任务结果无效。');
-  if (result.status === 'tool_error') throw Error('团队 Agent 本轮受阻：' + summary);
+  if (result.status === 'tool_error') throw new TeamAgentToolError('团队 Agent 本轮受阻：' + summary);
   return { summary, resolved: result.resolved };
 }
 

@@ -1,14 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import {
-  binding,
-  githubCodeName,
-  local,
-  locked,
-  readJson,
-  writeJson,
-  type CodeProject,
-} from '@superwiki/core';
+import { binding, githubCodeName, local, locked, readJson, writeJson } from '@superwiki/core';
 export { collectorSettings, saveCollectorSettings, type CollectorSettingsInput } from './provider.js';
 export { redact as redactExperienceText } from './privacy.js';
 export {
@@ -22,9 +14,10 @@ export {
   previewForPublish,
   publish,
 } from './personal-drafts.js';
-import { saveMaterial, consolidateScope, scopeOf, outcome } from './personal-store.js';
+import { saveMaterials, consolidateScope, scopeOf, outcome, sourceFile } from './personal-store.js';
 import { ledgerPath, readLedger } from './personal-catalog.js';
 import { extract } from './model.js';
+import type { Candidate } from './personal-types.js';
 export { consolidateProject } from './personal-store.js';
 import { renderSession } from './render.js';
 import { codexFiles, readSessionFile, type SessionFile } from './sessions.js';
@@ -45,25 +38,21 @@ export async function summarizeProjectSession(projectDir: string, id: string) {
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 interface Progress {
   completed: Record<string, string | null>;
+  sourceKeys?: string[];
+  lastVersion?: string;
+  ordinal?: number;
   pending?: {
-    ordinal?: number;
+    ordinal: number;
     version: string;
-    markdown: string;
-    slug: string;
-    source?: {
-      session: string;
-      thread: string;
-      file: string;
-      repo: string | null;
-      codeProject?: CodeProject | null;
-      commit?: string | null;
-    };
+    source: Pick<Candidate, 'session' | 'thread' | 'file' | 'repo' | 'codeProject' | 'commit'>;
+    experiences: Pick<Candidate, 'slug' | 'markdown'>[];
   };
 }
 export interface Collection {
   sessionId: string;
   threadId: string;
   status: 'created' | 'updated' | 'empty' | 'unchanged' | 'skipped';
+  experiences: { slug: string; sourcePath: string }[];
   draftPath: string | null;
   changeSets: { id: string; files: string[]; reason: string }[];
   conflicts: { id: string; question: string }[];
@@ -72,8 +61,7 @@ export interface Collection {
 interface Prepared {
   project: SessionProject['project'];
   scope: string;
-  key?: string;
-  empty?: boolean;
+  keys: string[];
   result: Collection;
 }
 async function prepare(
@@ -91,54 +79,52 @@ async function prepare(
   const scope = scopeOf({ repo: codeRepo ?? null, codeProject });
   const state = await local(project, 'state', 'collector', key + '.json');
   return locked(state + '.lock', async () => {
-    const progress: Progress & { sourceKey?: string; lastVersion?: string; ordinal?: number } =
-      (await readJson(state)) ?? { completed: {} };
+    const progress: Progress = (await readJson(state)) ?? { completed: {} };
     const result: Collection = {
       sessionId,
       threadId,
       status: 'empty',
+      experiences: [],
       draftPath: null,
       changeSets: [],
       conflicts: [],
     };
-    const ready: Prepared = { project, scope, result };
+    const ready: Prepared = { project, scope, result, keys: [] };
     const finish = async () => {
       const saved = progress.pending!;
       const now = await binding(project.projectDir);
       if (now.repo !== project.repo || now.projectId !== project.projectId || now.memberLogin !== login)
         throw Error('采集期间项目绑定已改变。');
-      if (saved.markdown)
-        progress.sourceKey = await saveMaterial(project, {
-          key,
-          session: saved.source?.session ?? sessionId,
-          thread: saved.source?.thread ?? threadId,
-          version: saved.version,
-          slug: saved.slug,
-          markdown: saved.markdown,
-          file: saved.source?.file ?? file.path,
-          repo: saved.source?.repo ?? codeRepo ?? null,
-          codeProject: saved.source?.codeProject ?? codeProject,
-          commit: saved.source?.commit ?? file.meta.commit,
-        });
+      progress.sourceKeys = await saveMaterials(
+        project,
+        saved.experiences.map((experience) => ({ ...saved.source, ...experience, version: saved.version })),
+      );
       progress.completed[saved.version] = null;
       progress.lastVersion = saved.version;
-      if (saved.ordinal !== undefined) progress.ordinal = Math.max(progress.ordinal ?? 0, saved.ordinal);
+      progress.ordinal = Math.max(progress.ordinal ?? 0, saved.ordinal);
       delete progress.pending;
       await writeJson(state, progress);
     };
-    if (progress.pending) await finish();
+    if (progress.pending?.experiences) await finish();
     const rendered = await renderSession(file, signal);
-    const version = hash(JSON.stringify([scope, threadId, codeRepo, file.meta.branch, rendered.version]));
+    const version = hash(
+      JSON.stringify(['experience-list-v1', scope, threadId, codeRepo, file.meta.branch, rendered.version]),
+    );
     if (
       progress.lastVersion === version ||
       Object.hasOwn(progress.completed, version) ||
       (progress.ordinal ?? 0) > file.meta.ordinal
     ) {
-      ready.key = progress.sourceKey;
+      ready.keys = progress.sourceKeys ?? [];
       result.status = 'unchanged';
       return ready;
     }
-    const experience = await extract(file, rendered.text, signal);
+    const ledger = await readLedger(await ledgerPath(project));
+    const topics = Object.values(ledger.runs)
+      .map(({ candidate }) => candidate)
+      .filter((c) => c.thread === threadId && scopeOf(c) === scope && !ledger.sources[c.key]?.withdrawn)
+      .map(({ slug, markdown }) => ({ slug, title: markdown.split('\n', 1)[0] }));
+    const experiences = await extract(file, rendered.text, signal, topics);
     const source =
       '来源：Codex 会话 `' +
       sessionId +
@@ -169,14 +155,13 @@ async function prepare(
           '`）。'
         : '所属代码项目待核实。';
     }
-    const markdown = experience.summary
-      ? experience.summary.trimEnd() + '\n\n' + source + repository + '\n'
-      : '';
     progress.pending = {
       ordinal: file.meta.ordinal,
       version,
-      markdown,
-      slug: experience.slug,
+      experiences: experiences.map(({ slug, summary }) => ({
+        slug,
+        markdown: summary + '\n\n' + source + repository + '\n',
+      })),
       source: {
         session: sessionId,
         thread: threadId,
@@ -189,28 +174,34 @@ async function prepare(
     await writeJson(state, progress);
 
     await finish();
-    ready.empty = !experience.summary;
-    ready.key = progress.sourceKey;
+    ready.keys = progress.sourceKeys ?? [];
     return ready;
   });
 }
 async function complete(batch: Prepared[], signal?: AbortSignal) {
   if (!batch.length) return [];
   const { project, scope } = batch[0];
-  const processed = await consolidateScope(
-    project,
-    scope,
-    new Set(batch.flatMap((item) => (item.key ? [item.key] : []))),
-    signal,
+  const path = await ledgerPath(project);
+  const before = await readLedger(path);
+  const threads = new Set(batch.map((item) => item.result.threadId));
+  const keys = new Set(
+    Object.values(before.runs)
+      .map(({ candidate }) => candidate)
+      .filter((c) => threads.has(c.thread) && scopeOf(c) === scope)
+      .map((c) => c.key),
   );
-  const ledger = await readLedger(await ledgerPath(project));
+  const processed = await consolidateScope(project, scope, keys, signal);
+  const ledger = await readLedger(path);
   return batch.map((item) => {
-    const r = item.key && ledger.runs[item.key];
-    if (!r || item.empty) return item.result;
+    const runs = item.keys.map((key) => ledger.runs[key]).filter(Boolean);
+    if (!runs.length) return item.result;
     return {
       ...item.result,
-      ...outcome(ledger, r),
-      ...(!processed.has(r.candidate.key) ? { status: 'unchanged' as const } : {}),
+      experiences: runs
+        .filter(({ candidate }) => !ledger.sources[candidate.key]?.withdrawn)
+        .map(({ candidate }) => ({ slug: candidate.slug, sourcePath: sourceFile(path, candidate) })),
+      ...outcome(ledger, runs),
+      ...(!item.keys.some((key) => processed.has(key)) ? { status: 'unchanged' as const } : {}),
     };
   });
 }
