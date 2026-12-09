@@ -1,6 +1,6 @@
 {
   "name": "superwiki",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "项目成员和 Curator 的团队知识库命令行",
   "type": "module",
   "bin": { "superwiki": "dist/cli.js" },
