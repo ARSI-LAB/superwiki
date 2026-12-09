@@ -1,6 +1,6 @@
 ---
 name: superwiki-dreaming
-description: 将成员 Inbox 中的个人经验整合为未来项目 Agent 可检索和使用的团队知识，并根据新证据维护已有知识。
+description: 将项目成员的个人经验整合为未来项目 Agent 可检索和使用的团队知识，并根据新证据维护已有知识。
 ---
 
 # Team Knowledge Dreaming
