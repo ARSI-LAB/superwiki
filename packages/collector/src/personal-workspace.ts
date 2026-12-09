@@ -10,7 +10,7 @@ import {
   type ExperienceConflict,
 } from '@superwiki/core';
 import { editInbox } from './personal-manager.js';
-import { redact } from './privacy.js';
+import { redactExperienceText } from './privacy.js';
 import { sourceName, type Candidate, type Page } from './personal-types.js';
 
 export interface Material {
@@ -42,7 +42,8 @@ async function directory(root: string, projectId: string, login: string) {
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 240000 || names.has(name.toLowerCase()))
       throw Error('工作区含有无效经验文件：' + name);
     const body = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
-    if (!body.trim() || redact(body) !== body) throw Error('工作区经验为空或含敏感信息：' + name);
+    if (!body.trim() || redactExperienceText(body) !== body)
+      throw Error('工作区经验为空或含敏感信息：' + name);
     files.set(name, body);
     names.add(name.toLowerCase());
   }
@@ -114,7 +115,7 @@ export async function integrateWorkspace(
       { signal },
     );
   await git(run, ['init', '--quiet', '--bare', 'baseline.git'], { signal });
-  for (const p of pages.values()) await writeFile(join(work, 'inbox', p.name), redact(p.body));
+  for (const p of pages.values()) await writeFile(join(work, 'inbox', p.name), redactExperienceText(p.body));
   for (const m of materials)
     if (m.integrated)
       await writeFile(
@@ -142,7 +143,8 @@ export async function integrateWorkspace(
   }
   await gitWork('add', '-f', '-A', '--', '.');
   const diff = await gitWork('diff', '--cached', '--no-ext-diff', '--no-textconv', '--', 'raw-experiences');
-  const inputDiff = redact(context) + '\n\n' + (diff || '来源正文没有变化。本次按要求重新核对。') + '\n';
+  const inputDiff =
+    redactExperienceText(context) + '\n\n' + (diff || '来源正文没有变化。本次按要求重新核对。') + '\n';
   await writeFile(join(work, 'experience_diff.md'), inputDiff);
   const { summary, operations } = await editInbox(work, signal);
   const roots = await readdir(work);
@@ -177,8 +179,9 @@ export async function integrateWorkspace(
   for (const name of new Set([...pages.keys(), ...outputs.keys()])) {
     const page = pages.get(name),
       after = outputs.get(name) ?? null;
-    if ((page ? redact(page.body) : null) === after) continue;
-    if (page && page.body !== redact(page.body)) throw Error('原稿含敏感信息，请先在本机编辑：' + name);
+    if ((page ? redactExperienceText(page.body) : null) === after) continue;
+    if (page && page.body !== redactExperienceText(page.body))
+      throw Error('原稿含敏感信息，请先在本机编辑：' + name);
     if (after) {
       checkSources(after);
       if (

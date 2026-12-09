@@ -3,10 +3,11 @@ const secrets = [
   /-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi,
   /\b(?:sk-(?:proj-|admin-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-  /\b(?:bearer|basic)[ \t]+[A-Za-z0-9+/_.=-]{5,}/gi,
 ];
+const authorizationValue = /\b(?:bearer|basic)[ \t]+[A-Za-z0-9+/_.=-]{5,}/gi;
+const chineseCredential = /(?:密码|口令|密钥)\s*(?:是|为|[：:=])\s*[^\s，。；、]+/g;
 const privateText = [
-  /(?:密码|口令|密钥)\s*(?:是|为|[：:=])\s*[^\s，。；、]+/g,
+  chineseCredential,
   /[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,
   /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,
   /\b[\w.-]+\.(?:huawei\.com|internal|intranet|corp)\b/gi,
@@ -29,9 +30,84 @@ const loggedCredentials = [
   ['\\b' + credentialName.source + '=', shellValue.source],
   [assignment, fieldValue.source],
 ].map(([label, value]) => new RegExp('(' + label + ')(' + value + ')', 'gi'));
+const urlText = /(\b(?:https?|ssh):\/\/(?:\[[\da-f:.]+\]|[^\s"'<>|\x60)\[\]])+)/gi;
+const secretKey =
+  /^(?:.*[_-])?(?:api[_-]?key|access[_-]?key|authorization|password|passwd|secret|token|cookie|credential|private[_-]?key|signature|sig)$/i;
+const urlSecretKey = /^(?:key|auth)$/i;
+export const maskedSecret = '[REDACTED_SECRET]';
+const encodedMask = encodeURIComponent(maskedSecret);
+
+function maskedValue(value: string) {
+  return value === maskedSecret || value === encodedMask || value === '[redacted]';
+}
+
+function redactParameters(params: URLSearchParams) {
+  let changed = false;
+  const safe = new URLSearchParams();
+  for (const [key, value] of params) {
+    if ((secretKey.test(key) || urlSecretKey.test(key)) && value && !maskedValue(value)) {
+      safe.append(key, maskedSecret);
+      changed = true;
+    } else safe.append(key, value);
+  }
+  return changed ? safe.toString() : undefined;
+}
+
+function redactUrlCredentials(value: string, knownKey: string) {
+  let safe = value;
+  for (const pattern of secrets) safe = safe.replace(pattern, () => encodedMask);
+  if (knownKey) {
+    for (const key of new Set([knownKey, encodeURIComponent(knownKey)]))
+      safe = safe.replaceAll(key, () => encodedMask);
+  }
+  const escapedAmpersand = safe.includes('&amp;');
+  const url = URL.parse(escapedAmpersand ? safe.replaceAll('&amp;', '&') : safe);
+  if (!url) return safe;
+  const query = redactParameters(url.searchParams);
+  const fragment = redactParameters(new URLSearchParams(url.hash.slice(1)));
+  if (!url.username && !url.password && query === undefined && fragment === undefined) return safe;
+  url.username = '';
+  url.password = '';
+  if (query !== undefined) url.search = query;
+  if (fragment !== undefined) url.hash = fragment;
+  return escapedAmpersand ? url.href.replaceAll('&', '&amp;') : url.href;
+}
+
+function maskField(match: string, name: string, value: string) {
+  const quote = /^["']/.test(value) && value.at(-1) === value[0] ? value[0]! : '';
+  const suffix = quote ? '' : (value.match(/[`),，。；、]+$/)?.[0] ?? '');
+  const content = quote ? value.slice(1, -1) : value.slice(0, value.length - suffix.length);
+  return maskedValue(content) ? match : name + quote + maskedSecret + quote + suffix;
+}
+
+function redactFields(text: string, knownKey: string) {
+  let safe = text
+    .replace(/\bBearer[ \t]+[A-Za-z0-9._~+/-]{16,}=*/gi, 'Bearer ' + maskedSecret)
+    .replace(/\bBasic[ \t]+([A-Za-z0-9+/]{4,}={0,2})/gi, (match, value: string) =>
+      Buffer.from(value, 'base64').includes(':') ? 'Basic ' + maskedSecret : match,
+    );
+  for (const pattern of secrets) safe = safe.replace(pattern, maskedSecret);
+  if (knownKey) safe = safe.replaceAll(knownKey, () => maskedSecret);
+  safe = safe
+    .replace(quotedHeader, (match, quote: string, name: string) =>
+      maskedValue(match.slice(quote.length + name.length, -1)) ? match : quote + name + maskedSecret + quote,
+    )
+    .replace(chineseCredential, (value) => (value.endsWith(maskedSecret) ? value : maskedSecret));
+  for (const pattern of loggedCredentials) safe = safe.replace(pattern, maskField);
+  return safe;
+}
+
+// Experience text keeps diagnostic details such as addresses, paths and ordinary URL parameters.
+export function redactExperienceText(text: string, knownKey = '') {
+  return text
+    .split(urlText)
+    .map((part, index) => (index % 2 ? redactUrlCredentials(part, knownKey) : redactFields(part, knownKey)))
+    .join('')
+    .replace(/\0/g, '');
+}
 
 export function redact(text: string, { keepCredentialNames = false } = {}) {
-  let safe = text.replace(/\b(https?|ssh):\/\/[^\s"'<>|\x60)\]]+/gi, (value) => {
+  let safe = text.replace(urlText, (value) => {
     const url = URL.parse(value);
     if (!url) return '[redacted]';
     const safeAnchor =
@@ -45,6 +121,7 @@ export function redact(text: string, { keepCredentialNames = false } = {}) {
     return url.href;
   });
   for (const pattern of secrets) safe = safe.replace(pattern, '[redacted]');
+  safe = safe.replace(authorizationValue, '[redacted]');
   if (keepCredentialNames) {
     safe = safe.replace(quotedHeader, '$1$2[redacted]$1');
     for (const pattern of loggedCredentials)
@@ -75,8 +152,6 @@ export function privateCall(text: string) {
     )
   );
 }
-const secretKey =
-  /^(?:.*[_-])?(?:api[_-]?key|authorization|password|passwd|secret|token|cookie|credential|private[_-]?key|signature)$/i;
 export function safeValue(value: unknown, depth = 0): unknown {
   if (depth > 24) return '[omitted]';
   if (typeof value === 'string') {
@@ -87,14 +162,14 @@ export function safeValue(value: unknown, depth = 0): unknown {
         /* plain text */
       }
     }
-    return redact(value);
+    return redactExperienceText(value);
   }
   if (Array.isArray(value)) return value.map((v) => safeValue(v, depth + 1));
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value).map(([key, v]) => [
-        redact(key),
-        secretKey.test(key) ? '[redacted]' : safeValue(v, depth + 1),
+        redactExperienceText(key),
+        secretKey.test(key) ? maskedSecret : safeValue(v, depth + 1),
       ]),
     );
   }

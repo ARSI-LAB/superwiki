@@ -68,6 +68,8 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   );
   const run = async (...args) =>
     JSON.parse((await exec(process.execPath, [cli, 'collect', ...args], { env, cwd: elsewhere })).stdout);
+  const diagnosticEndpoint = 'http://127.0.0.1:8765/health?verbose=1';
+  const echoedKey = model.env.SUPERWIKI_COLLECTOR_API_KEY;
   const file = await rollout(path.join(root, 'test.jsonl'), project, 'real-thread', [
     message('user', '<environment_context>discard-environment</environment_context>'),
     { type: 'event_msg', payload: { type: 'user_message', message: 'unique-correction' } },
@@ -77,6 +79,8 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     output('private', 'unlabelled-fixture-secret'),
     command('safe', 'verify-checkpoint'),
     output('safe', 'checkpoint passed; token=fixture-sensitive-content'),
+    message('user', '可用以下端点做诊断 ' + diagnosticEndpoint),
+    output('echo', '服务回显 ' + echoedKey),
   ]);
   const runs = await Promise.all([run(path.relative(elsewhere, file)), run(file)]);
   const result = runs.find((r) => r.status === 'created');
@@ -101,6 +105,8 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     undefined,
   );
   assert.match(text, /checkpoint passed/);
+  assert.ok(text.includes(diagnosticEndpoint));
+  assert.ok(!text.includes(echoedKey));
   assert.equal(path.dirname(result.draftPath), path.join(state, 'member-drafts/member'));
   assert.match(await readFile(result.draftPath, 'utf8'), /real-thread/);
   assert.match(await readFile(result.draftPath, 'utf8'), /https:\/\/github\.com\/example\/source-code/);
@@ -320,7 +326,10 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.equal(model.requests.length, count);
 
   const multi = await rollout(path.join(root, 'multiple.jsonl'), project, 'multiple-topics');
-  const secondTopic = { slug: 'report-entrypoint', summary: '# 查阅旧报告\n\n先确认结果目录已包含报告。' };
+  const secondTopic = {
+    slug: 'report-entrypoint',
+    summary: '# 查阅旧报告\n\n先确认结果目录已包含报告。\n\n通过 ' + diagnosticEndpoint + ' 查看状态。',
+  };
   model.responses.push(extraction(exampleExperience, { ...secondTopic, slug: exampleExperience.slug }));
   const beforeMulti = model.managerRequests.length;
   await assert.rejects(run(multi), /短名不符合格式/);
@@ -340,6 +349,9 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   assert.match(await readFile(firstTopicFile, 'utf8'), /恢复前先核对检查点/);
   const originalSecond = await readFile(secondTopicFile, 'utf8');
   assert.match(originalSecond, /查阅旧报告/);
+  assert.ok(originalSecond.includes(diagnosticEndpoint));
+  const managerInput = JSON.stringify(model.managerRequests.at(-1).body);
+  assert.ok(managerInput.includes(diagnosticEndpoint));
   assert.match(originalSecond, /Codex 会话 `multiple-topics`/);
 
   await appendFile(multi, jsonl([message('user', '细化检查点的使用条件')]));

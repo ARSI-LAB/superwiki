@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { assetsRoot } from '@superwiki/core';
 import { collectorProvider } from './provider.js';
 import { accountExtract } from './account.js';
-import { redact } from './privacy.js';
+import { maskedSecret, redactExperienceText } from './privacy.js';
 import { record, type SessionFile, type RecordValue } from './sessions.js';
 
 export interface Experience {
@@ -96,14 +96,14 @@ async function responseText(res: Response) {
   return outputText(terminal) || done || deltas;
 }
 
-export async function requestStructured(
+async function requestStructured(
+  provider: Awaited<ReturnType<typeof collectorProvider>>,
   instructions: string,
   input: ReturnType<typeof chunks>,
   name: string,
   format: RecordValue,
   signal?: AbortSignal,
 ) {
-  const provider = await collectorProvider();
   if (provider.mode === 'codex') {
     const text = input.map((message) => message.content[0]!.text).join('');
     return record(await accountExtract(instructions, text, format, provider.model, signal));
@@ -153,16 +153,31 @@ export async function extract(
   const [system, template] = await Promise.all(
     ['stage_one_system_v2.md', 'stage_one_input_v2.md'].map((f) => readFile(join(assets, f), 'utf8')),
   );
+  const provider = await collectorProvider();
+  const key = provider.mode === 'api' ? provider.key : '';
   const fields: Record<string, string> = {
     rollout_path: 'codex/' + file.meta.threadId + '.jsonl',
-    rollout_cwd: redact(basename(file.meta.cwd.replace(/\\/g, '/'))),
-    rollout_git_branch: redact(file.meta.branch),
-    rollout_contents: rendered,
-    existing_topics: JSON.stringify(topics),
+    rollout_cwd: redactExperienceText(basename(file.meta.cwd.replace(/\\/g, '/'))),
+    rollout_git_branch: redactExperienceText(file.meta.branch),
+    rollout_contents: redactExperienceText(rendered, key),
+    existing_topics: JSON.stringify(
+      topics.map(({ slug, title }) => ({
+        slug: redactExperienceText(slug),
+        title: redactExperienceText(title),
+      })),
+    ),
   };
+  let input = template
+    .replaceAll('\r\n', '\n')
+    .replace(/{{\s*(\w+)\s*}}/g, (_, name: string) => fields[name]);
+  if (key) {
+    for (const form of new Set([key, JSON.stringify(key).slice(1, -1)]))
+      input = input.replaceAll(form, () => maskedSecret);
+  }
   const value = await requestStructured(
+    provider,
     system.replaceAll('\r\n', '\n').trimEnd(),
-    chunks(template.replaceAll('\r\n', '\n').replace(/{{\s*(\w+)\s*}}/g, (_, name: string) => fields[name])),
+    chunks(input),
     'codex_output_schema',
     schema,
     signal,
@@ -183,7 +198,7 @@ export async function extract(
       slugs.has(slug)
     )
       throw Error('模型返回的经验正文或短名不符合格式，请重试。');
-    if (redact(summary) !== summary || redact(slug) !== slug)
+    if (redactExperienceText(summary) !== summary || redactExperienceText(slug) !== slug)
       throw Error('经验包含敏感内容，未写入成员草稿目录。');
     slugs.add(slug);
     return { summary: summary.trim(), slug };
