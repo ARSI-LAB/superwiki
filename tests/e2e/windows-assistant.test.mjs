@@ -62,7 +62,11 @@ test(
       await page.getByLabel('整理后自动提交全部待分享内容').check();
       await page.waitForFunction(async () => (await window.superwiki.assistant()).config.autoShare);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
-      await review.getByText(/自动分享失败：.*退出状态 2/).waitFor();
+      const held = review.getByRole('list', { name: '需要核对的草稿' }).getByRole('listitem');
+      await held.getByText('自动提交失败，请打开草稿重试', { exact: true }).waitFor();
+      assert.equal(await held.count(), 1);
+      await held.getByText('查看错误详情', { exact: true }).click();
+      await held.getByText(/退出状态 2/).waitFor();
       const history = page.getByRole('region', { name: '任务运行历史' });
       await history.getByText('部分失败', { exact: true }).waitFor();
 
