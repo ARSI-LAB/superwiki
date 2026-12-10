@@ -71,7 +71,9 @@ superwiki --help
 
 ![SuperWiki 整理单个会话对话框，已选中排查 CI 依赖缓存未命中的会话。](docs/img/superwiki-desktop-session.png)
 
-「自动检测历史对话」支持向下滚动加载更早的本项目会话；也可选择属于本项目的 `.jsonl` / `.jsonl.zst` 文件，或把提示词发给原 Agent 整理。可用 `superwiki assistant review` 手动触发批量整理。首次自动扫描覆盖最近七天，此后从上次成功扫描处继续。
+「自动检测历史对话」会列出已关联到当前项目的 Codex 会话，以及工作目录为项目根目录的未归类会话。滚动到底部可加载更早的记录。也可以点「选择对话文件」打开本项目的 `.jsonl` 或 `.jsonl.zst` 文件，或将提示词复制到原 Agent 会话。整理期间可以关闭对话框，完成后从任务提示打开草稿或冲突项。
+
+批量整理可点「运行一次」或执行 `superwiki assistant review`。首次扫描覆盖最近七天更新的项目会话，此后从上次成功扫描处继续。勾选「整理后自动提交全部待分享内容」后，助手会按分享前检查设置提交全部待分享内容。
 
 ### 3. 预览草稿并分享
 
@@ -96,10 +98,61 @@ superwiki --help
 
 ### 项目 Skill 与 Issue / PR 协作
 
-- **知识引用和使用记录。** 项目 Agent 可以从团队 Wiki 的固定快照检索经验并引用具体版本。「项目设置 → 项目 Skill」显示近 7 天的 Skill 同步触发次数，成功、离线和失败均计数；手动同步、桌面助手和直接读 Markdown 不计。已有项目需更新 CLI 和已安装的项目 Skill。
+- **知识引用和使用记录。** 项目 Agent 可以从团队 Wiki 的固定快照检索经验并引用具体版本。「项目设置 → 项目 Skill」自动更新近 7 天的 Skill 同步触发次数，每次通过 Skill 发起同步计一次，成功、离线和失败均计数；手动同步、桌面助手和直接读 Markdown 不计。已有项目需更新 CLI 和已安装的项目 Skill。
 - **自动跟进分派。** 开启「自动跟进分派给我的事项」后，个人助手可以检查当前项目分派给自己的开放 Issue 和 PR、核对资料并答复或追问；关闭自动跟进后，手动检查只准备回复草稿。自动续改须另有自动分享授权，仅修改本人同仓投稿已改动的本人目录 Markdown，按配置检查敏感信息，不代签审批。
 - **人工交接与结案。** 按 GitHub 的 `assignees` 和 `needs-human` 决定下一步。「团队待办」可认领无人处理的人工事项，「我的待办」显示分派给自己的事项。普通 Issue 回复后可交回自动处理；团队能复用的结论先写入 Wiki，再回帖结案。具体分派、复查和裁决见 [Issue / PR 协作规则](docs/issue-pr-workflow.md)。
-- **运行记录。** 个人自动化页面可查看每次运行的结果、相关 Issue 或 PR，以及自动分享 PR 的当前状态；离线时标注缓存。由 CLI 查看待办可用 `superwiki task list --json`；`superwiki task claim`、`release`、`transfer`、`finish` 用于交接。待确认回复可通过 `superwiki assistant status --json` 查阅，再用 `superwiki assistant reply --issue <编号> --revision <version> --body-file <回复文件>` 提交。
+- **运行记录。** 在「个人自动化」的任务卡片下查看当前步骤。展开「任务运行历史」可查看触发方式、起止时间和关联的 Issue 或 PR，点击标题可在 GitHub 打开。两类任务各保留最近 100 次运行。任务结果和自动分享 PR 的当前状态分别显示，进入页面或出现新 PR 时会自动查询，也可点「刷新 PR 状态」。离线时会标注缓存，查不到的 PR 显示「状态未知」。
+
+<details>
+<summary>个人助手的授权、存储位置与手动回复</summary>
+
+同一团队、同一账号在一台机器上选择一个检出自动跟进分派，其他检出可以独立开启定时整理。配置和待回复内容保存在本机用户目录 `~/.superwiki/assistants/`；待分享的 Markdown 位于该项目的 `.superwiki/projects/<owner>/<wiki>/<projectId>/drafts/`。自动化任务沿用当前用户的 Agent 记忆设置。Agent 可读取项目代码、修改本地经验草稿，并使用该成员开启的 GitHub 发布能力。
+
+助手结合已授权的本地记忆、项目资料、讨论和 PR 差异答复或追问，只公开可共享的结论。收到修改请求并开启自动分享后，助手才可按审阅意见续改本人投稿。
+
+用 `superwiki assistant status --json` 预览待回复条目的 `kind`、`number`、`version` 和 `body`。把确认的正文保存为文件，再执行 `superwiki assistant reply --issue <编号> --revision <version> --body-file <回复文件>`。
+
+</details>
+
+<details>
+<summary>如何认领、转交和完成 Issue 或 PR</summary>
+
+「团队待办」和「我的待办」都可按 Issue 或 PR 筛选。评论、作者和 Reviewers 不决定待办归属。认领后到原帖处理，审批和裁决在 GitHub 完成。
+
+`superwiki task list --json` 返回 `mine` 和 `team`。用 `superwiki task claim 12` 认领，`superwiki task transfer 12 --to alice` 转交，`superwiki task release 12` 退出。只有从团队待办认领的事项可以转交或退出。普通 Issue 在本轮人工分派后用本人账号回复原帖，再用 `superwiki task finish 12` 完成本人部分，最后一人完成后恢复自动处理。多人同时处理时保留其他负责人。个人裁决只能由本人完成，团队裁决需要维护者或管理员。
+
+成员投稿收到修改请求后交给作者助手处理。需要人工复审的 PR 在修订后回到团队待办，任一有资格的其他成员可以认领复审。作者不能批准自己的 PR。裁决进入关联 PR 后只保留 PR 审阅待办，PR 未合并就关闭时恢复原 Issue。
+
+</details>
+
+<details>
+<summary>团队提问如何求证和结案</summary>
+
+在「团队问答」提交问题，附上查过的资料和所需证据。Curator 查阅 Wiki、组织多人求证并汇总回复。缺少新材料时，分派满 24 小时后在下一轮复查。只有整体阻塞时才转人工。
+
+```mermaid
+flowchart TD
+    I["开放的项目提问"] --> A["团队 Curator 读取原帖、回复和 Wiki"]
+    A --> B{"Agent 判断证据是否覆盖原问题"}
+    B -->|缺信息| Q["在原帖追问，或追加合适的负责人"]
+    B -->|暂无新进展| H["保持开放，等待新证据"]
+    Q --> M["个人助手根据项目经验和本地记忆答复"]
+    M --> A
+    H -->|新证据或满 24 小时| A
+    B -->|整体阻塞| T{"必须由特定成员本人完成吗"}
+    T -->|是| P["仅交给该成员本人"]
+    T -->|否| G["清空自动分派，由团队认领"]
+    P -->|完成后| A
+    G -->|完成后| A
+    B -->|已解决| C{"是否有值得复用的新结论"}
+    C -->|有| W["Agent 编辑正式 Wiki，工作器校验并发布"]
+    C -->|已有条目或仅限本次| R["工作器复核讨论与分派"]
+    W --> R
+    R -->|出现新进展| A
+    R -->|仍有效| Z["在原帖留下结论，关闭 Issue"]
+```
+
+</details>
 
 <a name="docs"></a>
 
