@@ -80,9 +80,7 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
   if (runtime.wsl) env.WSLENV = 'SUPERWIKI_COLLECTOR_API_KEY/u';
   const operations: string[] = [];
   const endpoint =
-    process.platform === 'win32' && provider.mode === 'codex'
-      ? await windowsInboxTools(workspace, operations)
-      : undefined;
+    process.platform === 'win32' && !runtime.wsl ? await windowsInboxTools(workspace, operations) : undefined;
   if (endpoint) {
     args.splice(
       -1,
