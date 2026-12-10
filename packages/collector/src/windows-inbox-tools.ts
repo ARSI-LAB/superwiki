@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { atomicWrite, openAgentTools, tool, validWikiSegment } from '@superwiki/core';
-import { redact } from './privacy.js';
+import { redact, redactExperienceText } from './privacy.js';
 
 // The Windows shell sandbox requires reading the host root. Keep the signed-in CLI on
 // Windows and expose just the files prepared for this Manager invocation over MCP.
@@ -26,7 +26,7 @@ export async function windowsInboxTools(work: string, operations: string[]) {
         !validWikiSegment(name) ||
         name.startsWith('.') ||
         !name.endsWith('.md') ||
-        (writable && folder === 'raw-experiences') ||
+        (writable && (folder === 'raw-experiences' || redactExperienceText(name) !== name)) ||
         !(await lstat(join(work, folder))).isDirectory()
       )
         throw Error('路径超出本次工作区。');
@@ -62,9 +62,9 @@ export async function windowsInboxTools(work: string, operations: string[]) {
       '新增或修改 inbox/ 或 conflicts/ 下的 Markdown 文件。',
       { path: '相对路径', body: '完整 Markdown 正文' },
       async ({ path, body }) => {
-        if (!body.trim() || Buffer.byteLength(body) > 240000 || redact(body) !== body)
-          throw Error('正文为空、过长或含敏感信息。');
-        await atomicWrite(await resolveFile(path, true), body);
+        const safe = redactExperienceText(body);
+        if (!safe.trim() || Buffer.byteLength(safe) > 240000) throw Error('正文为空或过长。');
+        await atomicWrite(await resolveFile(path, true), safe);
         operations.push('write ' + redact(path));
         return path;
       },

@@ -84,6 +84,10 @@ superwiki project status --json
 
 Alice 在商城项目的草稿目录新建 `refund-timeout.md`，执行 `superwiki draft preview refund-timeout`。预览显示目标仓库、完整路径和内容。确认后执行 `superwiki draft publish refund-timeout`，PR 的目标文件是 `storefront/members/alice/refund-timeout.md`。Skill 使用同样的命令预览和发布整个目录。成员个人首页通过 `superwiki member share-profile` 单独提交。要修订已归档的经验，通过个人经验管理器预览并投稿。
 
+从会话提取经验时，Collector 会在模型输入和候选正文中遮盖识别到的凭据。普通诊断地址、文件路径和链接参数保留。候选短名含凭据时，程序会生成安全短名，再将正文交给个人经验管理器。
+
+程序在来源行标注会话证据的最新时间，使用 UTC。会话记录缺少证据时间时，改用明确标注的文件修改时间。整合时保留与引用对应的时间，已有经验只在知识或必要来源发生变化时修订。
+
 成员管理本人目录，可新增、编辑、移动、删除 Markdown、Skill 及附件。程序按 PR 作者和全部路径判断是否自动合并。共享文件或其他成员目录的改动由仓库成员审阅合并。团队 Dreaming 可引用固定提交中的成员资料，发布时禁止改写成员目录。个人经验管理器在隔离工作区生成 Markdown 差异。成员重新预览一份开放投稿的改稿后，程序核对远端版本并更新原 PR。 成员与团队争议在项目 Issue 中讨论，授权后通过关联 PR 修订正文。
 
 ## 代码仓库与领域经验

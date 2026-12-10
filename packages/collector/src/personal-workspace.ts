@@ -10,7 +10,8 @@ import {
   type ExperienceConflict,
 } from '@superwiki/core';
 import { editInbox } from './personal-manager.js';
-import { redact } from './privacy.js';
+import { redactExperienceText } from './privacy.js';
+import { sessionSourceLine } from './source-date.js';
 import { sourceName, type Candidate, type Page } from './personal-types.js';
 
 export interface Material {
@@ -31,18 +32,27 @@ export function sourceMarkdown(c: Candidate, body = c.markdown, version = c.vers
     body
   );
 }
-async function directory(root: string, projectId: string, login: string) {
+async function directory(
+  root: string,
+  projectId: string,
+  login: string,
+  completeSources?: (name: string, body: string) => string,
+) {
   if (!(await lstat(root)).isDirectory()) throw Error('工作区目录被替换。');
   const files = new Map<string, string>(),
     names = new Set<string>();
   for (const name of await readdir(root)) {
+    if (redactExperienceText(name) !== name) throw Error('工作区经验文件名包含凭据。');
     personalPage(projectId, login, name);
     const path = join(root, name),
       stat = await lstat(path);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 240000 || names.has(name.toLowerCase()))
       throw Error('工作区含有无效经验文件：' + name);
-    const body = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
-    if (!body.trim() || redact(body) !== body) throw Error('工作区经验为空或含敏感信息：' + name);
+    const original = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path));
+    const safe = redactExperienceText(original);
+    const body = completeSources ? completeSources(name, safe) : safe;
+    if (!body.trim()) throw Error('工作区经验为空：' + name);
+    if (body !== original) await writeFile(path, body);
     files.set(name, body);
     names.add(name.toLowerCase());
   }
@@ -114,7 +124,7 @@ export async function integrateWorkspace(
       { signal },
     );
   await git(run, ['init', '--quiet', '--bare', 'baseline.git'], { signal });
-  for (const p of pages.values()) await writeFile(join(work, 'inbox', p.name), redact(p.body));
+  for (const p of pages.values()) await writeFile(join(work, 'inbox', p.name), redactExperienceText(p.body));
   for (const m of materials)
     if (m.integrated)
       await writeFile(
@@ -142,7 +152,8 @@ export async function integrateWorkspace(
   }
   await gitWork('add', '-f', '-A', '--', '.');
   const diff = await gitWork('diff', '--cached', '--no-ext-diff', '--no-textconv', '--', 'raw-experiences');
-  const inputDiff = redact(context) + '\n\n' + (diff || '来源正文没有变化。本次按要求重新核对。') + '\n';
+  const inputDiff =
+    redactExperienceText(context) + '\n\n' + (diff || '来源正文没有变化。本次按要求重新核对。') + '\n';
   await writeFile(join(work, 'experience_diff.md'), inputDiff);
   const { summary, operations } = await editInbox(work, signal);
   const roots = await readdir(work);
@@ -153,7 +164,23 @@ export async function integrateWorkspace(
     (await readFile(join(work, 'experience_diff.md'), 'utf8')) !== inputDiff
   )
     throw Error('整合工作区的只读输入发生变化。');
-  const outputs = await directory(join(work, 'inbox'), projectId, login),
+  const datedSources = new Map<string, Set<string>>();
+  for (const { candidate, withdrawn } of materials) {
+    if (withdrawn) continue;
+    const citation = [...candidate.markdown.matchAll(sessionSourceLine)].at(-1);
+    if (!citation?.[1] || !citation[2]) continue;
+    const entries = datedSources.get(citation[1]) ?? new Set<string>();
+    entries.add(citation[0]);
+    datedSources.set(citation[1], entries);
+  }
+  const outputs = await directory(join(work, 'inbox'), projectId, login, (name, body) => {
+      const before = pages.get(name)?.body;
+      return body.replace(sessionSourceLine, (line, source: string) => {
+        if (before?.includes(line)) return line;
+        const entries = datedSources.get(source);
+        return entries?.size === 1 ? (entries.values().next().value ?? line) : line;
+      });
+    }),
     notes = await directory(join(work, 'conflicts'), projectId, login);
   const expected = new Set(materials.filter((m) => !m.withdrawn).map((m) => sourceName(m.candidate)));
   const raw = join(work, 'raw-experiences');
@@ -177,8 +204,9 @@ export async function integrateWorkspace(
   for (const name of new Set([...pages.keys(), ...outputs.keys()])) {
     const page = pages.get(name),
       after = outputs.get(name) ?? null;
-    if ((page ? redact(page.body) : null) === after) continue;
-    if (page && page.body !== redact(page.body)) throw Error('原稿含敏感信息，请先在本机编辑：' + name);
+    if ((page ? redactExperienceText(page.body) : null) === after) continue;
+    if (page && page.body !== redactExperienceText(page.body))
+      throw Error('原稿含敏感信息，请先在本机编辑：' + name);
     if (after) {
       checkSources(after);
       if (

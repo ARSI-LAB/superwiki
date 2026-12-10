@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { git, gitBytes, github, mirror, personalPage, sha, type Project } from '@superwiki/core';
 import type { Group, Change } from './personal-types.js';
-import { redact } from './privacy.js';
+import { redactExperienceText } from './privacy.js';
 
 /** Refresh a receipt against its exact remote head. Import edits made by the member on another device. */
 export async function inspectSubmission(p: Project, g: Group) {
@@ -41,7 +41,7 @@ export async function inspectSubmission(p: Project, g: Group) {
       const bytes = await gitBytes(dir, ['show', at + ':' + file]);
       if (bytes.length > 240000) throw Error('投稿文件过大。');
       const text = new TextDecoder('utf8', { fatal: true }).decode(bytes);
-      if (redact(text) !== text) throw Error('远端投稿含敏感内容。');
+      if (redactExperienceText(text) !== text) throw Error('远端投稿含敏感内容。');
       return text;
     }
     changes.push({

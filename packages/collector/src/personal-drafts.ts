@@ -4,7 +4,7 @@ import type { Draft, Preview, Project, Submission, TreeEdit } from '@superwiki/c
 import { active, ledgerPath, readLedger, stageFile } from './personal-catalog.js';
 import { refreshGroup, selectGroup, withLedger } from './personal-store.js';
 import type { Group } from './personal-types.js';
-import { redact } from './privacy.js';
+import { redactExperienceText } from './privacy.js';
 
 function paths(p: Project, g: Group) {
   return g.conflict
@@ -262,13 +262,13 @@ export async function publish(
       throw Error('经验或变更组已变化，请重新预览并确认。');
     const login = (await core.currentLogin()).toLowerCase();
     if (login !== p.memberLogin || v.pr?.login !== login) throw Error('当前 GitHub 账号与成员经验不匹配。');
-    if (redact(v.body) !== v.body) throw Error('待分享经验包含敏感内容。');
+    if (redactExperienceText(v.body) !== v.body) throw Error('待分享经验包含敏感内容。');
     if (g.conflict) {
       const dispute = core.checkConflict(p.projectId, g.conflict, login, g.id);
       if (
         Object.values(dispute)
           .flat()
-          .some((s) => typeof s === 'string' && redact(s) !== s)
+          .some((s) => typeof s === 'string' && redactExperienceText(s) !== s)
       )
         throw Error('争议材料包含敏感内容。');
       const issue = await core.shareConflictIssue(

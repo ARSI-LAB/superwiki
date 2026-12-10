@@ -136,18 +136,20 @@ async function* safeRows(file: SessionFile, signal?: AbortSignal) {
     // Keep an event's occurrence separate from its text: users may repeat a message on a later turn.
     const occurrence =
       event.ordinal ?? p.id ?? event.timestamp ?? (call || (turn && pair ? turn : undefined));
+    const timestamp = typeof event.timestamp === 'string' ? Date.parse(event.timestamp) : NaN;
     yield {
       tier,
       pair,
       occurrence: occurrence === undefined ? undefined : JSON.stringify([event.type, kind, occurrence]),
       fallback,
+      timestamp: Number.isFinite(timestamp) ? timestamp : undefined,
       payload: JSON.stringify(safeValue(payload)),
     };
   }
 }
 export async function renderSession(file: SessionFile, signal?: AbortSignal) {
   // Keep digests for the whole logical conversation, but retain only a bounded window of text.
-  const identities: { digest: string; pair?: string; fallback: boolean }[] = [];
+  const identities: { digest: string; pair?: string; fallback: boolean; timestamp?: number }[] = [];
   const canonical = new Map<string, number>();
   const occurrences = new Set<string>();
   const rows: (Row & { ordinal: number })[] = [];
@@ -161,7 +163,7 @@ export async function renderSession(file: SessionFile, signal?: AbortSignal) {
       if (occurrences.has(identity)) continue;
       occurrences.add(identity);
     }
-    const ordinal = identities.push({ digest, pair, fallback }) - 1;
+    const ordinal = identities.push({ digest, pair, fallback, timestamp: row.timestamp }) - 1;
     if (pair && !fallback) canonical.set(pair, (canonical.get(pair) ?? 0) + 1);
     const text = '[' + tier + ']\n' + trimMiddle(row.payload, tier === 'tool' && pair ? 7904 : 9904) + '\n';
     const size = bytes(text);
@@ -176,6 +178,7 @@ export async function renderSession(file: SessionFile, signal?: AbortSignal) {
   const hash = createHash('sha256'),
     duplicates = new Set<number>(),
     seenOutputs = new Set<string>();
+  let updatedAt: number | undefined;
   for (const [i, row] of identities.entries()) {
     const count = row.pair && row.fallback ? (canonical.get(row.pair) ?? 0) : 0;
     if (count) {
@@ -192,6 +195,8 @@ export async function renderSession(file: SessionFile, signal?: AbortSignal) {
       seenOutputs.add(key);
     }
     hash.update(row.digest);
+    if (row.timestamp !== undefined && (updatedAt === undefined || row.timestamp > updatedAt))
+      updatedAt = row.timestamp;
   }
   const unique = rows.slice(head).filter((r) => !duplicates.has(r.ordinal));
   let remaining = renderBytes - bytes(omitted);
@@ -218,5 +223,5 @@ export async function renderSession(file: SessionFile, signal?: AbortSignal) {
     if (selected.has(i)) chunks.push(selected.get(i)!);
     else if (chunks.at(-1) !== omitted) chunks.push(omitted);
   }
-  return { text: chunks.join(''), version: hash.digest('hex') };
+  return { text: chunks.join(''), version: hash.digest('hex'), updatedAt };
 }
