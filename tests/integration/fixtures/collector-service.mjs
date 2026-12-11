@@ -9,7 +9,7 @@ export const exampleExperience = {
 
 export const extraction = (...experiences) => ({ experiences });
 
-export async function collectorService(t) {
+export async function collectorService(t, { nativeFileTools = false } = {}) {
   const requests = [],
     responses = [],
     managerRequests = [],
@@ -73,6 +73,7 @@ export async function collectorService(t) {
   const script = join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
   await mkdir(dirname(script), { recursive: true });
   await copyFile(new URL('./workspace-editor.cjs', import.meta.url), script);
+  if (nativeFileTools && process.platform === 'win32') await writeFile(join(dirname(script), 'use-mcp'), '');
   t.after(() => rm(bin, { recursive: true, force: true }));
   return {
     requests,

@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { join, toNamespacedPath } from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 import {
   collectorService,
@@ -283,6 +283,76 @@ test('逐页追加本项目会话并在后台整理较早的会话', async (t) =
   assert.equal(await draftLink.count(), 0);
   assert.equal(await job.getByRole('button', { name: /处理冲突/ }).count(), 1);
   assert.equal(model.requests.length, 1);
+});
+
+test('历史列表中的会话在整合失败并重启后可重试，不重复提取或生成草稿', async (t) => {
+  const f = await desktopFixture(t);
+  const model = await collectorService(t, { nativeFileTools: true });
+  Object.assign(f.env, model.env);
+  await prepareWorkspace(f);
+  const trace = f.env.CODEX_HOME;
+  const sessionId = 'recovery-thread';
+  const file = await rollout(join(trace, 'sessions', 'recovery.jsonl'), f.project, sessionId);
+  const db = new DatabaseSync(join(trace, 'state_5.sqlite'));
+  try {
+    db.exec(
+      'CREATE TABLE threads(id TEXT PRIMARY KEY, title TEXT, cwd TEXT, source TEXT, agent_role TEXT, archived INTEGER, updated_at INTEGER, rollout_path TEXT)',
+    );
+    db.prepare("INSERT INTO threads VALUES (?, ?, ?, 'vscode', NULL, 0, ?, ?)").run(
+      sessionId,
+      '整理重试验收会话',
+      toNamespacedPath(f.project),
+      Math.floor(Date.now() / 1000),
+      toNamespacedPath(file),
+    );
+  } finally {
+    db.close();
+  }
+  const submit = async (page) => {
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    await button('个人自动化').click();
+    await button('整理单个会话').click();
+    const dialog = page.getByRole('dialog', { name: '整理单个会话' });
+    await dialog.getByRole('radio', { name: /整理重试验收会话/ }).check();
+    await dialog.getByRole('button', { name: '整理为草稿' }).click();
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    return page.getByRole('region', { name: '会话总结任务' });
+  };
+  model.managerResponses.push(503);
+  const first = await f.openProfile(f.data);
+  await (await submit(first.page)).getByText(/总结失败。.*503/).waitFor();
+  assert.equal(model.requests.length, 1);
+  assert.equal(model.managerRequests.length, 1);
+  assert.equal(model.managerRequests[0].body.nativeFileTools, process.platform === 'win32');
+  const raw = model.managerRequests[0].body.sources;
+  assert.equal(raw.length, 1);
+  const state = join(
+    f.project,
+    '.superwiki',
+    'projects',
+    f.repo,
+    'storefront',
+    'state',
+    'personal-experience',
+  );
+  const rawNames = await readdir(state, { recursive: true });
+  assert.ok(rawNames.some((name) => name.includes('raw-experiences') && name.endsWith(raw[0].name)));
+  await first.app.close();
+
+  const { page } = await f.openProfile(f.data);
+  const job = await submit(page);
+  await job.getByRole('button', { name: /查看草稿/ }).click();
+  await page.getByRole('region', { name: '草稿内容' }).getByText('恢复前先核对检查点').waitFor();
+  assert.equal(model.requests.length, 1);
+  assert.equal(model.managerRequests.length, 2);
+  assert.deepEqual(model.managerRequests[1].body.sources, raw);
+  const listDrafts = async () => JSON.parse((await f.callCli('draft', 'list')).stdout).drafts;
+  const drafts = await listDrafts();
+  assert.equal(drafts.length, 1);
+  await (await submit(page)).getByText('这条会话已整理过。', { exact: true }).waitFor();
+  assert.equal(model.requests.length, 1);
+  assert.equal(model.managerRequests.length, 2);
+  assert.deepEqual(await listDrafts(), drafts);
 });
 
 test('索引缺失时手选当前项目会话文件并确认整理', async (t) => {

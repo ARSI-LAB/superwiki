@@ -1,9 +1,23 @@
 import { readdir, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { traceHome } from './sessions.js';
 
+export function normalizeSessionPath(value: string) {
+  if (/^\\\\\?\\UNC\\/i.test(value)) return '\\\\' + value.slice(8);
+  if (/^\\\\\?\\[a-z]:\\/i.test(value)) return value.slice(4);
+  return value;
+}
+
+export function sessionPathVariants(value: string) {
+  const plain = normalize(normalizeSessionPath(value));
+  const variants = new Set([plain]);
+  if (/^[a-z]:\\/i.test(plain)) variants.add('\\\\?\\' + plain);
+  else if (/^\\\\[^\\]/.test(plain)) variants.add('\\\\?\\UNC\\' + plain.slice(2));
+  return [...variants];
+}
+
 function within(root: string, path: string) {
-  const rest = relative(root, path);
+  const rest = relative(normalizeSessionPath(root), normalizeSessionPath(path));
   return !isAbsolute(rest) && rest !== '..' && !rest.startsWith('..' + sep);
 }
 
@@ -34,7 +48,7 @@ type SessionIndex = Awaited<ReturnType<typeof openIndex>>;
 
 async function sessionScope(db: SessionIndex, projectDir: string, columns: ReadonlySet<unknown>) {
   const root = await realpath(projectDir).catch(() => projectDir);
-  const roots = JSON.stringify([...new Set([projectDir, root])]);
+  const roots = JSON.stringify([...new Set([projectDir, root].flatMap(sessionPathVariants))]);
   const hasCatalog =
     columns.has('project_id') &&
     db

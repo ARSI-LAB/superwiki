@@ -1,5 +1,6 @@
 // A process double for Codex CLI. It has only the same workspace and provider arguments as a real run.
 const fs = require('node:fs/promises'),
+  { existsSync } = require('node:fs'),
   path = require('node:path');
 async function main() {
   const args = process.argv.slice(2),
@@ -13,15 +14,43 @@ async function main() {
   );
   if (!args.includes('--ephemeral') || !args.includes('default_permissions="personal"'))
     throw Error('missing workspace isolation');
+  const mcp = existsSync(path.join(__dirname, 'use-mcp'));
+  const endpoint = args.find((a) => a.startsWith('mcp_servers.superwiki.url='));
+  if (mcp && (!endpoint || !args.includes('shell_tool') || !process.env.SUPERWIKI_AGENT_TOKEN))
+    throw Error('missing native Windows file tools');
+  let id = 0;
+  const tool = async (name, values = {}) => {
+    const response = await fetch(JSON.parse(endpoint.slice(endpoint.indexOf('=') + 1)), {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + process.env.SUPERWIKI_AGENT_TOKEN },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: ++id,
+        method: 'tools/call',
+        params: { name, arguments: values },
+      }),
+    });
+    const { result } = await response.json();
+    if (!response.ok || result?.isError || !result?.content?.length)
+      throw Error('fixture file tool failed: ' + name);
+    return JSON.parse(result.content[0].text);
+  };
+  const files = mcp ? await tool('list_files') : [];
+  const read = (file) =>
+    mcp ? tool('read_file', { path: file }) : fs.readFile(path.join(root, file), 'utf8');
   const pages = async (name) =>
     Promise.all(
-      (await fs.readdir(path.join(root, name))).map(async (f) => ({
+      (mcp
+        ? files.filter((file) => file.startsWith(name + '/')).map((file) => file.slice(name.length + 1))
+        : await fs.readdir(path.join(root, name))
+      ).map(async (f) => ({
         name: f,
-        text: await fs.readFile(path.join(root, name, f), 'utf8'),
+        text: await read(name + '/' + f),
       })),
     );
   const view = {
-    diff: await fs.readFile(path.join(root, 'experience_diff.md'), 'utf8'),
+    nativeFileTools: mcp,
+    diff: await read('experience_diff.md'),
     sources: await pages('raw-experiences'),
     documents: await pages('inbox'),
   };
@@ -34,12 +63,16 @@ async function main() {
   ]) {
     for (const [name, body] of Object.entries(changes ?? {})) {
       const target = path.join(root, dir, name);
-      if (body === null) await fs.unlink(target);
+      if (mcp) {
+        const relative = dir + '/' + name;
+        if (body === null) await tool('delete_file', { path: relative });
+        else await tool('write_file', { path: relative, body });
+      } else if (body === null) await fs.unlink(target);
       else await fs.writeFile(target, body);
     }
   }
   for (const item of [
-    { type: 'command_execution', command: 'read experience_diff.md', exit_code: 0 },
+    ...(!mcp ? [{ type: 'command_execution', command: 'read experience_diff.md', exit_code: 0 }] : []),
     { type: 'agent_message', text: answer.reason ?? '已按来源更新经验。' },
   ])
     console.log(JSON.stringify({ type: 'item.completed', item }));
