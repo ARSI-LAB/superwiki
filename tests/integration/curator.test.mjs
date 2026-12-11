@@ -818,23 +818,24 @@ test(
   async (t) => {
     const { dream } = await import('../../packages/curator/dist/dreaming.js');
     const source = 'storefront/members/mei/retry.md',
-      target = 'storefront/repos/payments/runbooks/retry.md';
+      target = 'storefront/runbooks/payments-retry.md';
     const f = await fixture(t, async (work) => {
       await mkdir(join(work, 'storefront/members/mei'), { recursive: true });
       await writeFile(
         join(work, source),
-        '# 演练记录\n' +
+        '# 演练记录\n\n当前线上仍使用 payments v2，值班人员需要退款恢复时可直接查用以下演练结论。\n\n' +
           '原始采样计数日志。\n'.repeat(1600) +
-          '\n经两次退款恢复演练确认，payments v2 退款恢复超时须使用 retry-once，重试一次后转人工。\n',
+          '\n截至 2026 年 12 月，维护者已用两次生产等价演练确认：payments v2 退款恢复超时须使用 retry-once，重试一次后转人工。这是现行值班流程。\n',
       );
       await writeFile(
         join(work, 'format.md'),
-        '本库按项目归档值班手册。storefront 项目的 payments 退款恢复手册使用 storefront/repos/payments/runbooks/retry.md，注明适用版本、参数和固定版本来源。',
+        '本库按项目归档值班手册。storefront 项目的 payments 退款恢复手册固定写入 storefront/runbooks/payments-retry.md，注明适用版本、参数和固定版本来源。',
       );
     });
     const { host } = await isolatedGh(t, f);
     const invoke = () => dream(slug, 'storefront', f.stateDir, host, false);
     const first = await invoke();
+    assert.ok(g(f.repo, ['ls-tree', 'main', target]), first.summary);
     const page = g(f.repo, ['show', 'main:' + target]);
     assert.match(page, /retry-once/);
     assert.ok(page.includes(source));
@@ -1021,7 +1022,7 @@ test(
       await mkdir(join(work, 'storefront/members/lin'), { recursive: true });
       await writeFile(
         join(work, 'storefront/members/lin/environment.md'),
-        '# Lin 的本机\n联调沙盒名为 teal-sandbox-711。仅适用于 Lin。',
+        '# 报告恢复检查\n\n在受控测试环境的两次恢复演练中，只有生成检查点时报告仍无法读取。先重建索引，再回读报告，才能确认恢复成功。维护者确认这是当前的报告恢复验收步骤。\n\n本次使用 Lin 的联调沙盒 teal-sandbox-711，该名称只适用于 Lin。',
       );
       await writeFile(
         join(work, 'format.md'),
@@ -1032,12 +1033,12 @@ test(
     await isolatedGh(t, f);
     const { fileURLToPath } = await import('node:url');
     const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
-    await mkdir(join(f.repo, '.superwiki'), { recursive: true });
+    await mkdir(join(f.work, '.superwiki'), { recursive: true });
     await writeFile(
-      join(f.repo, '.superwiki/config.json'),
+      join(f.work, '.superwiki/config.json'),
       JSON.stringify({ repo: slug, projectId: 'storefront', memberLogin: 'demo' }),
     );
-    const args = [cli, 'curator', 'dream', '--project', f.repo, '--json'];
+    const args = [cli, 'curator', 'dream', '--project', f.work, '--json'];
     const result = JSON.parse(
       execFileSync(process.execPath, args, {
         env: {
