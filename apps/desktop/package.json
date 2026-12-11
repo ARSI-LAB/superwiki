@@ -35,7 +35,7 @@
     "vite": "^7.3.8"
   },
   "description": "SuperWiki 团队知识工作台",
-  "homepage": "https://github.com/FangchengDou/superwiki",
+  "homepage": "https://github.com/ARSI-LAB/superwiki",
   "desktopName": "superwiki-desktop.desktop",
   "build": {
     "appId": "org.superwiki.desktop",
@@ -91,7 +91,7 @@
       "artifactName": "SuperWiki-Setup-${version}-${arch}.${ext}",
       "publish": {
         "provider": "github",
-        "owner": "FangchengDou",
+        "owner": "ARSI-LAB",
         "repo": "superwiki"
       }
     },

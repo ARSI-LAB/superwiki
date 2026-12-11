@@ -88,10 +88,8 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
       const p = await core.findBinding(absoluteDirectory(dir));
       if (!p || p.repo.toLowerCase() !== core.repoSlug(repo).toLowerCase() || p.projectId !== projectId)
         throw Error('主仓绑定已更改，请重新选择目录。');
-      // Complete an interrupted join before registering it in the desktop.
-      const { snapshot } = p.memberLogin
-        ? await core.getProject(p.projectDir).catch(() => ({ snapshot: null }))
-        : await core.join(p.projectDir, p.repo, p.projectId, 'skip');
+      if (!p.memberLogin) throw Error('绑定缺少成员身份，请重新连接项目。');
+      const { snapshot } = await core.getProject(p.projectDir).catch(() => ({ snapshot: null }));
       const next = remember(
         session.settings,
         p.repo,

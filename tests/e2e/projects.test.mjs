@@ -264,7 +264,7 @@ test('并发连接只登记一次，新连接使用同步版本中的成员接�
   const session = await openProfile(profile);
   const publisher = path.join(temp, 'publisher');
   await git('clone', '-q', fixture.gitdir, publisher);
-  const officialGuide = 'https://github.com/FangchengDou/superwiki#安装';
+  const officialGuide = 'https://github.com/ARSI-LAB/superwiki#安装';
   const teamGuide = 'https://github.com/' + repo + '/blob/main/INSTALL.md';
   const readme = path.join(publisher, 'README.md');
   await writeFile(readme, (await readFile(readme, 'utf8')).replaceAll(officialGuide, teamGuide));
@@ -621,7 +621,7 @@ test('在同一 Wiki 添加项目，切换本地绑定后草稿和整理开关�
     registered.teams.map(({ projectId, dirs }) => ({ projectId, dirs })),
     [{ projectId: selectedId, dirs: [f.project] }],
   );
-  assert.deepEqual(await page.evaluate(() => window.superwiki.drafts()), []);
+  assert.deepEqual(await page.evaluate(async () => (await window.superwiki.draftListing()).drafts), []);
   await page.evaluate((repo) => window.superwiki.setCuratorTask(repo, 'dreaming', true), f.repo);
   await backToPicker(selectedId);
   await picker.click();
@@ -637,7 +637,7 @@ test('在同一 Wiki 添加项目，切换本地绑定后草稿和整理开关�
   await button('切换并同步').click();
   await button('进入项目').click();
   await page.getByRole('heading', { name: '团队知识库', level: 1, exact: true }).waitFor();
-  assert.equal((await page.evaluate(() => window.superwiki.drafts())).length, 1);
+  assert.equal(await page.evaluate(async () => (await window.superwiki.draftListing()).drafts.length), 1);
   assert.equal((await page.evaluate((repo) => window.superwiki.status(repo), f.repo)).tasks.dreaming, false);
 });
 

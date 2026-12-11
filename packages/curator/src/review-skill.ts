@@ -79,10 +79,7 @@ async function status(
 ): Promise<ReviewSkillStatus> {
   const { latest } = settings;
   const target = settings.projectDir ? settings.target : '';
-  const enabled = !!(await readJson<boolean>(
-    join(curatorPaths(repo, { projectId }).root, 'reviewSkill-enabled.json'),
-  ));
-
+  const enabled = (await readConfig(curatorPaths(repo, { projectId }).config)).tasks.reviewSkill.enabled;
   if (!latest) return { enabled, target };
   const dir = join(root, 'runs', latest);
   const job = await readJson<Job>(join(dir, 'job.json'));

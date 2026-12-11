@@ -5,7 +5,9 @@ const [command, action, ...args] = process.argv.slice(2),
   state = JSON.parse(readFileSync(file));
 const emit = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
 const item = [action, ...args].find((arg) => /\/issues\/\d+$/.test(arg));
-if (command === 'api' && item) {
+if (command === 'api' && action === 'repos/example/wiki')
+  emit({ default_branch: 'main', clone_url: process.env.GH_BARE });
+else if (command === 'api' && item) {
   const row = item.endsWith('/7') ? state.issue : state.pr;
   if (args.includes('PATCH')) {
     const patch = JSON.parse(readFileSync(0, 'utf8'));
@@ -24,8 +26,12 @@ else if (command === 'issue' && action === 'close') {
       cwd: process.env.GH_BARE,
       encoding: 'utf8',
     }).trim();
-  emit(state.pr ? [state.pr] : []);
+  if (state.lagHead && state.pr.headRefOid !== state.lagHead) {
+    emit([{ ...state.pr, headRefOid: state.lagHead }]);
+    delete state.lagHead;
+  } else emit(state.pr ? [state.pr] : []);
 } else if (command === 'pr' && action === 'create') {
+  if (state.failCreate) throw Error('模拟建 PR 中断');
   if (state.pr) throw Error('duplicate PR');
   state.pr = {
     number: 1,
@@ -46,13 +52,20 @@ else if (command === 'issue' && action === 'close') {
   state.pr.isDraft = args.includes('--undo');
   emit('ok');
 } else if (command === 'api' && action === 'user') emit('curator-test');
+else if (state.brokenFirst && args.some((a) => a.includes('/issues/8/comments')))
+  throw Error('模拟单项读取失败');
 else if (command === 'api' && action === '--paginate')
   emit([
     args.some((s) => s.includes('/issues?'))
       ? !state.listLag &&
         state.issue &&
         (!args.some((s) => s.endsWith('state=open')) || state.issue.state === 'open')
-        ? [state.issue]
+        ? [
+            ...(state.brokenFirst
+              ? [{ ...state.issue, number: 8, html_url: state.issue.html_url.replace(/7$/, '8') }]
+              : []),
+            state.issue,
+          ]
         : []
       : args.some((s) => /\/issues\/\d+\/comments/.test(s))
         ? state.comments

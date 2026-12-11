@@ -38,7 +38,6 @@ export async function desktopFixture(t) {
     SUPERWIKI_MEMBER_HOME: path.join(temp, 'assistants'),
     SUPERWIKI_REVIEW_HOME: path.join(temp, 'review-skill'),
     SUPERWIKI_CURATOR_HOME: path.join(temp, 'curator'),
-    SUPERWIKI_CURATOR_INTERVAL_MS: '1000',
     GH_STATE: path.join(temp, 'github.json'),
     GH_BARE: gitdir,
     SUPERWIKI_TEST_REPO: repo,

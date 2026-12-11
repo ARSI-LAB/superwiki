@@ -1,6 +1,6 @@
 export { reviewExperienceConflicts } from './experience-conflicts.js';
 export { processItem } from './process-item.js';
-export type { Config as CuratorConfig } from './config.js';
+export type { ScheduleChange as CuratorConfigChange } from './config.js';
 export type { Options as CuratorOptions, Result as CuratorResult, Status as CuratorStatus } from './state.js';
 export {
   configureCurator,

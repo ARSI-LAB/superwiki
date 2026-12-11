@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Host } from './github.js';
 import { processItem } from './process-item.js';
-import { taskSelection } from './config.js';
+import { readConfig } from './config.js';
 import { digest, readJson, type Kind, type Options, type Result, type Status } from './state.js';
 
 interface QueuedItem {
@@ -18,7 +18,7 @@ function lastActivity(result: Result) {
 
 export function createItemQueue(
   repo: string,
-  dir: { items: string; root: string },
+  dir: { items: string; config: string },
   opts: Options,
   host: Host,
   wake: () => void,
@@ -92,7 +92,7 @@ export function createItemQueue(
       queue.delete(key);
       const { kind, number, version } = item;
       try {
-        if (!item.manual && !(await taskSelection(dir.root))[kind]) continue;
+        if (!item.manual && !(await readConfig(dir.config)).tasks[kind].enabled) continue;
         (history[kind] ??= {}).lastRun = new Date().toISOString();
         const result = await processItem(repo, kind, number, { ...opts, host });
         if (version && result.status !== 'changed') observed.set(key, { version, at: Date.now() });

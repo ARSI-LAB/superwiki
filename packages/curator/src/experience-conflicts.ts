@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import {
   handoffWork,
@@ -7,7 +8,6 @@ import {
   hasLabel,
   ensureHumanLabel,
   checkConflict,
-  conflictIssues,
   readConflictBody,
   commitGitTree,
   experienceDigest,
@@ -28,7 +28,7 @@ import { linkDecisionPages } from './dream-navigation.js';
 import { validateDreamTree } from './dream-edits.js';
 import { runCodex } from './agent.js';
 import { makeHost, maintainsWiki, type Comment, type Meta } from './github.js';
-import { ensureState, storeJson, type Options } from './state.js';
+import { ensureState, readJson, storeJson, type Options } from './state.js';
 import { checkout, wikiAt } from './repository.js';
 
 type Opinion = { id: number; login: string; text: string; url: string; updated: string };
@@ -122,318 +122,433 @@ async function opinions(
 async function at(dir: string, ref: string, path: string) {
   return (await gitBytes(dir, ['show', ref + ':' + path])).toString('utf8');
 }
-export async function reconcileConflicts(
-  repo: string,
-  projectId: string,
-  dir: string,
-  base: string,
-  meta: Meta,
-  decide = investigate,
-  selected?: ReadonlySet<string>,
-) {
-  const results: { id: string; url: string; status: string }[] = [];
-  const host = makeHost(repo, projectId);
-  for (const { issue, dispute: original } of await conflictIssues(repo, projectId, 'open')) {
-    if (selected && !selected.has(original.id)) continue;
-    let dispute = original;
-    let newEvidence = 0;
-    for (const comment of await host.comments(issue.number)) {
-      if (comment.user.login.toLowerCase() !== issue.user.login.toLowerCase()) continue;
-      const extra = readConflictBody(projectId, comment.body);
-      if (
-        extra &&
-        extra.id === original.id &&
-        extra.login === original.login &&
-        extra.scope === original.scope &&
-        comment.id > newEvidence
-      ) {
-        dispute = extra;
-        newEvidence = comment.id;
-      }
-    }
-    const trustedTeamCase = dispute.id.startsWith('tc-') && dispute.login === 'team';
-    const actor = issue.user.login.toLowerCase();
+type ConflictEntry = Awaited<ReturnType<Context['host']['openConflicts']>>[number];
+interface Context {
+  root: string;
+  repo: string;
+  projectId: string;
+  dir: string;
+  base: string;
+  meta: Meta;
+  host: ReturnType<typeof makeHost>;
+  decide: typeof investigate;
+}
+
+async function readEvidence({ host, projectId, repo }: Context, { issue, dispute: original }: ConflictEntry) {
+  let dispute = original;
+  let newEvidence = 0;
+  const comments = await host.comments(issue.number);
+  for (const comment of comments) {
+    if (comment.user.login.toLowerCase() !== issue.user.login.toLowerCase()) continue;
+    const extra = readConflictBody(projectId, comment.body);
     if (
-      trustedTeamCase
-        ? actor !== (await host.login()).toLowerCase() && !(await maintainsWiki(repo, actor))
-        : actor !== dispute.login
-    )
-      continue;
-    try {
-      if (trustedTeamCase) checkTeamCase(projectId, dispute, dispute.id);
-      else if (/^pc-[a-f0-9]{24}$/.test(dispute.id)) checkConflict(projectId, dispute, actor, dispute.id);
-      else continue;
-    } catch {
-      continue;
-    }
-    const { id, login } = dispute;
-    async function routeDecision(needed: boolean) {
-      const latest = await readWork(repo, issue.number);
-      if (latest.state !== 'open' || !projectIssue(latest, projectId) || latest.body !== issue.body)
-        throw Error('裁决事项已变化，请复核。');
-      const route = workRoute(latest);
-      if (
-        needed &&
-        route.human &&
-        (dispute.scope !== 'personal' || (route.owners.length === 1 && route.owners[0] === login))
-      )
-        return;
-      if (!needed && route.human && route.owners.join() !== workRoute(issue).owners.join())
-        throw Error('裁决已被其他成员认领，请重新核对。');
-      if (!needed && !route.human && !route.owners.length) return;
-      await handoffWork(repo, latest, {
-        human: needed,
-        owners: needed && dispute.scope === 'personal' ? [login] : [],
-      });
-    }
-    const branch = 'decisions/' + projectId + '/' + login + '/' + id + '-issue-' + issue.number;
-    const ref = 'refs/heads/' + branch;
-    const pr = await pull(repo, branch, meta.default_branch);
-    if (pr?.state === 'MERGED') {
-      await github(repo, ['issue', 'close', String(issue.number), '--reason', 'completed']);
-      results.push({ id, url: pr.url, status: 'MERGED' });
-      continue;
-    }
-    async function getFeedback() {
-      const comments = await host.comments(issue.number);
-      const relevant = comments.filter((c) => c.id > newEvidence);
-      if (
-        relevant.some(
-          (c) => c.user.login.toLowerCase() === actor && readConflictBody(projectId, c.body)?.id === id,
-        )
-      )
-        throw Error('争议有新材料，请重新核对。');
-      return opinions(repo, dispute, relevant, issue.number);
-    }
-    const feedback = await getFeedback();
-    if (
-      pr?.state === 'CLOSED' &&
-      !feedback.some((c) => Date.parse(c.updated) > Date.parse(pr.closedAt ?? ''))
+      extra &&
+      extra.id === original.id &&
+      extra.login === original.login &&
+      extra.scope === original.scope &&
+      comment.id > newEvidence
     ) {
-      await routeDecision(true);
-      results.push({ id, url: pr.url, status: 'pr-closed' });
-      continue;
+      dispute = extra;
+      newEvidence = comment.id;
     }
-    if (!feedback.length) {
-      if (pr?.state === 'OPEN' && !pr.isDraft)
-        await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
-      await routeDecision(true);
-      results.push({ id, url: issue.html_url, status: 'ask' });
-      continue;
-    }
-    const head = (await git(dir, ['ls-remote', '--refs', meta.clone_url, ref])).split('\t')[0];
-    let priorVersion;
-    if (head) {
-      if (pr && head !== pr.headRefOid) throw Error('冲突 PR 正在变化，请重试。');
-      await git(dir, ['fetch', '--no-tags', '--', meta.clone_url, ref]);
-      const message = await git(dir, ['log', '-1', '--format=%s', head]);
-      const marker = /^SuperWiki conflict ((?:pc|tc)-[a-f0-9]{24}) ([a-f0-9]{64}) resolved$/.exec(message);
-      if (!marker || marker[1] !== id) throw Error('决策分支已有人手改，请在原 PR 核对改动：' + branch);
-      priorVersion = marker[2];
-    }
-    const targets = dispute.targets.length
-      ? dispute.targets
-      : [personalPage(projectId, login, 'decision-' + id + '.md')];
-    const inspectedTree = await git(dir, ['ls-tree', base, '--', projectId, 'format.md']);
-    const discussions = trustedTeamCase ? await dreamDiscussions(host, repo, projectId) : [];
-    const revisionRequests = (pr?.reviews ?? [])
-      .filter((r) => r.state === 'CHANGES_REQUESTED')
-      .map((r) => ({ commit: r.commit?.oid, at: r.submittedAt, text: redactExperienceText(r.body ?? '') }));
-    const version = experienceDigest(
-      trustedTeamCase
-        ? ['team-decision-v2', dispute, inspectedTree, feedback, discussions, revisionRequests]
-        : ['decision-note-v2', dispute, inspectedTree, feedback, revisionRequests],
-    );
-    const source = issue.html_url;
-    if (priorVersion !== version) {
-      const wiki = await wikiAt(dir, base, projectId, dispute.question + ' ' + targets.join(' '));
-      const targetText: Record<string, string> = {};
-      for (const t of targets)
-        targetText[t] = (await git(dir, ['ls-tree', base, '--', t])) ? await at(dir, base, t) : '';
-      const history = (
-        await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', projectId + '/curator/decisions'])
-      )
-        .split('\0')
-        .filter(Boolean);
-      const earlier = [];
-      for (const h of history.slice(-40))
-        earlier.push({ path: h, body: redactExperienceText(await at(dir, base, h)).slice(0, 12000) });
-      const f = await decide({
-        trustedTeamCase,
-        dispute,
-        source,
-        targets: targetText,
-        teamWiki: {
-          omitted: wiki.omitted,
-          pages: Object.fromEntries(
-            Object.entries(wiki.pages).map(([path, body]) => [path, redactExperienceText(body)]),
-          ),
-        },
-        earlierDecisions: earlier,
-        discussions,
-        humanOpinions: feedback,
-        revisionRequests,
-      });
-      if (
-        !['ask', 'resolved', 'clarify', 'defer'].includes(f.status) ||
-        !f.investigation?.trim() ||
-        !Array.isArray(f.edits) ||
-        (f.status !== 'resolved' && f.edits.length)
-      )
-        throw Error('Curator 冲突裁决格式无效。');
-      for (const text of [f.investigation, f.question, ...f.edits.map((e) => e.body)])
-        if (typeof text !== 'string' || text !== redactExperienceText(text))
-          throw Error('裁决正文含不宜分享的内容。');
-      const status = f.status;
-      if (status !== 'resolved' || !f.edits.length) {
-        if (experienceDigest(await getFeedback()) !== experienceDigest(feedback))
-          throw Error('讨论有新回复，请重新处理。');
-        const marker = '<!-- superwiki:conflict ' + id + ' ' + version + ' -->';
-        const curator = (await host.login()).toLowerCase();
-        if (
-          !(await host.comments(issue.number)).some(
-            (c) => c.user.login.toLowerCase() === curator && c.body.includes(marker),
-          )
-        )
-          await host.comment(
-            issue.number,
-            (f.investigation + '\n\n' + (f.question || dispute.question)).trim() + '\n\n' + marker,
-          );
-        if (pr?.state === 'OPEN' && !pr.isDraft)
-          await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
-        if (status === 'resolved') {
-          if (pr?.state === 'OPEN') await github(repo, ['pr', 'close', String(pr.number)]);
-          await github(repo, ['issue', 'close', String(issue.number), '--reason', 'completed']);
-        }
-        if (status !== 'resolved') await routeDecision(status !== 'defer');
-        results.push({ id, url: issue.html_url, status });
-        continue;
-      }
-      const edits: TreeEdit[] = [];
-      for (const edit of f.edits) {
-        if (
-          !targets.includes(edit.path) ||
-          (!trustedTeamCase && personalPage(projectId, login, posix.basename(edit.path)) !== edit.path) ||
-          !edit.body?.trim()
-        )
-          throw Error('裁决超出成员经验范围。');
-        edits.push({
-          path: edit.path,
-          mode: '100644',
-          body: edit.body.trimEnd() + '\n\n[裁决依据](' + feedback.at(-1)!.url + ')\n',
-        });
-      }
-      // Build against the current default branch, retaining the original case and every unrelated page.
-      let tree: string;
-      if (trustedTeamCase) {
-        const official = await linkDecisionPages(
-          dir,
-          base,
-          await writeGitTree(dir, base, edits),
-          projectId,
-          f.edits.map((e) => e.path),
-        );
-        await validateDreamTree(
-          dir,
-          base,
-          official,
-          repo,
-          projectId,
-          new Set([...feedback.map((h) => h.url), source]),
-          new Set(),
-          new Set(f.edits.map((e) => e.path)),
-        );
-        tree = official;
-      } else tree = await writeGitTree(dir, base, edits);
-      const commit = await commitGitTree(dir, {
-        tree,
-        parent: base,
-        title: 'SuperWiki conflict ' + id + ' ' + version + ' ' + status,
-        login: await host.login(),
-      });
-      if (experienceDigest(await getFeedback()) !== experienceDigest(feedback))
-        throw Error('讨论有新回复，请重新处理。');
-      if (pr) {
-        const current = await pull(repo, branch, meta.default_branch);
-        if (
-          !current ||
-          current.headRefOid !== pr.headRefOid ||
-          current.state !== pr.state ||
-          experienceDigest(current.reviews ?? []) !== experienceDigest(pr.reviews ?? []) ||
-          workRoute(current).owners.join() !== workRoute(pr).owners.join()
-        )
-          throw Error('审阅或分派已变化，下次重新核对。');
-      }
+  }
+  const trustedTeamCase = dispute.id.startsWith('tc-') && dispute.login === 'team';
+  const actor = issue.user.login.toLowerCase();
+  if (
+    trustedTeamCase
+      ? actor !== (await host.login()).toLowerCase() && !(await maintainsWiki(repo, actor))
+      : actor !== dispute.login
+  )
+    return;
+  try {
+    if (trustedTeamCase) checkTeamCase(projectId, dispute, dispute.id);
+    else if (/^pc-[a-f0-9]{24}$/.test(dispute.id)) checkConflict(projectId, dispute, actor, dispute.id);
+    else return;
+  } catch {
+    return;
+  }
+  const relevant = comments.filter((c) => c.id > newEvidence);
+  const feedback = await opinions(repo, dispute, relevant, issue.number);
+  return { dispute, trustedTeamCase, feedback, newEvidence };
+}
+
+function reviewVersion(pr: DecisionPR | undefined) {
+  return (
+    pr && experienceDigest([pr.number, pr.headRefOid, pr.state, pr.isDraft, pr.reviews ?? [], workRoute(pr)])
+  );
+}
+
+async function reconcileConflict(context: Context, entry: ConflictEntry) {
+  const { repo, projectId, dir, base, meta, host } = context;
+  const { issue } = entry;
+  const evidence = await readEvidence(context, entry);
+  if (!evidence) return;
+  const { dispute, trustedTeamCase, feedback } = evidence;
+  const { id, login } = dispute;
+  async function currentIssue() {
+    const latest = await readWork(repo, issue.number);
+    if (latest.state !== 'open' || !projectIssue(latest, projectId) || latest.body !== issue.body)
+      throw Error('裁决事项已变化，请复核。');
+    if (experienceDigest(workRoute(latest)) !== experienceDigest(workRoute(issue)))
+      throw Error('裁决分派已变化，请重新核对。');
+    return latest;
+  }
+  async function routeDecision(needed: boolean) {
+    const latest = await currentIssue();
+    const route = workRoute(latest);
+    if (
+      needed &&
+      route.human &&
+      (dispute.scope !== 'personal' || (route.owners.length === 1 && route.owners[0] === login))
+    )
+      return;
+    if (!needed && !route.human && !route.owners.length) return;
+    await handoffWork(repo, latest, {
+      human: needed,
+      owners: needed && dispute.scope === 'personal' ? [login] : [],
+    });
+  }
+  const branch = 'decisions/' + projectId + '/' + login + '/' + id + '-issue-' + issue.number;
+  const ref = 'refs/heads/' + branch;
+  const pr = await pull(repo, branch, meta.default_branch);
+  const receipt = join(context.root, 'decision-review-' + issue.number + '.json');
+  const clearReceipt = () => rm(receipt, { force: true });
+  if (pr?.state === 'MERGED') {
+    await verifyContext(false);
+    await github(repo, ['issue', 'close', String(issue.number), '--reason', 'completed']);
+    await clearReceipt();
+    return { id, url: pr.url, status: 'MERGED' };
+  }
+  async function verifyContext(checkBase = true, expected = pr) {
+    if (
+      checkBase &&
+      trustedTeamCase &&
+      experienceDigest(await dreamDiscussions(host)) !== experienceDigest(discussions)
+    )
+      throw Error('团队讨论已变化，请重新核对。');
+    const latest = await readEvidence(context, entry);
+    if (!latest || experienceDigest(latest) !== experienceDigest(evidence))
+      throw Error('争议材料或回复已变化，请重新处理。');
+    if (reviewVersion(await pull(repo, branch, meta.default_branch)) !== reviewVersion(expected))
+      throw Error('审阅或分派已变化，下次重新核对。');
+    if (checkBase) {
       const remoteBase = (
         await git(dir, ['ls-remote', '--refs', meta.clone_url, 'refs/heads/' + meta.default_branch])
       ).split('\t')[0];
       if (remoteBase !== base) throw Error('调查期间 Wiki 已更新，下次将依据最新材料复核。');
-      await git(dir, [
-        'push',
-        '--force-with-lease=' + ref + ':' + head,
-        '--',
-        meta.clone_url,
-        commit + ':' + ref,
-      ]);
     }
-    let url = pr?.url;
-    if (!url) {
-      await ensureHumanLabel(repo);
-      url = await github(repo, [
-        'pr',
-        'create',
-        '--base',
-        meta.default_branch,
-        '--head',
-        branch,
-        '--label',
-        'project:' + projectId,
-        '--label',
-        'needs-human',
-        '--title',
-        ('裁决：' + dispute.question).slice(0, 230),
-        '--body',
-        '根据[项目裁决](' + source + ')修订正文，请审核实际差异。\n\nCloses #' + issue.number,
-      ]);
-    } else if (pr?.state === 'CLOSED') {
-      await github(repo, ['pr', 'reopen', String(pr.number)]);
-    } else if (pr?.isDraft) {
-      await github(repo, ['pr', 'ready', String(pr.number)]);
-    }
-    const prNumber = pr?.number ?? Number(url.match(/\/pull\/(\d+)$/)?.[1]);
-    const review = await readWork(repo, prNumber);
-    if (!review.pull_request || !projectIssue(review, projectId)) throw Error('无法确认裁决 PR 归属。');
-    if (review.state !== 'open') throw Error('裁决 PR 已关闭，请重新核对。');
-    if (pr && workRoute(review).owners.join() !== workRoute(pr).owners.join())
-      throw Error('审阅人已变化，请重新核对。');
-    if (
-      (pr && (pr.state === 'CLOSED' || priorVersion !== version)) ||
-      (!hasLabel(review, 'needs-human') && !review.assignees?.length)
-    )
-      await handoffWork(repo, review, { human: true, owners: [] });
-    await routeDecision(false);
-    results.push({ id, url, status: 'resolved' });
+    await currentIssue();
   }
-  return results;
+  if (
+    pr?.state === 'CLOSED' &&
+    !feedback.some((c) => Date.parse(c.updated) > Date.parse(pr.closedAt ?? ''))
+  ) {
+    await verifyContext(false);
+    await routeDecision(true);
+    return { id, url: pr.url, status: 'pr-closed' };
+  }
+  if (!feedback.length) {
+    await verifyContext(false);
+    if (pr?.state === 'OPEN' && !pr.isDraft) await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
+    await routeDecision(true);
+    return { id, url: issue.html_url, status: 'ask' };
+  }
+  const head = (await git(dir, ['ls-remote', '--refs', meta.clone_url, ref])).split('\t')[0];
+  let priorVersion;
+  if (head) {
+    if (pr && head !== pr.headRefOid) throw Error('冲突 PR 正在变化，请重试。');
+    await git(dir, ['fetch', '--no-tags', '--', meta.clone_url, ref]);
+    const message = await git(dir, ['log', '-1', '--format=%s', head]);
+    const marker = /^SuperWiki conflict ((?:pc|tc)-[a-f0-9]{24}) ([a-f0-9]{64}) resolved$/.exec(message);
+    if (!marker || marker[1] !== id) throw Error('决策分支已有人手改，请在原 PR 核对改动：' + branch);
+    priorVersion = marker[2];
+  }
+  const targets = dispute.targets.length
+    ? dispute.targets
+    : [personalPage(projectId, login, 'decision-' + id + '.md')];
+  const inspectedTree = await git(dir, ['ls-tree', base, '--', projectId, 'format.md']);
+  const discussions = trustedTeamCase ? await dreamDiscussions(host) : [];
+  const revisionRequests = (pr?.reviews ?? [])
+    .filter((r) => r.state === 'CHANGES_REQUESTED')
+    .map((r) => ({ commit: r.commit?.oid, at: r.submittedAt, text: redactExperienceText(r.body ?? '') }));
+  const version = experienceDigest(
+    trustedTeamCase
+      ? ['team-decision-v2', dispute, inspectedTree, feedback, discussions, revisionRequests]
+      : ['decision-note-v2', dispute, inspectedTree, feedback, revisionRequests],
+  );
+  const source = issue.html_url;
+  let expectedHead = head;
+  if (priorVersion !== version) {
+    const f = await investigateConflict(context, {
+      trustedTeamCase,
+      dispute,
+      source,
+      targets,
+      discussions,
+      feedback,
+      revisionRequests,
+    });
+    const status = f.status;
+    if (status !== 'resolved' || !f.edits.length) {
+      await verifyContext();
+      const marker = '<!-- superwiki:conflict ' + id + ' ' + version + ' -->';
+      const curator = (await host.login()).toLowerCase();
+      if (
+        !(await host.comments(issue.number)).some(
+          (c) => c.user.login.toLowerCase() === curator && c.body.includes(marker),
+        )
+      )
+        await host.comment(
+          issue.number,
+          (f.investigation + '\n\n' + (f.question || dispute.question)).trim() + '\n\n' + marker,
+        );
+      await verifyContext();
+      if (pr?.state === 'OPEN' && !pr.isDraft)
+        await github(repo, ['pr', 'ready', String(pr.number), '--undo']);
+      if (status === 'resolved') {
+        if (pr?.state === 'OPEN') await github(repo, ['pr', 'close', String(pr.number)]);
+        await github(repo, ['issue', 'close', String(issue.number), '--reason', 'completed']);
+      }
+      if (status !== 'resolved') await routeDecision(status !== 'defer');
+      await clearReceipt();
+      return { id, url: issue.html_url, status: status === 'resolved' ? 'CLOSED' : status };
+    }
+    const commit = await prepareDecision(
+      context,
+      { dispute, feedback, trustedTeamCase, targets, source, version },
+      f,
+    );
+    await verifyContext();
+    // Record the expected post-push review before the remote write. A new owner or
+    // review supersedes this handoff, even if the commit itself is unchanged.
+    if (pr) await storeJson(receipt, { review: reviewVersion({ ...pr, headRefOid: commit }) });
+    await git(dir, [
+      'push',
+      '--force-with-lease=' + ref + ':' + head,
+      '--',
+      meta.clone_url,
+      commit + ':' + ref,
+    ]);
+    expectedHead = commit;
+  }
+  await verifyContext(true, pr && { ...pr, headRefOid: expectedHead });
+  if (!pr && (await git(dir, ['ls-remote', '--refs', meta.clone_url, ref])).split('\t')[0] !== expectedHead)
+    throw Error('裁决分支已变化，请重新核对。');
+  const pending = await readJson<{ review: string }>(receipt);
+  const revised = !!pr && pending?.review === reviewVersion({ ...pr, headRefOid: expectedHead });
+  const url = await publishDecision(context, entry, branch, pr, revised, dispute.question);
+  await clearReceipt();
+  await routeDecision(false);
+  return { id, url, status: 'resolved' };
 }
 
-export async function reviewExperienceConflicts(repo: string, opts: Options) {
+export async function reviewExperienceConflicts(repo: string, opts: Options, decide = investigate) {
   const { projectId } = opts;
-  const paths = await ensureState(repo, opts),
-    dir = join(paths.root, 'conflict-git');
+  const paths = await ensureState(repo, opts);
   return locked(join(paths.root, 'conflicts.lock'), async () => {
-    const meta = await makeHost(repo, projectId).meta();
-    const results = await reconcileConflicts(
-      repo,
-      projectId,
-      dir,
-      await checkout(dir, meta, projectId),
-      meta,
-    );
+    const host = makeHost(repo, projectId);
+    const entries = await host.openConflicts();
+    const results: { id: string; url: string; status: string; error?: string }[] = [];
+    if (entries.length) {
+      const meta = await host.meta();
+      const dir = join(paths.root, 'conflict-git');
+      const base = await checkout(dir, meta, projectId);
+      const context = { repo, projectId, root: paths.root, dir, base, meta, host, decide };
+      for (const entry of entries) {
+        try {
+          const result = await reconcileConflict(context, entry);
+          if (result) results.push(result);
+        } catch (error) {
+          results.push({
+            id: entry.dispute.id,
+            url: entry.issue.html_url,
+            status: 'failed',
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
     await storeJson(join(paths.root, 'experience-conflicts.json'), {
       repo,
       open: results.some((r) => !['MERGED', 'CLOSED'].includes(r.status)),
+      results,
     });
     return results;
   });
+}
+
+async function investigateConflict(
+  { dir, base, projectId, decide }: Context,
+  {
+    trustedTeamCase,
+    dispute,
+    source,
+    targets,
+    discussions,
+    feedback,
+    revisionRequests,
+  }: {
+    trustedTeamCase: boolean;
+    dispute: ExperienceConflict;
+    source: string;
+    targets: string[];
+    discussions: Awaited<ReturnType<typeof dreamDiscussions>>;
+    feedback: Opinion[];
+    revisionRequests: { commit?: string; at?: string; text: string }[];
+  },
+) {
+  const wiki = await wikiAt(dir, base, projectId, dispute.question + ' ' + targets.join(' '));
+  const targetText: Record<string, string> = {};
+  for (const t of targets)
+    targetText[t] = (await git(dir, ['ls-tree', base, '--', t])) ? await at(dir, base, t) : '';
+  const history = (
+    await git(dir, ['ls-tree', '-rz', '--name-only', base, '--', projectId + '/curator/decisions'])
+  )
+    .split('\0')
+    .filter(Boolean);
+  const earlier = [];
+  for (const h of history.slice(-40))
+    earlier.push({ path: h, body: redactExperienceText(await at(dir, base, h)).slice(0, 12000) });
+  const f = await decide({
+    trustedTeamCase,
+    dispute,
+    source,
+    targets: targetText,
+    teamWiki: {
+      omitted: wiki.omitted,
+      pages: Object.fromEntries(
+        Object.entries(wiki.pages).map(([path, body]) => [path, redactExperienceText(body)]),
+      ),
+    },
+    earlierDecisions: earlier,
+    discussions,
+    humanOpinions: feedback,
+    revisionRequests,
+  });
+  if (
+    !['ask', 'resolved', 'clarify', 'defer'].includes(f.status) ||
+    !f.investigation?.trim() ||
+    !Array.isArray(f.edits) ||
+    (f.status !== 'resolved' && f.edits.length)
+  )
+    throw Error('Curator 冲突裁决格式无效。');
+  for (const text of [f.investigation, f.question, ...f.edits.map((e) => e.body)])
+    if (typeof text !== 'string' || text !== redactExperienceText(text))
+      throw Error('裁决正文含不宜分享的内容。');
+  return f;
+}
+
+async function prepareDecision(
+  { dir, base, projectId, repo, host }: Context,
+  {
+    dispute,
+    feedback,
+    trustedTeamCase,
+    targets,
+    source,
+    version,
+  }: {
+    dispute: ExperienceConflict;
+    feedback: Opinion[];
+    trustedTeamCase: boolean;
+    targets: string[];
+    source: string;
+    version: string;
+  },
+  f: Finding,
+) {
+  const { id, login } = dispute;
+  const edits: TreeEdit[] = [];
+  for (const edit of f.edits) {
+    if (
+      !targets.includes(edit.path) ||
+      (!trustedTeamCase && personalPage(projectId, login, posix.basename(edit.path)) !== edit.path) ||
+      !edit.body?.trim()
+    )
+      throw Error('裁决超出成员经验范围。');
+    edits.push({
+      path: edit.path,
+      mode: '100644',
+      body: edit.body.trimEnd() + '\n\n[裁决依据](' + feedback.at(-1)!.url + ')\n',
+    });
+  }
+  // Build against the current default branch, retaining the original case and every unrelated page.
+  let tree: string;
+  if (trustedTeamCase) {
+    const official = await linkDecisionPages(
+      dir,
+      base,
+      await writeGitTree(dir, base, edits),
+      projectId,
+      f.edits.map((e) => e.path),
+    );
+    await validateDreamTree(
+      dir,
+      base,
+      official,
+      repo,
+      projectId,
+      new Set([...feedback.map((h) => h.url), source]),
+      new Set(),
+      new Set(f.edits.map((e) => e.path)),
+    );
+    tree = official;
+  } else tree = await writeGitTree(dir, base, edits);
+  return commitGitTree(dir, {
+    tree,
+    parent: base,
+    title: 'SuperWiki conflict ' + id + ' ' + version + ' resolved',
+    login: await host.login(),
+  });
+}
+
+async function publishDecision(
+  { repo, projectId, meta }: Context,
+  { issue }: ConflictEntry,
+  branch: string,
+  pr: DecisionPR | undefined,
+  revised: boolean,
+  question: string,
+) {
+  const source = issue.html_url;
+  let url = pr?.url;
+  if (!url) {
+    await ensureHumanLabel(repo);
+    url = await github(repo, [
+      'pr',
+      'create',
+      '--base',
+      meta.default_branch,
+      '--head',
+      branch,
+      '--label',
+      'project:' + projectId,
+      '--label',
+      'needs-human',
+      '--title',
+      ('裁决：' + question).slice(0, 230),
+      '--body',
+      '根据[项目裁决](' + source + ')修订正文，请审核实际差异。\n\nCloses #' + issue.number,
+    ]);
+  } else if (pr?.state === 'CLOSED') {
+    await github(repo, ['pr', 'reopen', String(pr.number)]);
+  } else if (pr?.isDraft) {
+    await github(repo, ['pr', 'ready', String(pr.number)]);
+  }
+  const prNumber = pr?.number ?? Number(url.match(/\/pull\/(\d+)$/)?.[1]);
+  const review = await readWork(repo, prNumber);
+  if (!review.pull_request || !projectIssue(review, projectId)) throw Error('无法确认裁决 PR 归属。');
+  if (review.state !== 'open') throw Error('裁决 PR 已关闭，请重新核对。');
+  if (
+    pr &&
+    (workRoute(review).human !== workRoute(pr).human ||
+      workRoute(review).owners.join() !== workRoute(pr).owners.join())
+  )
+    throw Error('审阅人已变化，请重新核对。');
+  if (
+    (pr && (pr.state === 'CLOSED' || revised)) ||
+    (!hasLabel(review, 'needs-human') && !review.assignees?.length)
+  )
+    await handoffWork(repo, review, { human: true, owners: [] });
+  return url;
 }

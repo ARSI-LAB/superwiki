@@ -11,35 +11,30 @@ export async function dreamingInstructions() {
   return readFile(join(assetsRoot(), 'curator', 'superwiki-dreaming', 'SKILL.md'), 'utf8');
 }
 
-export async function dreamDiscussions(
-  host: Pick<Host, 'teamIssues' | 'comments' | 'login'>,
+export async function pendingDecisionTargets(
+  host: Pick<Host, 'openConflicts' | 'comments' | 'login'>,
   repo: string,
   project: string,
-  held = new Set<string>(),
 ) {
+  const held = new Set<string>();
+  for (const { issue, dispute } of await host.openConflicts()) {
+    if (dispute.scope !== 'team' || !dispute.id.startsWith('tc-') || dispute.login !== 'team') continue;
+    const actor = issue.user.login.toLowerCase();
+    if (actor !== (await host.login()).toLowerCase() && !(await maintainsWiki(repo, actor))) continue;
+    for (const path of dispute.targets) if (formalPath(project, path)) held.add(path);
+    for (const comment of await host.comments(issue.number)) {
+      if (comment.user.login.toLowerCase() !== actor) continue;
+      const extra = readConflictBody(project, comment.body);
+      if (extra?.id === dispute.id && extra.login === 'team' && extra.scope === 'team')
+        for (const path of extra.targets) if (formalPath(project, path)) held.add(path);
+    }
+  }
+  return held;
+}
+
+export async function dreamDiscussions(host: Pick<Host, 'teamIssues' | 'comments'>) {
   const discussions = [];
   for (const issue of await host.teamIssues()) {
-    const dispute = readConflictBody(project, issue.body ?? '');
-    if (dispute) {
-      // An unresolved decision is discussed in its Issue. Only the reviewed knowledge enters Dreaming.
-      if (
-        issue.state.toLowerCase() === 'open' &&
-        dispute.id.startsWith('tc-') &&
-        dispute.login === 'team' &&
-        issue.user &&
-        (issue.user.login.toLowerCase() === (await host.login()).toLowerCase() ||
-          (await maintainsWiki(repo, issue.user.login)))
-      ) {
-        for (const path of dispute.targets) if (formalPath(project, path)) held.add(path);
-        for (const comment of await host.comments(issue.number)) {
-          if (comment.user.login.toLowerCase() !== issue.user.login.toLowerCase()) continue;
-          const extra = readConflictBody(project, comment.body);
-          if (extra?.id === dispute.id && extra.login === 'team')
-            for (const path of extra.targets) if (formalPath(project, path)) held.add(path);
-        }
-      }
-      continue;
-    }
     const replies = await host.comments(issue.number);
     discussions.push({
       number: issue.number,

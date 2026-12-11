@@ -16,10 +16,15 @@ import { bindDreamDirectories, dreamRepositories } from './dream-repositories.js
 import { validateDreamTree } from './dream-edits.js';
 
 import { readDreamActions } from './dream-actions.js';
-import { dreamDiscussions, dreamingInstructions, materialDiff, strategyVersion } from './dream-material.js';
+import {
+  pendingDecisionTargets,
+  dreamDiscussions,
+  dreamingInstructions,
+  materialDiff,
+  strategyVersion,
+} from './dream-material.js';
 import { checkNewEntrypoints } from './dream-navigation.js';
 import { runDreamAgent } from './dream-workspace.js';
-import { reconcileConflicts } from './experience-conflicts.js';
 
 export interface DreamReport {
   questions?: string[];
@@ -36,10 +41,9 @@ interface Checkpoint extends DreamReport {
 interface Pending {
   base: string;
   report: Checkpoint;
-  cases?: string[];
   disputes?: ExperienceConflict[];
 }
-type DreamHost = Pick<Host, 'meta' | 'login' | 'teamIssues' | 'comments'>;
+type DreamHost = Pick<Host, 'meta' | 'login' | 'openConflicts' | 'teamIssues' | 'comments'>;
 function publicReport(saved: DreamReport): DreamReport {
   const { commit, discussionVersion, summary, questions, conflicts } = saved;
   return {
@@ -151,7 +155,7 @@ export function dream(
         meta.clone_url,
         commit + ':' + ref,
       ]);
-    async function finish(item: Pending, current: string) {
+    async function finish(item: Pending) {
       if (item.disputes?.length) {
         const login = await host.login();
         item.report.conflicts = [];
@@ -161,36 +165,33 @@ export function dream(
           );
         await storeJson(join(root, 'experience-conflicts.json'), { repo, open: true });
       }
-      if (item.cases?.length) {
-        await storeJson(join(root, 'experience-conflicts.json'), { repo, open: true });
-        const resolved = await reconcileConflicts(
-          repo,
-          projectId,
-          mirror,
-          current,
-          meta,
-          undefined,
-          new Set(item.cases),
-        );
-        item.report.conflicts = resolved.map((r) => r.url);
-      }
       await storeJson(done, item.report);
       await rm(pending, { force: true });
     }
     const interrupted = await readJson<Pending>(pending);
     if (interrupted) {
       if (base === interrupted.base && base !== interrupted.report.commit) {
-        await push(interrupted.report.commit);
-        base = interrupted.report.commit;
+        const held = await pendingDecisionTargets(host, repo, projectId);
+        const changed = await git(mirror, [
+          'diff',
+          '--name-only',
+          '--no-renames',
+          '-z',
+          base,
+          interrupted.report.commit,
+        ]);
+        if (!changed.split('\0').some((path) => held.has(path))) {
+          await push(interrupted.report.commit);
+          base = interrupted.report.commit;
+        }
       }
-      if (await includesCommit(mirror, interrupted.report.commit, base)) await finish(interrupted, base);
+      if (await includesCommit(mirror, interrupted.report.commit, base)) await finish(interrupted);
       else await rm(pending, { force: true });
     }
     const saved = await readJson<Checkpoint>(done);
     const instructions = await dreamingInstructions();
     const strategy = await strategyVersion(mirror, base, projectId, instructions);
-    const pendingTargets = new Set<string>();
-    const discussions = await dreamDiscussions(host, repo, projectId, pendingTargets);
+    const discussions = await dreamDiscussions(host);
     const issues = Object.fromEntries(discussions.map((d) => [d.number, digest(d)]));
     const discussionVersion = digest(issues);
     // Compare both commits with the current prompt so a prompt-only update keeps the incremental base.
@@ -247,11 +248,15 @@ export function dream(
         const staged = await stageWiki(mirror, dir, base, projectId);
         let official = staged;
         const actions = await readDreamActions(dir, projectId, repo, base, links);
-        const held = [...new Set([...pendingTargets, ...actions.cases.flatMap((c) => c.targets)])];
+        const held = await pendingDecisionTargets(host, repo, projectId);
+        for (const dispute of actions.cases) for (const path of dispute.targets) held.add(path);
         const restore = [];
         for (const path of held) {
-          if (!(await git(mirror, ['diff', '--name-only', base, official, '--', path]))) continue;
-          const row = await git(mirror, ['ls-tree', base, '--', path]);
+          if (
+            !(await git(mirror, ['--literal-pathspecs', 'diff', '--name-only', base, official, '--', path]))
+          )
+            continue;
+          const row = await git(mirror, ['--literal-pathspecs', 'ls-tree', base, '--', path]);
           if (row) {
             const [mode, , oid] = row.split('\t')[0]!.split(' ');
             restore.push({ path, mode: mode!, oid: oid! });
@@ -310,7 +315,7 @@ export function dream(
       if (commit !== base) await git(mirror, ['update-ref', 'refs/superwiki/dreaming-prepared', commit]);
       await storeJson(pending, receipt);
       if (commit !== base) await push(commit);
-      await finish(receipt, commit);
+      await finish(receipt);
       return publicReport(report);
     }
     try {

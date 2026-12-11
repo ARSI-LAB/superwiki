@@ -1,11 +1,14 @@
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { git, conflictIssueTitle, shareConflictIssue } from '../../packages/core/dist/index.js';
+import { makeHost } from '../../packages/curator/dist/github.js';
 import { dream } from '../../packages/curator/dist/dreaming.js';
-import { reconcileConflicts } from '../../packages/curator/dist/experience-conflicts.js';
+import { reviewExperienceConflicts } from '../../packages/curator/dist/experience-conflicts.js';
 import { installGh } from './fixtures/install-gh.mjs';
 
 test('争议标题沿用具体问句，缺少问题的栏目名不能投稿', () => {
@@ -77,13 +80,8 @@ for (const team of [false, true]) {
     let issue;
     if (team) {
       const host = {
+        ...makeHost(repo, project),
         meta: async () => ({ default_branch: 'main', clone_url: bare }),
-        login: async () => author,
-        teamIssues: async () => {
-          const i = (await state()).issue;
-          return i ? [i] : [];
-        },
-        comments: async () => (await state()).comments,
       };
       const prefix = 'https://github.com/' + repo + '/blob/' + base + '/';
       const body = [
@@ -110,7 +108,7 @@ for (const team of [false, true]) {
       assert.deepEqual(report.conflicts, [issue.html_url]);
       assert.equal(report.commit, base);
       const pending = await dream(repo, project, rootState, host, true, async (work) => {
-        await writeFile(path.join(work, target), '# 提前覆盖');
+        await writeFile(path.join(work, target), '# 提前覆盖 [依据](' + prefix + 'format.md#L1)');
         return '检查待裁决页面';
       });
       assert.equal(pending.commit, base);
@@ -123,27 +121,29 @@ for (const team of [false, true]) {
     assert.ok(issue.labels.some((l) => l.name === 'needs-human'));
     assert.deepEqual(issue.assignees, team ? [] : [{ login: author }]);
     assert.ok(issue.body.includes('## 双方观察'));
-    async function run(decision = 'resolved') {
-      return reconcileConflicts(
-        repo,
-        project,
-        dir,
-        base,
-        { default_branch: 'main', clone_url: bare },
-        async (ctx) => {
-          assert.deepEqual(
-            ctx.humanOpinions.map((c) => c.text),
-            ctx.humanOpinions.length === 2 ? ['保留前导零', '确认修订后重开'] : ['保留前导零'],
-          );
-          assert.equal(ctx.source, issue.html_url);
-          return {
-            status: decision,
-            investigation: '已确认文本比较。',
-            question: '',
-            edits: decision === 'resolved' ? [{ path: target, body: '# 标识符\n\n默认按文本比较。' }] : [],
-          };
-        },
-      );
+    async function run(decision = 'resolved', duringInvestigation) {
+      const results = await scan(decision, duringInvestigation);
+      if (results[0]?.error) throw Error(results[0].error);
+      return results;
+    }
+    async function scan(decision = 'resolved', duringInvestigation) {
+      return reviewExperienceConflicts(repo, { projectId: project, stateDir: root }, async (ctx) => {
+        assert.deepEqual(
+          ctx.humanOpinions.map((c) => c.text),
+          ctx.humanOpinions.length === 2 ? ['保留前导零', '确认修订后重开'] : ['保留前导零'],
+        );
+        assert.equal(ctx.source, issue.html_url);
+        await duringInvestigation?.();
+        return {
+          status: decision,
+          investigation: '已确认文本比较。',
+          question: '',
+          edits:
+            decision === 'resolved' && !duringInvestigation
+              ? [{ path: target, body: '# 标识符\n\n默认按文本比较。' }]
+              : [],
+        };
+      });
     }
     const addComment = async (login, body) => {
       const s = await state();
@@ -156,9 +156,49 @@ for (const team of [false, true]) {
       await save(s);
     };
     await addComment('stranger', '选数值');
-    assert.equal((await run())[0].status, 'ask');
+    await save({ ...(await state()), brokenFirst: true });
+    const batch = await scan();
+    assert.equal(batch[0].status, 'failed');
+    assert.match(batch[0].error, /模拟单项读取失败/);
+    assert.equal(batch[1].status, 'ask');
+    const report = JSON.parse(
+      await readFile(path.join(root, repo, project, 'experience-conflicts.json'), 'utf8'),
+    );
+    assert.equal(report.open, true);
+    assert.deepEqual(report.results, batch);
+    if (!team) {
+      await mkdir(path.join(dir, '.superwiki'), { recursive: true });
+      await writeFile(
+        path.join(dir, '.superwiki/config.json'),
+        JSON.stringify({ repo, projectId: project, memberLogin: author }),
+      );
+      const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
+      const proc = spawnSync(process.execPath, [cli, 'curator', 'conflicts', '--json'], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, SUPERWIKI_CURATOR_HOME: root },
+      });
+      assert.equal(proc.status, 1, proc.stderr);
+      assert.deepEqual(
+        JSON.parse(proc.stdout).conflicts.map((c) => c.status),
+        ['failed', 'ask'],
+      );
+    }
+    await save({ ...(await state()), brokenFirst: false });
     assert.equal((await state()).pr, undefined);
     await addComment(team ? 'maintainer' : 'anna', '保留前导零');
+    const beforeClaim = await state();
+    await assert.rejects(
+      run('resolved', async () => {
+        const changed = await state();
+        changed.issue.assignees = [{ login: 'other' }];
+        await save(changed);
+      }),
+      /分派已变化/,
+    );
+    assert.equal((await state()).issue.state, 'open');
+    assert.deepEqual((await state()).comments, beforeClaim.comments);
+    await save(beforeClaim);
     if (!team) {
       assert.equal((await run('clarify'))[0].status, 'clarify');
       const count = (await state()).comments.length;
@@ -166,7 +206,15 @@ for (const team of [false, true]) {
       assert.equal((await state()).comments.length, count);
       assert.equal((await state()).pr, undefined);
     }
-    const result = (await run())[0];
+    if (!team) {
+      await save({ ...(await state()), failCreate: true });
+      await assert.rejects(run(), /模拟建 PR 中断/);
+      assert.equal((await state()).pr, undefined);
+      await save({ ...(await state()), failCreate: false });
+    }
+    const result = (
+      await run('resolved', team ? undefined : () => assert.fail('推送后重试应直接恢复创建 PR'))
+    )[0];
     assert.equal(result.status, 'resolved');
     const pr = (await state()).pr;
     assert.equal(pr.isDraft, false);
@@ -186,9 +234,35 @@ for (const team of [false, true]) {
       { state: 'CHANGES_REQUESTED', body: '请注明核实范围。', submittedAt: new Date().toISOString() },
     ];
     await save(requested);
-    assert.equal((await run())[0].status, 'resolved');
-    assert.deepEqual((await state()).pr.assignees, []);
+    await assert.rejects(
+      run('resolved', async () => {
+        const changed = await state();
+        changed.pr.reviews.push({ state: 'COMMENTED', body: '稍等' });
+        await save(changed);
+      }),
+      /审阅或分派已变化/,
+    );
+    assert.equal((await state()).pr.isDraft, false);
+    assert.equal((await state()).issue.state, 'open');
+    await save({ ...requested, lagHead: requested.pr.headRefOid });
+    await assert.rejects(run(), /审阅或分派/);
+    assert.notEqual((await state()).pr.headRefOid, requested.pr.headRefOid);
+    if (team) {
+      const takeover = await state();
+      takeover.pr.assignees = [{ login: 'replacement' }];
+      await save(takeover);
+    }
+    assert.equal(
+      (await run('resolved', () => assert.fail('已推送的版本不应重新调查')))[0].status,
+      'resolved',
+    );
+    assert.deepEqual((await state()).pr.assignees, team ? [{ login: 'replacement' }] : []);
     assert.equal((await run())[0].url, result.url);
+    const claimed = await state();
+    claimed.pr.assignees = [{ login: 'new-reviewer' }];
+    await save(claimed);
+    await run();
+    assert.deepEqual((await state()).pr.assignees, claimed.pr.assignees);
     const closed = await state();
     closed.pr.state = 'CLOSED';
     closed.pr.closedAt = new Date().toISOString();

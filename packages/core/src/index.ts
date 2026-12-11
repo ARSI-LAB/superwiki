@@ -10,7 +10,7 @@ export { projectSkillStatus, installProjectSkill } from './member-skill.js';
 export { SuperWikiError } from './errors.js';
 export { ensureHumanLabel, hasLabel } from './github-items.js';
 export { agentIssues } from './agent-issues.js';
-export { issueTimeline, assignmentReplies, type IssueTimelineEvent } from './issue-replies.js';
+export { issueTimeline, assignmentReplies } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 export { readGitBlobs } from './git-blobs.js';
 export { commitGitTree, writeGitTree, type TreeEdit } from './git-tree.js';
@@ -55,7 +55,6 @@ export {
   preview,
   previewForPublish,
 } from './drafts.js';
-export { readProjectMemory } from './codex-memory.js';
 export {
   experienceDigest,
   personalPage,
@@ -94,7 +93,6 @@ export { gitRemoteId, knownProjectLocations, projectRemote } from './project-loc
 export {
   CodeRepositories,
   boundRepositoryDirectories,
-  experienceOrigins,
   experienceRemotes,
   githubCodeName,
   repositoryDirectories,

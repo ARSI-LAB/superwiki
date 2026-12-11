@@ -67,7 +67,7 @@ interface Progress {
     experiences: Pick<Candidate, 'slug' | 'markdown'>[];
   };
 }
-export interface Collection {
+interface Collection {
   sessionId: string;
   threadId: string;
   status: 'created' | 'updated' | 'empty' | 'unchanged' | 'skipped';
@@ -264,28 +264,6 @@ async function discoverSessions(projectDir: string, threshold: number, signal?: 
   return { projects, latest };
 }
 
-export async function listProjectSessions(projectDir: string) {
-  const { latest } = await discoverSessions(projectDir, 0);
-  return [...latest.values()]
-    .sort((a, b) => b.mtime - a.mtime)
-    .map(({ meta, mtime }) => ({
-      id: meta.threadId,
-      branch: meta.branch,
-      updated: new Date(mtime).toISOString(),
-    }));
-}
-
-export async function collectSelectedSessions(projectDir: string, ids: string[]) {
-  if (!Array.isArray(ids) || !ids.length) throw Error('请选择会话。');
-  const { projects, latest } = await discoverSessions(projectDir, 0);
-  const files = [...new Set(ids)].map((id) => {
-    const file = latest.get(id);
-    if (!file) throw Error('所选会话已不属于当前项目，请刷新列表。');
-    return file;
-  });
-  return collectFiles(projects, files);
-}
-
 export async function collectRecentSessions(projectDir: string, since: string, signal?: AbortSignal) {
   const { projects, latest } = await discoverSessions(projectDir, Date.parse(since), signal);
   return collectFiles(projects, latest.values(), signal);
@@ -298,7 +276,7 @@ async function collectFiles(projects: SessionProjects, files: Iterable<SessionFi
   for (const file of files) {
     try {
       const ready = await prepare(await projects.get(file.meta), file, signal);
-      // Keep selection order even when several code projects are consolidated in separate batches.
+      // Keep discovery order even when several code projects are consolidated in separate batches.
       results.set(ready.result.threadId, ready.result);
       const batch = batches.get(ready.scope) ?? [];
       batch.push(ready);

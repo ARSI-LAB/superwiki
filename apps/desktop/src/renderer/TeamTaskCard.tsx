@@ -7,7 +7,7 @@ import { useWorkbench } from './workbench';
 import type { SaveSetting } from './useSettingsSave';
 
 type Status = Awaited<ReturnType<typeof api.status>>;
-type Schedule = Status['schedules']['submission'];
+type Change = Parameters<typeof api.configureCurator>[1];
 
 export function TeamTaskCard({
   kind,
@@ -46,7 +46,7 @@ export function TeamTaskCard({
   const review = kind === 'submission';
   const skill = kind === 'reviewSkill';
 
-  const schedule = status.schedules[kind];
+  const schedule = config.tasks[kind].schedule;
   const [selectedMode, selectMode] = useOptimistic(schedule.mode);
   const [viaFork, selectViaFork] = useOptimistic(config.reviewSkillViaFork ?? false);
   const history = status.history?.[kind];
@@ -64,14 +64,9 @@ export function TeamTaskCard({
         setRequesting(false);
       }
     });
-  const save = (patch: Partial<Schedule>, options: { reviewSkillViaFork?: boolean } = {}) =>
+  const save = (change: Change) =>
     saveSetting(async () => {
-      const current = await api.status(repo);
-      await api.configureCurator(repo, {
-        mode: current.config.mode,
-        ...options,
-        schedules: { [kind]: { ...current.schedules[kind], ...patch } },
-      });
+      await api.configureCurator(repo, change);
       update(await api.status(repo));
     });
   return (
@@ -101,21 +96,18 @@ export function TeamTaskCard({
     >
       <ScheduleFields
         mode={selectedMode}
-        time={schedule.time}
-        minutes={
-          schedule.intervalMinutes ??
-          (status.intervals[kind] === undefined ? '' : status.intervals[kind] / 60000)
-        }
+        time={schedule.mode === 'daily' ? schedule.time : ''}
+        minutes={schedule.mode === 'poll' ? schedule.intervalMinutes : ''}
         disabled={locked}
         changeMode={(next) => {
-          const saved = save({ mode: next });
+          const saved = save({ kind, mode: next });
           startTransition(async () => {
             selectMode(next);
             await saved;
           });
         }}
-        changeTime={(time) => save({ time })}
-        changeMinutes={(value) => save({ intervalMinutes: Number(value) })}
+        changeTime={(time) => save({ kind, schedule: { mode: 'daily', time } })}
+        changeMinutes={(value) => save({ kind, schedule: { mode: 'poll', intervalMinutes: Number(value) } })}
         runOnce={scan}
         runDisabled={busy || stopping || Boolean(status.scanningOnce)}
         runPending={requesting}
@@ -131,7 +123,7 @@ export function TeamTaskCard({
           ]}
           change={(choice) => {
             const reviewSkillViaFork = choice === 'fork';
-            const saved = save({}, { reviewSkillViaFork });
+            const saved = save({ kind: 'reviewSkill', reviewSkillViaFork });
             startTransition(async () => {
               selectViaFork(reviewSkillViaFork);
               await saved;

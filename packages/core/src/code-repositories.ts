@@ -161,17 +161,13 @@ export class CodeRepositories {
 
 // Read the Collector's explicit source field.
 // Other GitHub links in the narrative may be dependencies or unrelated examples.
-export function experienceOrigins(body: string) {
-  const origins: { remote: string; line: string }[] = [];
+export function experienceRemotes(body: string) {
+  const remotes = new Set<string>();
   for (const line of proseLines(body)) {
     const match = /^(?:[-*+]\s+)?代码仓库：\[[^\]\n]+\]\(https:\/\/github\.com\/([^/)\s]+\/[^/)\s]+)\)/.exec(
       line,
     );
-    if (match && slug.test(match[1]!))
-      origins.push({ remote: 'github.com/' + match[1]!.toLowerCase(), line });
+    if (match && slug.test(match[1]!)) remotes.add('github.com/' + match[1]!.toLowerCase());
   }
-  return origins;
-}
-export function experienceRemotes(body: string) {
-  return [...new Set(experienceOrigins(body).map((item) => item.remote))];
+  return [...remotes];
 }

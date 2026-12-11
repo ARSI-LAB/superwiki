@@ -26,7 +26,7 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
     );
   assert.equal((await call('status')).enabled, false);
   await fixture.git('remote', 'add', 'origin', 'git@github.com:alice/code.git');
-  const { page } = await fixture.openProfile(fixture.data);
+  const { app, page } = await fixture.openProfile(fixture.data);
   await page
     .getByRole('navigation', { name: '团队维护' })
     .getByRole('button', { name: '团队自动化', exact: true })
@@ -39,6 +39,19 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
   assert.equal(await card.getByLabel('本机时间').inputValue(), '18:00');
   assert.equal(await card.getByRole('radio', { name: '主仓分支' }).isChecked(), true);
   assert.equal(await card.getByRole('button', { name: '保存检视设置' }).count(), 0);
+  for (const size of [
+    [760, 520],
+    [1150, 800],
+  ]) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), size);
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme });
+      const time = card.getByLabel('本机时间');
+      await time.focus();
+      assert.ok(await time.evaluate((el) => el.matches(':focus')));
+      assert.ok(await card.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    }
+  }
   await card.getByRole('radio', { name: '我的 fork' }).check();
   await card.getByRole('radio', { name: '按间隔' }).check();
   const minutes = card.getByLabel('间隔（分钟）', { exact: false });
@@ -46,13 +59,13 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
   await minutes.press('Enter');
   await card.getByRole('alert').getByText('请输入 1 到 10080 的整数分钟。').waitFor();
   await settingsSaved();
-  assert.equal((await config()).config.schedules.reviewSkill.intervalMinutes, 1440);
+  assert.equal((await config()).config.tasks.reviewSkill.schedule.intervalMinutes, 1440);
   await minutes.fill('120');
   await minutes.press('Enter');
   await settingsSaved();
   const cfg = await config();
-  assert.deepEqual(cfg.config.schedules.reviewSkill, { mode: 'poll', time: '18:00', intervalMinutes: 120 });
-  assert.equal(cfg.config.schedules.submission, undefined);
+  assert.deepEqual(cfg.config.tasks.reviewSkill.schedule, { mode: 'poll', intervalMinutes: 120 });
+  assert.deepEqual(cfg.config.tasks.submission.schedule, { mode: 'poll', intervalMinutes: 3 });
   assert.equal(cfg.config.reviewSkillViaFork, true);
   assert.equal(Object.hasOwn(JSON.parse(await readFile(settingsFile, 'utf8')), 'reviewEntries'), false);
   const toggle = card.getByRole('switch');

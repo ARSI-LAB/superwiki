@@ -335,7 +335,7 @@ const call=${callAgentTool};
     const article = preview.getByRole('article', { name: '草稿预览' });
     await article.getByRole('heading', { name: '预览缓存刷新' }).waitFor();
     assert.match(await article.innerText(), /确认显示了新构建/);
-    assert.deepEqual(await page.evaluate(() => window.superwiki.drafts()), []);
+    assert.deepEqual(await page.evaluate(async () => (await window.superwiki.draftListing()).drafts), []);
     assert.deepEqual((await github()).pulls, {});
     await preview.getByRole('button', { name: '确认提交 PR' }).click();
     assert.equal(

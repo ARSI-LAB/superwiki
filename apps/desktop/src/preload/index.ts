@@ -64,7 +64,6 @@ const api: DesktopApi = {
   importDraft: request('importDraft'),
   openArticleLink: request('openArticleLink'),
   draftListing: request('draftListing'),
-  drafts: request('drafts'),
   createExampleDraft: request('createExampleDraft'),
   publishAgentEdit: request('publishAgentEdit'),
   draft: request('draft'),

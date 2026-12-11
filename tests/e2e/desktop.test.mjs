@@ -33,7 +33,6 @@ test(
       }
     });
     const { temp, git, repo, env, data, project, openProfile, openApps } = await desktopFixture(t);
-    delete env.SUPERWIKI_CURATOR_INTERVAL_MS;
     const { app, page } = await openProfile(data);
     await app.evaluate(({ Menu }) => {
       const build = Menu.buildFromTemplate;
@@ -184,7 +183,7 @@ test(
     await button('项目设置').click();
     await ready();
     const desktopInstructions = await onboarding.inputValue();
-    assert.ok(desktopInstructions.includes('https://github.com/FangchengDou/superwiki#安装'));
+    assert.ok(desktopInstructions.includes('https://github.com/ARSI-LAB/superwiki#安装'));
     assert.ok(desktopInstructions.includes('选择本地项目仓库'));
     const cliPrompt = await page.evaluate(() => window.superwiki.memberPrompt());
     assert.ok(desktopInstructions.includes(cliPrompt));
@@ -943,8 +942,8 @@ test(
     assert.ok(status.pid);
     curatorPid = status.pid;
     assert.equal(status.activeMode, 'mixed');
-    assert.equal(status.config.schedules.submission.intervalMinutes, 5);
-    assert.equal(status.config.schedules.bounty.time, '23:57');
+    assert.equal(status.config.tasks.submission.schedule.intervalMinutes, 5);
+    assert.equal(status.config.tasks.bounty.schedule.time, '23:57');
     await reviewTime.waitFor();
 
     const draft = path.join(

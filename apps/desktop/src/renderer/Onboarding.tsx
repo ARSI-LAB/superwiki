@@ -1,6 +1,12 @@
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { WikiPicker } from './WikiPicker';
-import type { DesktopApi } from '../shared';
+import {
+  useCatalog,
+  useDirectory,
+  connectionState,
+  type Directory,
+  type StepState,
+} from './useProjectConnection';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { DesktopUpdater } from './DesktopUpdater';
@@ -11,7 +17,6 @@ import { Button, Modal, TriggerModes } from './ui';
 import { useWorkbench } from './workbench';
 import './onboarding.css';
 
-type Directory = Awaited<ReturnType<DesktopApi['inspectDirectory']>>;
 interface AccessState {
   dir?: string;
   preparedRepo?: string;
@@ -20,8 +25,6 @@ interface AccessState {
   recover?: boolean;
   returnTo?: string;
 }
-
-type StepState = '可选' | '待选择' | '待添加' | '待就绪' | '检查中' | '需处理' | '已完成';
 
 function StepStatus({ state, label = state }: { state: StepState; label?: string }) {
   return (
@@ -46,81 +49,17 @@ export function Welcome() {
   const navigate = useNavigate();
   const state: AccessState = useLocation().state ?? {};
   const unavailable = home.unavailableProject;
-  const initialDir = state.dir;
-  const [project, setProject] = useState<Directory>();
-  const [checkingDir, setCheckingDir] = useState(!!initialDir);
-  const [dirError, setDirError] = useState('');
+  const { project, checkingDir, dirError, inspect } = useDirectory(state.dir);
   const [joinError, setJoinError] = useState('');
   const [connecting, setConnecting] = useState(false);
-  useEffect(() => {
-    if (!initialDir) return;
-    let current = true;
-    api
-      .inspectDirectory(initialDir)
-      .then((dir) => {
-        if (current) setProject(dir);
-      })
-      .catch((cause) => {
-        if (current) setDirError(errorText(cause));
-      })
-      .finally(() => {
-        if (current) setCheckingDir(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [initialDir]);
   const [wiki, setWiki] = useState(state.repo ?? unavailable?.repo ?? '');
-  const [projectId, setProjectId] = useState(
+  const { projectId, setProjectId, list, refresh } = useCatalog(
+    wiki,
     state.projectId ?? (state.repo ? '' : unavailable?.projectId) ?? '',
+    project,
   );
-  const [catalog, setCatalog] = useState<
-    Awaited<ReturnType<DesktopApi['inspectWikiRepository']>> & {
-      repo: string;
-      revision: number;
-      error?: string;
-    }
-  >();
   const [adding, setAdding] = useState(false);
   const [choosing, setChoosing] = useState(false);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    let current = true;
-    if (wiki)
-      api
-        .inspectWikiRepository(wiki)
-        .then((result) => {
-          if (!current) return;
-          setCatalog({ repo: wiki, revision, ...result });
-          if (result.initializationReason || result.permissionError) return;
-          const { projects } = result;
-          setProjectId((id) =>
-            projects.some((p) => p.id === id)
-              ? id
-              : project?.repo === wiki && projects.some((p) => p.id === project.projectId)
-                ? project.projectId!
-                : projects.length === 1
-                  ? projects[0]!.id
-                  : '',
-          );
-        })
-        .catch((cause) => {
-          if (current)
-            setCatalog({
-              repo: wiki,
-              revision,
-              projects: [],
-              permissionError: null,
-              error: errorText(cause),
-            });
-        });
-    return () => {
-      current = false;
-    };
-  }, [wiki, revision, project?.repo, project?.projectId]);
-
-  const list = catalog?.repo === wiki && catalog.revision === revision ? catalog : undefined;
-  const selected = list?.projects.find((p) => p.id === projectId);
   const diagnostics = useEnvironmentDiagnostics(true);
   const canJoin =
     !diagnostics.pending &&
@@ -130,61 +69,31 @@ export function Welcome() {
   useEffect(() => {
     if (!diagnostics.pending && !canJoin && envPanel.current) envPanel.current.open = true;
   }, [canJoin, diagnostics.pending]);
-  const conflict = !!(project?.repo && wiki && project.repo.toLowerCase() !== wiki.toLowerCase());
-  const bound = !!(
-    project?.personal &&
-    wiki &&
-    !conflict &&
-    project.projectId === projectId &&
-    (selected || list?.error || list?.permissionError)
-  );
-  const switching = !!(project?.personal && selected && (conflict || selected.id !== project.projectId));
-  const canConnect = !!(project && wiki && (bound || (selected && canJoin)));
   const prepared = !!wiki && wiki === state.preparedRepo;
-  const emptyWiki =
-    !!list && !list.error && !list.permissionError && !list.initializationReason && !list.projects.length;
-  const wikiState: StepState = !wiki
-    ? '待选择'
-    : !list
-      ? '检查中'
-      : list.error || list.permissionError || list.initializationReason
-        ? '需处理'
-        : '已完成';
-  const projectState: StepState =
-    wikiState !== '已完成' ? '待就绪' : emptyWiki ? '待添加' : selected ? '已完成' : '待选择';
-  const directoryState: StepState = checkingDir
-    ? '检查中'
-    : dirError
-      ? '需处理'
-      : project
-        ? '已完成'
-        : '待选择';
-  const connectionProblem = connecting
-    ? ''
-    : dirError
-      ? '请重新选择本地项目仓库'
-      : joinError
-        ? '连接尚未完成'
-        : !bound && list?.permissionError
-          ? '需要知识库的 Write 权限'
-          : !bound && list?.error
-            ? '请检查知识库地址或访问权限'
-            : !bound && selected && project && !diagnostics.pending && !canJoin
-              ? '请检查本机环境'
-              : '';
-  function connectionStatus() {
-    if (connecting) return '正在连接项目…';
-    if (checkingDir) return '正在检查本地项目仓库…';
-    if (bound) return selected ? '此目录已连接到「' + selected.title + '」' : '可以打开此目录已绑定的项目';
-    if (!wiki) return '下一步：选择或创建团队知识库';
-    if (!list) return '正在读取项目…';
-    if (list.initializationReason) return '请先初始化团队知识库';
-    if (!selected) return '请选择要连接的项目';
-    if (!project) return '下一步：选择本地项目仓库';
-    if (diagnostics.pending) return '正在检查本机环境…';
-    if (switching) return '将「' + project.dir + '」切换到「' + selected.title + '」';
-    return '将「' + project.dir + '」连接到「' + selected.title + '」';
-  }
+  const {
+    bound,
+    conflict,
+    canConnect,
+    emptyWiki,
+    wikiState,
+    projectState,
+    directoryState,
+    connectionProblem,
+    status,
+    detail,
+    label,
+  } = connectionState({
+    project,
+    checkingDir,
+    dirError,
+    wiki,
+    projectId,
+    list,
+    pending: diagnostics.pending,
+    canJoin,
+    connecting,
+    joinError,
+  });
   async function open(dir: Directory) {
     if (!dir.repo || !dir.projectId) return;
     await api.openDirectory(dir.dir, dir.repo, dir.projectId);
@@ -194,20 +103,9 @@ export function Welcome() {
     run(async () => {
       const dir = await api.chooseDirectory();
       if (!dir) return;
-      setDirError('');
       setJoinError('');
-      setCheckingDir(true);
-      let next: Directory;
-      try {
-        next = await api.inspectDirectory(dir);
-      } catch (cause) {
-        setProject(undefined);
-        setDirError(errorText(cause));
-        return;
-      } finally {
-        setCheckingDir(false);
-      }
-      setProject(next);
+      const next = await inspect(dir);
+      if (!next) return;
       if (next.repo && (!wiki || next.repo.toLowerCase() === wiki.toLowerCase())) {
         setWiki(next.repo);
         setProjectId((id) => (wiki && id ? id : (next.projectId ?? '')));
@@ -250,13 +148,7 @@ export function Welcome() {
       } catch (cause) {
         setJoinError(errorText(cause));
         // Files may have changed after the user selected the directory.
-        try {
-          const refreshed = await api.inspectDirectory(project.dir);
-          setProject(refreshed);
-        } catch (inspectionError) {
-          setProject(undefined);
-          setDirError(errorText(inspectionError));
-        }
+        await inspect(project.dir);
       } finally {
         setConnecting(false);
       }
@@ -391,7 +283,7 @@ export function Welcome() {
                     aria-label="刷新项目"
                     title="刷新项目"
                     disabled={busy || !list}
-                    onClick={() => setRevision((n) => n + 1)}
+                    onClick={() => refresh()}
                   >
                     <Icon name="refresh" />
                   </button>
@@ -455,21 +347,9 @@ export function Welcome() {
                     <span>{connectionProblem}</span>
                   </strong>
                 ) : (
-                  <strong>{connectionStatus()}</strong>
+                  <strong>{status}</strong>
                 )}
-                <p>
-                  {conflict
-                    ? '连接后会覆盖此目录原有的 ' + project?.repo + ' 绑定。'
-                    : bound
-                      ? '打开此目录已连接的项目。'
-                      : !canJoin && !diagnostics.pending
-                        ? '请在下方查看本机环境，处理提示后重新检查。'
-                        : switching
-                          ? '原项目的个人草稿会保留。你可以随时在项目设置中切换回来。'
-                          : selected && project
-                            ? '同步后即可打开项目首页、知识库和个人工作区。'
-                            : ''}
-                </p>
+                <p>{detail}</p>
               </div>
               <Button
                 kind={canConnect ? 'primary' : 'secondary'}
@@ -478,7 +358,7 @@ export function Welcome() {
                 pendingLabel="正在连接…"
                 action={connect}
               >
-                {bound ? '打开已绑定项目' : switching ? '切换并同步' : '连接并同步'}
+                {label}
               </Button>
             </footer>
           )}
@@ -532,7 +412,7 @@ export function Welcome() {
                   throw Error('此项目已存在，请选择已有项目或更换项目名称。');
                 const added = await api.addWikiProject(wiki, title);
                 setProjectId(added.projectId);
-                setRevision((n) => n + 1);
+                refresh();
                 setAdding(false);
               });
             }}

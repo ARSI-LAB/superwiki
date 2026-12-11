@@ -79,7 +79,6 @@ function register() {
       installDesktopUpdate: desktopUpdates.install,
       diagnostics: environmentDiagnostics,
       draftListing: () => personal.draftListing(current()),
-      drafts: () => personal.listDrafts(current()),
       createExampleDraft: async () => {
         const draft = await personal.saveDraft(
           current(),

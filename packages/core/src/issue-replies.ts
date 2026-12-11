@@ -1,7 +1,7 @@
 import { github } from './adapters.js';
 import { parseCuratorReceipt } from './curator-receipt.js';
 
-export interface IssueTimelineEvent {
+interface IssueTimelineEvent {
   event: string;
   id?: number;
   actor?: { login: string } | null;

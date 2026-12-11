@@ -1,4 +1,5 @@
 import {
+  conflictIssues,
   handoffWork,
   type WorkTarget,
   type PullReviews,
@@ -66,6 +67,7 @@ export interface Host {
   comments(n: number): Promise<Comment[]>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
   openBounties(): Promise<Issue[]>;
+  openConflicts(): ReturnType<typeof conflictIssues>;
   teamIssues(): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
   comment(n: number, body: string): Promise<Comment>;
@@ -147,6 +149,7 @@ export function makeHost(repo: string, projectId: string): Host {
           '/issues?per_page=100&labels=project:' + encodeURIComponent(projectId) + '&state=open',
         )
       ).filter((i) => isProjectQuestion(i, projectId)),
+    openConflicts: () => conflictIssues(repo, projectId, 'open'),
     teamIssues: () => bounties('all'),
     openSubmissions: () => list<Pull>('/pulls?state=open&per_page=100'),
     comment: (n, body) => mutate<Comment>('POST', '/issues/' + n + '/comments', { body }),

@@ -2,10 +2,10 @@ import { resolve } from 'node:path';
 import { requestCommand } from './curator-mailbox.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import { binding, repoSlug } from '@superwiki/core';
-import { kinds, storeTaskSelection, saveConfig, type Config } from './config.js';
+import { kinds, updateConfig, type ScheduleChange } from './config.js';
 import { ensureState, paths, readJson, storeJson, type Task, type Status, type Options } from './state.js';
 import { rememberReviewProject, reviewSkillStatus } from './review-skill.js';
-import { acquire, owner, readOwner, spawnWorker } from './worker-process.js';
+import { acquire, owner, spawnWorker } from './worker-process.js';
 import { curatorStatus } from './curator-status.js';
 
 export async function setCuratorTask(
@@ -22,7 +22,7 @@ export async function setCuratorTask(
       { repo: repoInput, projectId: opts.projectId, projectDir: opts.projectDir },
       'enable',
     );
-  await storeTaskSelection(dir.root, kind, enabled);
+  await updateConfig(dir.config, { kind, enabled });
   if (lock && !lock.configuring && !lock.once) {
     try {
       await requestCommand(dir.root, lock.token, 'refresh');
@@ -32,12 +32,13 @@ export async function setCuratorTask(
   }
   return curatorStatus(repoInput, opts);
 }
-export async function configureCurator(repoInput: string, config: Config, opts: Options) {
+export async function configureCurator(repoInput: string, config: ScheduleChange, opts: Options) {
   const dir = await ensureState(repoSlug(repoInput), opts);
   const lease = await acquire(dir.lock, 'configuring');
   if (!lease) throw Error('请先停止本机自动处理，再更改触发配置');
   try {
-    await saveConfig(dir.config, config);
+    if ('enabled' in config) throw Error('任务设置无效');
+    await updateConfig(dir.config, config);
   } finally {
     await lease.release();
   }
@@ -67,12 +68,9 @@ export async function controlCurator(repoInput: string, command: 'scan' | 'stop'
   }
 }
 
-// A resident lease left by an older version is evidence that the worker was interrupted.
 export async function residentSince(dir: ReturnType<typeof paths>) {
-  const saved = await readJson<string | false>(dir.resident);
-  if (saved !== undefined) return saved;
-  const old = await readOwner(dir.lock);
-  return old && !old.once && !old.configuring && old.startedAt;
+  const resident = await readJson<{ since: string } | false>(dir.resident);
+  return resident && resident.since;
 }
 
 export async function resumeCurator(repo: string, opts: Options, prepare?: () => void | Promise<unknown>) {

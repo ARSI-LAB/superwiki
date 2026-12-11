@@ -8,7 +8,7 @@ import type {
 import type * as core from '@superwiki/core';
 import type {
   configureMember,
-  CuratorConfig,
+  CuratorConfigChange,
   ReviewSkillStatus,
   curatorStatus,
   MemberOptions,
@@ -137,7 +137,6 @@ export interface DesktopApi {
   importDraft(name: string, hash: string): ReturnType<typeof core.importDraft>;
   openArticleLink(url: string): Promise<void>;
   draftListing(): ReturnType<typeof draftListing>;
-  drafts(): ReturnType<typeof core.listDrafts>;
   createExampleDraft(): Promise<string>;
   publishAgentEdit(token: string): Promise<{ url: string }>;
   draft(file: string): ReturnType<typeof core.readDraft>;
@@ -169,7 +168,7 @@ export interface DesktopApi {
   getBounty(number: number): ReturnType<typeof core.getBounty>;
   createBounty(draft: core.TeamQuestion): Promise<string>;
   start(repo: string): ReturnType<typeof curatorStatus>;
-  configureCurator(repo: string, config: CuratorConfig): Promise<void>;
+  configureCurator(repo: string, config: CuratorConfigChange): Promise<void>;
   setCuratorTask(
     repo: string,
     kind: 'submission' | 'bounty' | 'reviewSkill' | 'dreaming',

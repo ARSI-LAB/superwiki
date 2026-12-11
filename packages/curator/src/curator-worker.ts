@@ -1,10 +1,11 @@
+import { planScans, finishSchedule, nextWake } from './schedule.js';
 import { join } from 'node:path';
 import { reviewExperienceConflicts } from './experience-conflicts.js';
 import { listenForCommands } from './curator-mailbox.js';
-import { repoSlug, conflictIssues } from '@superwiki/core';
-import { dailySlot, kinds, taskSelection, readConfig, scheduleFor } from './config.js';
+import { repoSlug } from '@superwiki/core';
+import { kinds, byTask, readConfig } from './config.js';
 import { controlCurator, residentSince } from './curator-control.js';
-import { curatorStatus, pollInterval, scheduleStatus } from './curator-status.js';
+import { curatorStatus, workerStatus, scheduleStatus } from './curator-status.js';
 import { acquire } from './worker-process.js';
 import { ensureState, readJson, storeJson, type Options, type Status, type Task } from './state.js';
 import { makeHost } from './github.js';
@@ -35,26 +36,11 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
   let closeMailbox: (() => Promise<void>) | undefined;
   let mailboxError: Error | undefined;
   try {
-    const config = await readConfig(dir.config);
-    const intervalFor = (kind: Task) => pollInterval(opts, scheduleFor(config, kind));
-    const nextAt = (kind: Task) => {
-      const schedule = scheduleFor(config, kind);
-      if (schedule.mode === 'daily') return Date.parse(dailySlot(schedule.time, new Date(), true));
-      const interval = intervalFor(kind);
-      if (!interval) throw Error('轮询间隔至少为 100 毫秒');
-      return Date.now() + interval;
-    };
-    const next = {
-      submission: nextAt('submission'),
-      bounty: nextAt('bounty'),
-      dreaming: nextAt('dreaming'),
-      reviewSkill: nextAt('reviewSkill'),
-    };
     const manual = new Set<Task>();
-    const status = await curatorStatus(repo, opts);
-    let previous = { submission: false, bounty: false, reviewSkill: false, dreaming: false };
+    const status = await workerStatus(repo, opts);
+    let previous = byTask(() => false);
     const history = (status.history ??= {});
-    const prior = enabledSince ? await readJson<Status>(dir.status) : undefined;
+
     if (opts.once) {
       status.lastManualAt = new Date().toISOString();
       for (const kind of kinds) if (opts.kind ? opts.kind === kind : status.tasks[kind]) manual.add(kind);
@@ -81,52 +67,32 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
           stop();
         },
       );
-      Object.assign(status, scheduleStatus(status.tasks, config, status.intervals, true));
-      await storeJson(dir.resident, status.lastEnabledAt);
+      await storeJson(dir.resident, { since: status.lastEnabledAt });
       delete status.lastError;
-      await storeJson(dir.status, status);
     }
     let firstPass = true;
     let nextConflictCheck = 0;
     do {
       const errors: string[] = [];
       scanRequested = false;
-      const enabled = await taskSelection(dir.root);
+      const config = await readConfig(dir.config);
+      status.config = config;
+      const enabled = byTask((kind) => config.tasks[kind].enabled);
       status.tasks = enabled;
       if (!opts.once) Object.assign(status, scheduleStatus(enabled, config, status.intervals, true));
       const requested = new Set(manual);
       manual.clear();
       const now = Date.now();
-      const starting = (kind: Task) => enabled[kind] && !previous[kind];
-      if (!opts.once) {
-        for (const kind of kinds) {
-          const row = (history[kind] ??= {});
-          if (!enabled[kind]) {
-            delete row.nextScan;
-            delete row.dailyTime;
-          } else if (starting(kind)) {
-            const schedule = scheduleFor(config, kind);
-            const oldTime =
-              row.dailyTime ?? (prior?.schedules?.[kind]?.mode === 'daily' && prior.schedules[kind].time);
-            const saved = firstPass && enabledSince && oldTime === schedule.time && row.nextScan;
-            next[kind] =
-              schedule.mode === 'daily' && saved && Number.isFinite(Date.parse(saved))
-                ? Date.parse(saved)
-                : nextAt(kind);
-            row.dailyTime = schedule.mode === 'daily' ? schedule.time : undefined;
-            row.nextScan = Number.isFinite(next[kind]) ? new Date(next[kind]).toISOString() : undefined;
-          }
-        }
-        if (firstPass || kinds.some(starting)) await storeJson(dir.status, status);
-      }
-      firstPass = false;
-      const tasks = kinds.filter(
-        (kind) =>
-          requested.has(kind) ||
-          (enabled[kind] &&
-            !opts.once &&
-            ((starting(kind) && scheduleFor(config, kind).mode === 'poll') || now >= next[kind])),
+      const { starting, due: tasks } = planScans(
+        status,
+        history,
+        previous,
+        requested,
+        now,
+        opts.once ? 'once' : firstPass && enabledSince ? 'resume' : 'resident',
       );
+      if (!opts.once && (firstPass || starting.size)) await storeJson(dir.status, status);
+      firstPass = false;
       if (!Object.values(enabled).some(Boolean) && !requested.size) {
         if (!opts.once) {
           await storeJson(dir.resident, false);
@@ -148,7 +114,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
               await generateReviewSkill({ repo, projectId: opts.projectId }, opts.stateDir);
             }
           } else {
-            await items.scan(kind, requested.has(kind), starting(kind));
+            await items.scan(kind, requested.has(kind), starting.has(kind));
           }
         } catch (error) {
           failed.add(kind);
@@ -167,12 +133,12 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       ) {
         nextConflictCheck = Date.now() + 60_000;
         try {
-          if (
-            pendingConflicts ||
-            tasks.includes('dreaming') ||
-            (await conflictIssues(repo, opts.projectId, 'open')).length
-          )
-            await reviewExperienceConflicts(repo, opts);
+          const results = await reviewExperienceConflicts(repo, opts);
+          for (const result of results)
+            if (result.status === 'failed') {
+              failed.add('submission');
+              errors.push(result.url + ' ' + result.error);
+            }
         } catch (error) {
           failed.add('submission');
           errors.push((error as Error).message);
@@ -185,19 +151,19 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       for (const kind of tasks) {
         if (stopped && items.pending) continue;
         if (!failed.has(kind)) history[kind]!.lastScan = status.lastPollAt = new Date().toISOString();
-        if (!requested.has(kind) || next[kind] <= now) {
-          next[kind] =
-            failed.has(kind) && scheduleFor(config, kind).mode === 'daily'
-              ? Date.now() + 60_000
-              : nextAt(kind);
+        if (!opts.once && enabled[kind]) {
+          const row = history[kind]!;
+          row.nextScan = finishSchedule(
+            config.tasks[kind].schedule,
+            status.intervals[kind],
+            row.nextScan!,
+            now,
+            Date.now(),
+            requested.has(kind),
+            failed.has(kind),
+          );
         }
       }
-      if (!opts.once)
-        for (const kind of kinds) {
-          const row = (history[kind] ??= {});
-          row.nextScan =
-            enabled[kind] && Number.isFinite(next[kind]) ? new Date(next[kind]).toISOString() : undefined;
-        }
       previous = enabled;
 
       if (errors.length) {
@@ -210,7 +176,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         await new Promise<void>((resolve) => {
           const deadline = Math.min(
             pendingConflicts ? nextConflictCheck : Infinity,
-            ...kinds.filter((kind) => enabled[kind]).map((kind) => next[kind]),
+            nextWake(enabled, history),
           );
           const timer = Number.isFinite(deadline)
             ? setTimeout(resolve, Math.min(60_000, Math.max(5, deadline - Date.now())))
@@ -224,7 +190,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
     } while (!stopped);
     if (mailboxError) throw mailboxError;
   } catch (error) {
-    const status = await curatorStatus(repo, opts);
+    const status = await workerStatus(repo, opts);
     status.lastError = (error as Error).message;
     await storeJson(dir.status, status);
     throw error;

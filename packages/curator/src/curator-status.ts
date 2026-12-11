@@ -1,17 +1,13 @@
 import { stopRequested } from './curator-mailbox.js';
 import { repoSlug } from '@superwiki/core';
-import { kinds, taskSelection, readConfig, scheduleFor, type Config } from './config.js';
+import { kinds, byTask, readConfig, type Config, type Schedule } from './config.js';
 import { readDreamReport } from './dreaming.js';
 import { owner } from './worker-process.js';
 import { paths, readJson, type Options, type Status } from './state.js';
 
-export function pollInterval(opts: Options, config: Pick<Config, 'intervalMinutes'>) {
-  const interval = Number(
-    opts.pollIntervalMs ??
-      (config.intervalMinutes === undefined
-        ? (process.env.SUPERWIKI_CURATOR_INTERVAL_MS ?? 3 * 60_000)
-        : config.intervalMinutes * 60_000),
-  );
+function pollInterval(opts: Options, schedule: Schedule) {
+  if (schedule.mode === 'daily') return undefined;
+  const interval = Number(opts.pollIntervalMs ?? schedule.intervalMinutes * 60_000);
   return Number.isSafeInteger(interval) && interval >= 100 ? interval : undefined;
 }
 export function scheduleStatus(
@@ -23,8 +19,8 @@ export function scheduleStatus(
   const selected = kinds.filter((kind) => tasks[kind]);
   const first = selected[0];
   if (!first) return { activeMode: undefined, pollIntervalMs: undefined };
-  const mode = scheduleFor(config, first).mode;
-  const commonMode = selected.every((kind) => scheduleFor(config, kind).mode === mode)
+  const mode = config.tasks[first].schedule.mode;
+  const commonMode = selected.every((kind) => config.tasks[kind].schedule.mode === mode)
     ? mode
     : ('mixed' as const);
   return {
@@ -36,6 +32,26 @@ export function scheduleStatus(
   };
 }
 export async function curatorStatus(repoInput: string, opts: Options): Promise<Status> {
+  const status = await workerStatus(repoInput, opts);
+  for (const kind of kinds) {
+    const row = status.history?.[kind];
+    if (!row) continue;
+    const { schedule, enabled } = status.config.tasks[kind];
+    if (
+      !status.running ||
+      !status.activeMode ||
+      status.stopping ||
+      !enabled ||
+      row.dailyTime !== (schedule.mode === 'daily' ? schedule.time : undefined)
+    )
+      delete row.nextScan;
+    delete row.dailyTime;
+  }
+  return status;
+}
+
+// Manual runs must preserve resident deadlines even when the worker is offline.
+export async function workerStatus(repoInput: string, opts: Options): Promise<Status> {
   const repo = repoSlug(repoInput);
   const dir = paths(repo, opts);
   const [lock, snapshot, config] = await Promise.all([
@@ -49,17 +65,10 @@ export async function curatorStatus(repoInput: string, opts: Options): Promise<S
     !lock.once &&
     snapshot?.startedAt === lock.startedAt &&
     snapshot.pid === lock.pid;
-  const currentConfig = config;
-  const schedules = {
-    submission: scheduleFor(currentConfig, 'submission'),
-    bounty: scheduleFor(currentConfig, 'bounty'),
-    dreaming: scheduleFor(currentConfig, 'dreaming'),
-    reviewSkill: scheduleFor(currentConfig, 'reviewSkill'),
-  };
   const status: Status = {
     repo,
     projectId: opts.projectId,
-    tasks: await taskSelection(dir.root),
+    tasks: byTask((kind) => config.tasks[kind].enabled),
     running: Boolean(lock && !lock.configuring && !lock.once),
     scanningOnce: lock?.once || undefined,
     history: snapshot?.history,
@@ -67,14 +76,8 @@ export async function curatorStatus(repoInput: string, opts: Options): Promise<S
     lastManualAt: snapshot?.lastManualAt,
     dreaming: await readDreamReport(dir.root),
     logFile: dir.log,
-    config: currentConfig,
-    schedules,
-    intervals: {
-      submission: pollInterval(opts, schedules.submission),
-      bounty: pollInterval(opts, schedules.bounty),
-      dreaming: pollInterval(opts, schedules.dreaming),
-      reviewSkill: pollInterval(opts, schedules.reviewSkill),
-    },
+    config,
+    intervals: byTask((kind) => pollInterval(opts, config.tasks[kind].schedule)),
     recent: (snapshot?.recent ?? []).filter(
       (r) => r.kind !== 'bounty' || ['unassigned', 'assigned', 'closed'].includes(r.status),
     ),

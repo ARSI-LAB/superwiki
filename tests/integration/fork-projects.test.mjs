@@ -237,6 +237,7 @@ test('Curator 将不同成员的原件归入一个实际目录，拒绝另开同
   const host = {
     meta: async () => ({ default_branch: 'main', clone_url: bare }),
     login: async () => 'anna',
+    openConflicts: async () => [],
     teamIssues: async () => [],
     createQuestion: async () => ({ number: 1 }),
   };

@@ -135,14 +135,7 @@ test('每天审阅在本机设定时间只触发一次，提问轮询独立继�
   const temp = await mkdtemp(path.join(tmpdir(), 'superwiki-schedules-'));
   const opts = { projectId: 'storefront', stateDir: path.join(temp, 'state') };
   const repo = 'demo/wiki';
-  await configureCurator(
-    repo,
-    {
-      mode: 'poll',
-      schedules: { submission: { mode: 'daily', time: '18:00' }, bounty: { mode: 'poll', time: '09:00' } },
-    },
-    opts,
-  );
+  await configureCurator(repo, { kind: 'submission', schedule: { mode: 'daily', time: '18:00' } }, opts);
   const clock = path.join(temp, 'clock.mjs');
   // Start this worker just before the local daily slot while its real timers run normally.
   await writeFile(
@@ -248,10 +241,12 @@ test('工作台恢复漏过的每日任务，保留其他任务的截止时间�
   const repo = 'demo/wiki';
   const folder = path.join(root, 'demo/wiki/storefront');
   const schedule = { mode: 'daily', time: '12:15' };
-  await configureCurator(repo, { mode: 'poll', schedules: { submission: schedule, bounty: schedule } }, opts);
+  for (const kind of ['submission', 'bounty']) await configureCurator(repo, { kind, schedule }, opts);
   const expired = new Date(Date.now() - 86_400_000).toISOString();
   const later = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
   await writeFile(path.join(folder, 'resident.json'), JSON.stringify(expired));
+  await resumeCurator(repo, opts, () => assert.fail('旧配置不能按默认开关自行恢复'));
+  await writeFile(path.join(folder, 'resident.json'), JSON.stringify({ since: expired }));
   await writeFile(
     path.join(folder, 'status.json'),
     JSON.stringify({
@@ -281,7 +276,11 @@ test('工作台恢复漏过的每日任务，保留其他任务的截止时间�
     await rm(root, { recursive: true, force: true });
   });
   await runCurator(repo, { ...opts, kind: 'bounty', once: true });
-  assert.equal((await curatorStatus(repo, opts)).history.submission.nextScan, expired);
+  assert.equal((await curatorStatus(repo, opts)).history.submission.nextScan, undefined);
+  assert.equal(
+    JSON.parse(await readFile(path.join(folder, 'status.json'), 'utf8')).history.submission.nextScan,
+    expired,
+  );
   await resumeCurator(repo, opts);
   const state = await until(
     (s) => s.history?.submission?.lastScan && s.history.submission.nextScan > expired,
@@ -291,7 +290,33 @@ test('工作台恢复漏过的每日任务，保留其他任务的截止时间�
   assert.ok(Date.parse(state.history.submission.nextScan) > Date.now());
   await controlCurator(repo, 'stop', opts);
   await until((s) => !s.running);
+  assert.equal((await curatorStatus(repo, opts)).history.bounty.nextScan, undefined);
   await setCuratorTask(repo, 'bounty', false, opts);
+  assert.equal((await curatorStatus(repo, opts)).history.bounty.nextScan, undefined);
   await resumeCurator(repo, opts);
   assert.equal((await curatorStatus(repo, opts)).running, false);
+});
+
+test('用户设置的轮询间隔不受旧环境变量影响，仅显式运行参数可覆盖', async (t) => {
+  const { configureCurator, curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const stateDir = await mkdtemp(path.join(tmpdir(), 'wiki-interval-'));
+  const opts = { stateDir, projectId: 'storefront' };
+  const key = 'SUPERWIKI_CURATOR_INTERVAL_MS';
+  const old = process.env[key];
+  t.after(async () => {
+    if (old === undefined) delete process.env[key];
+    else process.env[key] = old;
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  process.env[key] = '1000';
+  await configureCurator(
+    'demo/wiki',
+    { kind: 'submission', schedule: { mode: 'poll', intervalMinutes: 120 } },
+    opts,
+  );
+  assert.equal((await curatorStatus('demo/wiki', opts)).intervals.submission, 7200000);
+  assert.equal(
+    (await curatorStatus('demo/wiki', { ...opts, pollIntervalMs: 200 })).intervals.submission,
+    200,
+  );
 });

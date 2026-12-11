@@ -65,7 +65,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
   assert.match(initialized.prompt, /example\/team-wiki/);
   assert.equal(initialized.repo, repo);
   assert.ok(initialized.desktopPrompt.includes(env.SUPERWIKI_INSTALL_URL));
-  assert.ok(!initialized.desktopPrompt.includes('https://github.com/FangchengDou/superwiki#安装'));
+  assert.ok(!initialized.desktopPrompt.includes('https://github.com/ARSI-LAB/superwiki#安装'));
   assert.deepEqual(await call(a, 'wiki', 'projects', repo), []);
   assert.ok(!('projectId' in initialized));
   assert.equal(await git(bare, 'ls-tree', 'HEAD', '--', '.github/ISSUE_TEMPLATE', 'storefront'), '');
@@ -322,7 +322,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     const head = await git(remote, 'rev-parse', 'main');
     assert.equal(await git(remote, 'ls-tree', 'main', '--', 'superwiki-cli.tgz'), '');
     assert.doesNotMatch(created.prompt, /CLI 版本|Git blob|wiki sync/);
-    assert.match(created.prompt, /FangchengDou\/superwiki#安装/);
+    assert.ok(created.prompt.includes('https://github.com/ARSI-LAB/superwiki#安装'));
     assert.match(created.prompt, /superwiki project join /);
     assert.equal((await call(a, 'wiki', 'init', slug)).prompt, created.prompt);
     assert.equal(await git(remote, 'rev-parse', 'main'), head);

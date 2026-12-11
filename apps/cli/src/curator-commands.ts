@@ -23,9 +23,13 @@ export const curatorCommands = [
     description: '处理项目争议 Issue，按授权决定提交正文修订 PR',
     async run(ctx) {
       const target = await core.binding(ctx.project);
-      return { conflicts: await workers.reviewExperienceConflicts(target.repo, target) };
+      const conflicts = await workers.reviewExperienceConflicts(target.repo, target);
+      if (conflicts.some((c) => c.status === 'failed')) process.exitCode = 1;
+      return { conflicts };
     },
-    format: (r) => r.conflicts.map((c) => c.status + '  ' + c.url).join('\n') || '没有已分享的争议。',
+    format: (r) =>
+      r.conflicts.map((c) => [c.status, c.url, c.error].filter(Boolean).join('  ')).join('\n') ||
+      '没有已分享的争议。',
   }),
   defineCommand({
     name: 'curator dream',

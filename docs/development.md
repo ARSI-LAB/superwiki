@@ -23,7 +23,7 @@ pnpm dev
 | `pnpm package:cli` | 将 CLI、Wiki 模板、成员 Skill 和独立 Curator 入口打包到 `artifacts/`。 |
 | `pnpm package:desktop` | 在当前系统打包，输出到 `apps/desktop/release/`。Windows 生成 NSIS 安装程序，macOS 生成包含 SuperWiki.app 的 ZIP，Linux 生成 Debian 包。 |
 
-CLI 和 Electron 构建通过两个共享包的 `exports` 和 `superwiki-source` 条件直接消费源码。新增共享入口时在所属包声明导出；允许渲染进程调用的纯模块同时声明 `browser`。普通 Node 消费者使用 `dist` 导出。桌面与独立 CLI 复用同一构建脚本分发后台工作器和资源。各层职责见[仓库开发约定](../AGENTS.md)。
+CLI 和 Electron 构建通过共享包的 `exports` 和 `superwiki-source` 条件直接消费源码。新增共享入口时在所属包声明导出；允许渲染进程调用的纯模块同时声明 `browser`。普通 Node 消费者使用 `dist` 导出。桌面与独立 CLI 复用同一构建脚本分发后台工作器和资源。各层职责见[仓库开发约定](../AGENTS.md)。
 
 日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
 
@@ -70,7 +70,7 @@ $run = Join-Path $env:TEMP ("swu-" + [guid]::NewGuid().ToString("N").Substring(0
 
 ```sh
 mkdir -p ~/src
-git clone https://github.com/FangchengDou/superwiki.git ~/src/superwiki
+git clone https://github.com/ARSI-LAB/superwiki.git ~/src/superwiki
 cd ~/src/superwiki
 node -p "process.platform"  # 应输出 linux
 pnpm install --frozen-lockfile
@@ -112,6 +112,8 @@ sudo apt install libnss3 libasound2t64 fonts-noto-cjk
 
 ## 知识整理与问题跟进配置
 
-Curator 从已绑定项目读取团队知识库和项目标识。桌面端与 CLI 共用每日或间隔调度配置。
+Curator 从已绑定项目读取团队知识库和项目标识。桌面端与 CLI 共用项目目录下的 Curator 配置。默认位置为 `~/.superwiki/curator/<owner>/<repo>/<projectId>/config.json`。`tasks` 中每项任务单独保存 `enabled` 和 `schedule`，每日任务使用本机时间 `time`，间隔任务使用 `intervalMinutes`（1 到 10080 分钟）。运行中可以切换任务开关，修改日程前先停止团队自动化。切换触发方式时，每日默认 18:00，间隔默认 3 分钟（合入、提问）或 1440 分钟（整理、代码审查）。旧版独立开关和全局轮询配置不再读取，旧版常驻状态也不会触发自动启动。升级后请重新核对各任务设置，再手动开启团队自动化。
+
+运行快照 `status.json` 保存恢复任务所需的截止时间。CLI 和桌面仅对正在运行且已启用的任务返回有效的 `nextScan`。轮询使用各任务保存的间隔，测试可以显式传入 `pollIntervalMs`。提前手动运行保留原定时间，常驻进程恢复时补跑错过的每日任务，到期执行失败后一分钟重试。显式停止后不会自行恢复。
 
 团队分发自建版本时，可在初始化空 Wiki 前设置 `SUPERWIKI_INSTALL_URL`，指向成员可访问的 HTTPS 安装指南。该地址会写入团队仓库首页的接入提示词。

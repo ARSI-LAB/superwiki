@@ -14,7 +14,7 @@ export function parseWikiAddress(input: unknown): string | null {
   return value;
 }
 
-export const officialInstallGuide = 'https://github.com/FangchengDou/superwiki#安装';
+export const officialInstallGuide = 'https://github.com/ARSI-LAB/superwiki#安装';
 
 export function desktopPrompt(cliPrompt: string) {
   return `${cliPrompt}

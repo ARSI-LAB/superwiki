@@ -2,7 +2,7 @@ import { projectId } from '@superwiki/core';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import type { Mode, Config, Schedule, Task } from './config.js';
+import type { Config, Schedule, Task } from './config.js';
 
 export { readJson, storeJson, digest } from './runtime-files.js';
 export type { Task } from './config.js';
@@ -37,8 +37,7 @@ export interface Status {
   pid?: number;
   startedAt?: string;
   config: Config;
-  schedules: Record<Task, Schedule>;
-  activeMode?: Mode | 'daily' | 'mixed';
+  activeMode?: Schedule['mode'] | 'mixed';
   history?: Partial<
     Record<
       Task,

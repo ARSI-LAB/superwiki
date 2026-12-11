@@ -61,7 +61,6 @@
   .ide-tab.current::after {
     animation: selection-move 165ms var(--motion-ease);
   }
-  .tree-chevron,
   .ide-row i,
   .ide-outline i,
   .assistant-switch-track::before,

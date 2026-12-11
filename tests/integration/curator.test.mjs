@@ -108,6 +108,7 @@ async function fixture(t, seedWiki, submit, branch = 'submissions/demo/storefron
     async issue() {
       return structuredClone(issue);
     },
+    openConflicts: async () => [],
     async teamIssues() {
       return [issue];
     },
@@ -383,7 +384,6 @@ test('两个入口并发启动时复用同一后台 PID，关闭发起者后轮�
         ...process.env,
         PATH: bin + (process.platform === 'win32' ? ';' : ':') + process.env.PATH,
         SUPERWIKI_CURATOR_ENTRY: entry,
-        SUPERWIKI_CURATOR_INTERVAL_MS: '1000',
       },
     },
   );
@@ -592,6 +592,23 @@ test('Dreaming 中断重启时核对远端提交，恢复已准备或已送达�
     );
     assert.equal(g(f.repo, ['rev-parse', 'main']), published.commit);
   }
+  g(f.repo, ['update-ref', 'refs/heads/main', base]);
+  await rm(saved);
+  await writeFile(pending, JSON.stringify({ base, report }));
+  f.host.openConflicts = async () => [
+    {
+      issue: { number: 7, user: { login: 'demo' } },
+      dispute: {
+        scope: 'team',
+        id: 'tc-' + 'b'.repeat(24),
+        login: 'team',
+        targets: ['storefront/rule/note.md'],
+      },
+    },
+  ];
+  const recovered = await dream(slug, 'storefront', f.stateDir, f.host, true, async () => '已重新检查');
+  assert.equal(recovered.commit, base);
+  assert.equal(g(f.repo, ['rev-parse', 'main']), base);
 });
 
 test('团队提问回复触发增量整理，手动复核允许空跑', async (t) => {

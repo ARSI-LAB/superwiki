@@ -1,6 +1,5 @@
 export const skillRoot = '.github/review/skill';
 export const routesPath = '.github/review/context-routes.json';
-export const knowledgeHeading = '## Team review knowledge';
 export const reviewProtocol = 'arsi-review-skill/v1';
 
 export function referenceTopic(relativePath) {
