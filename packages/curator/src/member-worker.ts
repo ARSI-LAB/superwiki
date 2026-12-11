@@ -166,7 +166,7 @@ async function runOwnedMember(
             await begin(manual, now, '正在检查分派给我的 Issue 和 PR');
             await rm(requestFile, { force: true });
             await verifyBinding();
-            const checked = await scanAssignments(p, controller.signal, report);
+            const checked = await scanAssignments(p, controller.signal, report, !once && fullScan);
             if (run) run.message = checked ? '已检查 ' + checked + ' 项分派' : '没有分派给我的 Issue 和 PR';
             progress.lastScan = now.toISOString();
             progress.error = undefined;

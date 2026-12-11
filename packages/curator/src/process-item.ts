@@ -312,7 +312,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
             });
       return { ...decision, commit };
     });
-    const { summary, resolved, commit } = outcome;
+    const { summary, resolved, commit, answer } = outcome;
     const [current, rows] = await Promise.all([host.issue(number), host.comments(number)]);
     if (current.state === 'closed') return closed(current);
     if (hasLabel(current, 'needs-human')) return waitForHuman(current);
@@ -326,8 +326,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         owners: ownersOf(current),
         input,
         summary:
-          summary +
-          (commit === base ? '' : '\n\nWiki 更新：https://github.com/' + repo + '/commit/' + commit),
+          answer + (commit === base ? '' : '\n\nWiki 更新：https://github.com/' + repo + '/commit/' + commit),
       };
       await save();
       if (commit !== base) {

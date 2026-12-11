@@ -26,9 +26,11 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
   let wake: (() => void) | undefined,
     stopped = false,
     scanRequested = true;
+  const discovery = new AbortController();
   const items = createItemQueue(repo, dir, opts, host, () => wake?.());
   function stop() {
     stopped = true;
+    discovery.abort();
     wake?.();
   }
   const stopSignals = ['SIGTERM', 'SIGINT'] as const;
@@ -101,7 +103,10 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         break;
       }
       const failed = new Set<Task>();
+      const attempted: Task[] = [];
       for (const kind of tasks) {
+        if (stopped) break;
+        attempted.push(kind);
         const row = (history[kind] ??= {});
         row.lastRun = new Date().toISOString();
         if (requested.has(kind)) row.lastManual = status.lastManualAt;
@@ -114,11 +119,16 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
               await generateReviewSkill({ repo, projectId: opts.projectId }, opts.stateDir);
             }
           } else {
-            await items.scan(kind, requested.has(kind), starting.has(kind));
+            await items.scan(kind, requested.has(kind), starting.has(kind), discovery.signal);
           }
         } catch (error) {
+          const failure = error as Error;
+          if (stopped && (failure.name === 'AbortError' || (failure.cause as Error)?.name === 'AbortError')) {
+            failed.add(kind);
+            break;
+          }
           failed.add(kind);
-          errors.push((error as Error).message);
+          errors.push(failure.message);
         }
       }
       const hadItems = items.pending;
@@ -127,9 +137,9 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         await readJson<{ open?: boolean }>(join(dir.root, 'experience-conflicts.json'))
       )?.open;
       if (
-        tasks.includes('dreaming') ||
+        attempted.includes('dreaming') ||
         (pendingConflicts && (hadItems || (!opts.once && now >= nextConflictCheck))) ||
-        tasks.includes('submission')
+        attempted.includes('submission')
       ) {
         nextConflictCheck = Date.now() + 60_000;
         try {
@@ -148,7 +158,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         failed.add(error.kind);
         errors.push(error.message);
       }
-      for (const kind of tasks) {
+      for (const kind of attempted) {
         if (stopped && items.pending) continue;
         if (!failed.has(kind)) history[kind]!.lastScan = status.lastPollAt = new Date().toISOString();
         if (!opts.once && enabled[kind]) {
@@ -169,7 +179,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       if (errors.length) {
         status.lastError = [...new Set(errors)].join('\n').slice(0, 4000);
         if (!opts.once) console.error(new Date().toISOString(), status.lastError);
-      } else if (tasks.length) delete status.lastError;
+      } else if (attempted.length) delete status.lastError;
       await storeJson(dir.status, status);
       if (opts.once || stopped) break;
       if (!items.pending && !manual.size && !scanRequested && !stopped)

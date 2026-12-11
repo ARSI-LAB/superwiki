@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Host } from './github.js';
+import { recheckEmptyQueue, type Host } from './github.js';
 import { processItem } from './process-item.js';
 import { readConfig } from './config.js';
 import { digest, readJson, type Kind, type Options, type Result, type Status } from './state.js';
@@ -68,12 +68,14 @@ export function createItemQueue(
     }
   }
 
-  async function scan(kind: Kind, manual: boolean, starting: boolean) {
+  async function scan(kind: Kind, manual: boolean, starting: boolean, signal: AbortSignal) {
     if (manual || starting)
       for (const key of observed.keys()) if (key.startsWith(kind + ':')) observed.delete(key);
     if (kind === 'submission') await scanSubmissions();
     else {
-      for (const b of await host.openBounties()) {
+      const read = () => host.openBounties(signal);
+      const bounties = manual && !opts.once ? await recheckEmptyQueue(read, signal) : await read();
+      for (const b of bounties) {
         enqueue(
           'bounty',
           b.number,

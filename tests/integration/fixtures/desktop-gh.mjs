@@ -25,21 +25,23 @@ if (args[0] === '--version') {
   process.stdout.write('');
 } else if (command === 'repo create' && args[2] === process.env.SUPERWIKI_TEST_REPO) {
   console.log('https://github.com/' + args[2]);
-} else if (command === 'api --paginate' && args[3] === repo + '/issues?per_page=100&state=open') {
+} else if (
+  command === 'api --paginate' &&
+  args[3] === repo + '/issues?per_page=100&state=open' &&
+  !args.includes('Cache-Control: no-cache')
+) {
   console.log('[[]]');
 } else if (command === 'auth status') {
   console.log('Logged in to github.com as demo');
 } else if (
   command === 'api --paginate' &&
   args[2] === '--slurp' &&
-  [
-    repo + '/pulls?state=open&per_page=100',
-    repo + '/issues?per_page=100&labels=project:storefront&state=open',
-  ].includes(args[3])
+  [repo + '/pulls?state=open&per_page=100', repo + '/issues?per_page=100&state=open'].includes(args[3])
 ) {
   appendFileSync(state + '.scans', args[3] + '\n');
   while (existsSync(state + '.hold-curator-scan')) await delay(50);
-  console.log('[[]]');
+  if (args[3].includes('/issues?')) await import('./member-gh.mjs');
+  else console.log('[[]]');
 } else {
   if (command === 'pr list' || command === 'issue list') {
     const gate = state + (command === 'pr list' ? '.hold-prs' : '.hold-issues');

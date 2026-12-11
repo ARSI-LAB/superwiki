@@ -749,7 +749,7 @@ if(task.number){
   fs.writeFileSync('storefront/rule/evidence.md','# 已核实 [依据](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)');
   fs.writeFileSync('storefront/PROJECT.md','# Wiki [验收](rule/evidence.md)');
 }
-fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',...(task.number ? {resolved:false,next:'none',owners:[]} : {})}));
+fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'已核实',...(task.number ? {resolved:false,answer:'',next:'none',owners:[]} : {})}));
 }
 `,
     { mode: 0o755 },
@@ -1250,7 +1250,7 @@ test('团队提问先发布可复用知识，关单重试复用已发布的结�
       join(dir, 'storefront/rule/evidence.md'),
       '# 已验证的条件\n[讨论](' + f.issue.html_url + ')',
     );
-    return { summary: '已根据日志核实。', resolved: true };
+    return { summary: '待工作器发布并回贴关单。', answer: '已根据日志核实。', resolved: true };
   };
   let closes = 0;
   f.host.closeIssue = async () => {
@@ -1263,6 +1263,8 @@ test('团队提问先发布可复用知识，关单重试复用已发布的结�
   await assert.rejects(processItem(slug, 'bounty', 6, f.opts), /关闭时连接中断/);
   assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'closed');
   assert.equal(calls, 1);
+  assert.match(f.comments[0].body, /^已根据日志核实。/);
+  assert.doesNotMatch(f.comments[0].body, /待工作器发布/);
   assert.match(f.comments[0].body, /Wiki 更新/);
 });
 
@@ -1272,7 +1274,7 @@ test('结案判断期间出现新的追问，不发布改动或关闭问题', as
   f.agent.bounty = async (dir) => {
     await writeFile(join(dir, 'storefront/rule/evidence.md'), '# 旧结论\n[讨论](' + f.issue.html_url + ')');
     await f.host.comment(6, '补充：另一个版本仍复现。');
-    return { summary: '已解决', resolved: true };
+    return { summary: '已解决', answer: '旧结论。', resolved: true };
   };
   assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'changed');
   assert.equal(g(f.repo, ['rev-parse', 'main']), base);
@@ -1285,7 +1287,7 @@ test('已有答案可直接结案；Wiki 校验失败时保留开放问题', asy
   let invalid = true;
   f.agent.bounty = async (dir) => {
     if (invalid) await writeFile(join(dir, 'storefront/curator/memory.md'), '改写项目约定');
-    return { summary: '已有条目回答了原问题。', resolved: true };
+    return { summary: '已核对。', answer: '已有条目回答了原问题。', resolved: true };
   };
   f.host.closeIssue = async () => {
     f.issue.state = 'closed';
@@ -1306,7 +1308,7 @@ test('结案期间转交人工即暂停，回复后仍等待移除标签才重�
   let calls = 0;
   f.agent.bounty = async () => {
     if (++calls === 1) f.issue.labels.push({ name: 'needs-human' });
-    return { summary: '已核对', resolved: true };
+    return { summary: '已核对', answer: '现行规则已覆盖。', resolved: true };
   };
   const run = () => processItem(slug, 'bounty', 6, f.opts);
   assert.equal((await run()).status, 'review');

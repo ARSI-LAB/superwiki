@@ -65,7 +65,9 @@ for (const mode of ['关闭自动分享', '检查未通过', '检查通过']) {
     if (mode === '检查未通过') {
       const pending = panel.getByRole('list', { name: '需要核对的草稿' });
       await pending.getByText('未通过敏感信息检查，请先核对内容').waitFor();
-      await pending.getByRole('button').click();
+      await pending.getByText('查看错误详情', { exact: true }).click();
+      await pending.getByText(/文件 1 正文：包含非公开客户或业务数据/).waitFor();
+      await pending.getByRole('button', { name: /恢复/ }).click();
     } else {
       await button('待分享').click();
     }

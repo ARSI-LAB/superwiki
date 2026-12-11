@@ -8,7 +8,7 @@ export {
 export { knowledgeSource, repositoryFileUrl, type KnowledgeSource } from './wiki-links.js';
 export { projectSkillStatus, installProjectSkill } from './member-skill.js';
 export { SuperWikiError } from './errors.js';
-export { ensureHumanLabel, hasLabel } from './github-items.js';
+export { ensureHumanLabel, hasLabel, openRepositoryIssues } from './github-items.js';
 export { agentIssues } from './agent-issues.js';
 export { issueTimeline, assignmentReplies } from './issue-replies.js';
 export { parseCuratorReceipt, withCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';

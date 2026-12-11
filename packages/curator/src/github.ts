@@ -5,6 +5,7 @@ import {
   type PullReviews,
   type WorkSnapshot,
   hasLabel,
+  openRepositoryIssues,
   projectIssue,
   readConflictBody,
   github,
@@ -12,6 +13,18 @@ import {
   validWikiSegment,
 } from '@superwiki/core';
 import type { AssignmentEvent } from './state.js';
+import { setTimeout as wait } from 'node:timers/promises';
+
+export async function recheckEmptyQueue<T>(read: () => Promise<T[]>, signal: AbortSignal) {
+  // Repository lists can lag behind a just-created Issue or its assignment.
+  let items = await read();
+  for (const delay of [2500, 5000, 10000]) {
+    if (items.length) break;
+    await wait(delay, undefined, { signal });
+    items = await read();
+  }
+  return items;
+}
 
 export interface Comment {
   id: number;
@@ -66,7 +79,7 @@ export interface Host {
   closeIssue(n: number): Promise<Issue>;
   comments(n: number): Promise<Comment[]>;
   assignmentEvents(n: number): Promise<AssignmentEvent[]>;
-  openBounties(): Promise<Issue[]>;
+  openBounties(signal?: AbortSignal): Promise<Issue[]>;
   openConflicts(): ReturnType<typeof conflictIssues>;
   teamIssues(): Promise<Issue[]>;
   openSubmissions(): Promise<Pull[]>;
@@ -143,12 +156,8 @@ export function makeHost(repo: string, projectId: string): Host {
       }
       return [...history.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id);
     },
-    openBounties: async () =>
-      (
-        await list<Issue>(
-          '/issues?per_page=100&labels=project:' + encodeURIComponent(projectId) + '&state=open',
-        )
-      ).filter((i) => isProjectQuestion(i, projectId)),
+    openBounties: async (signal) =>
+      (await openRepositoryIssues<Issue>(repo, signal)).filter((i) => isProjectQuestion(i, projectId)),
     openConflicts: () => conflictIssues(repo, projectId, 'open'),
     teamIssues: () => bounties('all'),
     openSubmissions: () => list<Pull>('/pulls?state=open&per_page=100'),

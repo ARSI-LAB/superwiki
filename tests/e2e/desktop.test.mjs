@@ -171,8 +171,10 @@ test(
       .getByRole('navigation', { name: '我的工作' })
       .getByRole('button', { name: '个人自动化', exact: true });
     const navStatus = async (entry, running, description) => {
-      await entry.locator(`.nav-status[data-running="${running}"]`).waitFor();
-      assert.equal(await entry.getAttribute('aria-description'), description);
+      await entry
+        .and(entry.page().locator(`[aria-description=${JSON.stringify(description)}]`))
+        .locator(`.nav-status[data-running="${running}"]`)
+        .waitFor();
     };
     await navStatus(curatorNav, false, '团队自动化尚未运行');
     await curatorNav.click();

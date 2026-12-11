@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "summary", "resolved", "next", "owners"],
+  "required": ["status", "summary", "answer", "resolved", "next", "owners"],
   "properties": {
     "status": {
       "type": "string",
@@ -10,7 +10,11 @@
     },
     "summary": {
       "type": "string",
-      "description": "简要说明实际完成的操作、结论或阻塞原因。"
+      "description": "简要说明本轮操作或阻塞原因，供工作器判断及交接。"
+    },
+    "answer": {
+      "type": "string",
+      "description": "resolved 为 true 时填写可直接发布给提问者的结论、适用条件和证据链接，不写执行进度、发布或关单计划。resolved 为 false 时填写空字符串。"
     },
     "resolved": {
       "type": "boolean",

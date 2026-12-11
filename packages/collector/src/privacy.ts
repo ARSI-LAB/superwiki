@@ -4,6 +4,10 @@ const secrets = [
   /\b(?:sk-(?:proj-|admin-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
 ];
+
+export function hasKnownCredential(text: string) {
+  return secrets.some((pattern) => text.search(pattern) !== -1);
+}
 const authorizationValue = /\b(?:bearer|basic)[ \t]+[A-Za-z0-9+/_.=-]{5,}/gi;
 const chineseCredential = /(?:密码|口令|密钥)\s*(?:是|为|[：:=])\s*[^\s，。；、]+/g;
 const privateText = [

@@ -133,7 +133,9 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
     const prompt=readFileSync(0,'utf8');
     if(prompt.startsWith('审查以下')) {
       appendFileSync(process.env.CALLS,'check\\n');
-      writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({safe:!prompt.includes('模拟敏感内容')}));
+      const fields=JSON.parse(prompt.trim().split('\\n').at(-1));
+      const field=fields.find(({text})=>text.startsWith('# 模拟敏感内容'))?.field;
+      writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({findings:field===undefined?[]:[{field,category:'confidential'}]}));
       process.exit(0);
     }
     if(!prompt.includes('原生记忆')) process.exit(4);
@@ -379,6 +381,7 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   assert.equal(path.basename(pendingDraft.file), 'held.md');
   assert.equal(pendingDraft.title, '模拟敏感内容');
   assert.equal(pendingDraft.reason, '未通过敏感信息检查，请先核对内容');
+  assert.equal(pendingDraft.detail, '文件 1 正文：包含非公开客户或业务数据');
   assert.equal(
     JSON.parse(await readFile(workerProgress, 'utf8')).autoScanStartedAt,
     autoProgress.autoScanStartedAt,

@@ -3,7 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { binding, githubCodeName, local, locked, readJson, writeJson } from '@superwiki/core';
 export { collectorSettings, saveCollectorSettings, type CollectorSettingsInput } from './provider.js';
-export { redactExperienceText } from './privacy.js';
+export { hasKnownCredential, redactExperienceText } from './privacy.js';
 export {
   localDraftPreview,
   listDrafts,

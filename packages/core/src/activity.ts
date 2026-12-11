@@ -2,7 +2,7 @@ import { projectIssue, workRoute, projectPull, reviewStatus, type PullReviews } 
 import { conflictIssues, readConflictBody } from './conflict-issues.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { repositoryFileUrl } from './wiki-links.js';
-import { hasLabel } from './github-items.js';
+import { hasLabel, openRepositoryIssues } from './github-items.js';
 import { issueTimeline, assignmentReplies, humanStep } from './issue-replies.js';
 import { currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, locked, readJson, writeJson } from './local.js';
@@ -454,23 +454,13 @@ export async function assistantWork(
 }
 
 export async function assignedWork(repo: string, projectId: string, login: string, signal?: AbortSignal) {
-  const args = [
-    'list',
-    '--state',
-    'open',
-    '--assignee',
-    login,
-    '--limit',
-    String(openQueueLimit),
-    '--json',
-    'number,labels,state,assignees',
-  ];
+  const args = ['list', '--state', 'open', '--assignee', login, '--limit', String(openQueueLimit), '--json'];
   const [issues, prs] = await Promise.all([
-    github(repo, ['issue', ...args, '--label', 'project:' + projectId], { signal }),
-    github(repo, ['pr', ...args.slice(0, -1), 'number,labels,state,assignees,files,isDraft'], { signal }),
+    openRepositoryIssues<Issue>(repo, signal),
+    github(repo, ['pr', ...args, 'number,labels,state,assignees,files,isDraft'], { signal }),
   ]);
   return [
-    ...(JSON.parse(issues) as Issue[])
+    ...issues
       .filter((i) => projectIssue(i, projectId) && workRoute(i, login).automatic)
       .map((i) => ({ number: i.number, kind: 'Issue' as const })),
     ...(JSON.parse(prs) as PR[])

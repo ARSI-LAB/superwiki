@@ -25,7 +25,7 @@ export async function reviseSubmission(
   login: string,
   revision: { head: string; branch: string; author?: string; own: boolean; base: string },
   raw: string,
-  verify: (contents: string) => Promise<void>,
+  verify: (contents: string[]) => Promise<void>,
   signal: AbortSignal,
 ) {
   const { repo, projectId } = project;
@@ -69,7 +69,7 @@ export async function reviseSubmission(
     if (!files.length || files.some((path) => !path.startsWith(prefix)))
       throw Error('投稿含本人目录之外的改动。');
     const original = await readWikiTree(dir, head, projectId);
-    const edits: Extract<TreeEdit, { body: unknown }>[] = [];
+    const edits: (Extract<TreeEdit, { body: unknown }> & { body: string })[] = [];
     for (const entry of changes) {
       const path = entry?.path,
         body = entry?.body;
@@ -97,7 +97,7 @@ export async function reviseSubmission(
       login,
     });
     // Paths and modes already exist in the remote PR and cannot be changed here.
-    await verify(JSON.stringify(edits.map((edit) => edit.body)));
+    await verify(edits.map((edit) => edit.body));
     signal.throwIfAborted();
     await git(dir, ['push', '--force-with-lease=' + ref + ':' + head, '--', url, commit + ':' + ref], {
       signal,
