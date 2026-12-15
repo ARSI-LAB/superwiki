@@ -1,6 +1,7 @@
 import {
   createAssistantDraft,
   hasLabel,
+  projectIssue,
   tool,
   github,
   knowledgeSource,
@@ -8,6 +9,7 @@ import {
   type KnowledgeSource,
   type Project,
   type Snapshot,
+  type WorkSnapshot,
 } from '@superwiki/core';
 import { searchKnowledge } from '@superwiki/core/wiki-links';
 import { listDrafts, readDraft, saveDraft } from '@superwiki/collector';
@@ -134,12 +136,13 @@ export function issueNumber(value: string) {
   return number;
 }
 export function projectIssueTools(repo: string, projectId: string) {
+  const isQuestion = (issue: WorkSnapshot) => hasLabel(issue, 'bounty') && projectIssue(issue, projectId);
   return {
     search_issues: tool(
       '按 GitHub 查询搜索团队提问，可以使用关键词、状态或编号。',
       { query: '查询；空串列出最近的提问' },
-      async ({ query }) =>
-        JSON.parse(
+      async ({ query }) => {
+        const issues: (WorkSnapshot & { title: string; url: string })[] = JSON.parse(
           await github(repo, [
             'issue',
             'list',
@@ -151,9 +154,13 @@ export function projectIssueTools(repo: string, projectId: string) {
             'project:' + projectId,
             ...(query ? ['--search', query] : []),
             '--json',
-            'number,title,url,state',
+            'number,title,url,state,labels',
           ]),
-        ),
+        );
+        return issues
+          .filter(isQuestion)
+          .map(({ number, title, url, state }) => ({ number, title, url, state }));
+      },
     ),
     read_issue: tool('查看绑定仓库的团队提问和讨论。', { number: 'Issue 编号' }, async ({ number }) => {
       const n = issueNumber(number);
@@ -166,8 +173,7 @@ export function projectIssueTools(repo: string, projectId: string) {
           'number,title,url,body,state,assignees,comments,labels',
         ]),
       );
-      if (!hasLabel(issue, 'bounty') || !hasLabel(issue, 'project:' + projectId))
-        throw Error('请选择团队提问。');
+      if (!isQuestion(issue)) throw Error('请选择当前项目的团队提问。');
       return issue;
     }),
   };

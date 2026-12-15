@@ -52,6 +52,7 @@ export interface Group {
   memberEdit?: boolean;
   withdrawalPending?: boolean;
   previewHash?: string;
+  previewTarget?: string;
   intent?: { base: string; tree: string; hash: string };
 }
 export interface Ledger {

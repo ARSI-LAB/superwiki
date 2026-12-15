@@ -3,6 +3,7 @@ import * as core from '@superwiki/core';
 import type { Draft, Preview, Project, Submission, TreeEdit } from '@superwiki/core';
 import { active, ledgerPath, readLedger, stageFile } from './personal-catalog.js';
 import { refreshGroup, selectGroup, withLedger } from './personal-store.js';
+import { recordSubmission, submissionBranch } from './personal-submission.js';
 import type { Group } from './personal-types.js';
 import { redactExperienceText } from './privacy.js';
 
@@ -194,6 +195,7 @@ async function selection(dir: string, file: string, remember: boolean) {
     const result = await view(p, next);
     if (remember) {
       next.previewHash = result.hash;
+      if (file === g.id && g.id !== next.id && l.groups[g.id]?.closed) l.groups[g.id].previewTarget = next.id;
       await core.writeJson(path, l);
     }
     return result;
@@ -220,21 +222,17 @@ export async function publish(
     if (!selectedGroup) throw Error('变更已重新分组，请重新预览。');
     const found = selectedGroup.published ? await refreshGroup(p, l, path, selectedGroup) : selectedGroup;
     if (found.closed && !found.published) throw Error('此前投稿已结束，请重新整合并预览当前差异。');
-    async function record(receipt: Submission) {
-      await core.writeJson(
-        await core.submissionStateFile(p, { id: receipt.id, draftLogin: receipt.login }, 'receipt'),
-        receipt,
-      );
-      return receipt;
+    function confirmed(receipt: Submission) {
+      if (expected && expected.hash !== receipt.hash)
+        throw Error('已投稿的内容与本次预览不一致，请重新预览。');
+      return recordSubmission(p, receipt);
     }
-    if (found.published) return record(found.published);
+    if (found.published) return confirmed(found.published);
     const snapshot = await core.snapshotState(p);
     if (!snapshot || snapshot.stale) throw Error('需要最新的团队快照。');
     const mirror = await core.mirror(p);
     if (found.intent && found.intent.base !== snapshot.commit) {
-      const branch =
-        found.previousSubmission?.branch ??
-        'submissions/' + p.memberLogin + '/' + p.projectId + '/' + found.id + '-inbox';
+      const branch = submissionBranch(p, found);
       const remote = await core.git(mirror, ['ls-remote', '--refs', 'origin', 'refs/heads/' + branch]);
       const previous = JSON.parse(
         await core.github(p.repo, [
@@ -259,8 +257,9 @@ export async function publish(
         await core.writeJson(path, l);
       }
     }
-    const g = await refreshGroup(p, l, path, found),
-      v = await view(p, g);
+    const g = await refreshGroup(p, l, path, found);
+    if (g.published) return confirmed(g.published);
+    const v = await view(p, g);
     if (
       (expected?.hash ?? g.previewHash) !== v.hash ||
       (expected && (expected.repo !== p.repo || expected.projectId !== p.projectId))
@@ -297,7 +296,7 @@ export async function publish(
       };
       g.published = receipt;
       await core.writeJson(path, l);
-      return record(receipt);
+      return recordSubmission(p, receipt);
     }
     if (!g.intent) {
       for (const change of v.changes ?? []) {
@@ -324,7 +323,11 @@ export async function publish(
         description: v.pr.body,
         login,
         submission: true,
-        inbox: { previousHead: g.previousHead, branch: g.previousSubmission?.branch },
+        inbox: {
+          previousHead: g.previousHead,
+          branch: g.previousSubmission?.branch,
+          url: g.previousSubmission?.url,
+        },
       },
     );
     const result = {
@@ -340,6 +343,6 @@ export async function publish(
     g.published = result;
     g.previousHead = pr.headOid;
     await core.writeJson(path, l);
-    return record(result);
+    return recordSubmission(p, result);
   });
 }

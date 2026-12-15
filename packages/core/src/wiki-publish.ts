@@ -13,12 +13,28 @@ export interface WikiRevision {
   tree: string;
 }
 
-interface WikiReceipt {
+interface WikiPull {
   url: string;
   branch: string;
+  login?: string;
+  headOid?: string;
+}
+
+interface WikiReceipt extends WikiPull {
   base: string;
   tree: string;
-  headOid?: string;
+  previousHead?: string;
+}
+
+function matchesRevision(actual: string, revision: { tree: string; base: string }, previousHead?: string) {
+  const expected = revision.tree + ' ' + revision.base;
+  return (
+    actual === expected ||
+    (!!previousHead &&
+      sha(previousHead) &&
+      previousHead !== revision.base &&
+      actual === expected + ' ' + previousHead)
+  );
 }
 
 function pullNumber(repo: string, url: string) {
@@ -34,12 +50,16 @@ export class ClosedWikiPull extends Error {
   }
 }
 
-export async function verifyWikiReceipt(
+// Check the same repository, base and source branch before reading edits,
+// advancing a submission or accepting a receipt. Only status polling can
+// consume a closed, unmerged PR.
+export async function readWikiPull(
   dir: string,
   repo: string,
   pushRepo: string,
-  receipt: WikiReceipt,
+  receipt: WikiPull,
   baseBranch?: string,
+  includeClosed = false,
 ) {
   const target = repoSlug(pushRepo);
   const number = pullNumber(repo, receipt.url);
@@ -50,15 +70,16 @@ export async function verifyWikiReceipt(
       'view',
       number,
       '--json',
-      'url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,headRepository',
+      'url,state,baseRefName,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,headRepository,author,body',
     ]),
   );
-  if (pr.state === 'CLOSED') throw new ClosedWikiPull(number);
+  if (pr.state === 'CLOSED' && !includeClosed) throw new ClosedWikiPull(number);
   const owner = pr.headRepositoryOwner?.login;
   const name = pr.headRepository?.name;
   if (
-    !['OPEN', 'MERGED'].includes(pr.state) ||
+    !['OPEN', 'MERGED', 'CLOSED'].includes(pr.state) ||
     pr.url?.toLowerCase() !== receipt.url.toLowerCase() ||
+    (receipt.login && pr.author?.login?.toLowerCase() !== receipt.login.toLowerCase()) ||
     pr.baseRefName !== base ||
     pr.headRefName !== receipt.branch ||
     pr.isCrossRepository !== (target.toLowerCase() !== repo.toLowerCase()) ||
@@ -68,10 +89,26 @@ export async function verifyWikiReceipt(
     !sha(pr.headRefOid) ||
     (receipt.headOid && receipt.headOid !== pr.headRefOid)
   )
-    throw Error('无法核对 PR 的仓库、分支或提交，请重新预览。');
+    throw Error('无法核对 PR 的仓库、成员、目标分支或提交，请重新预览。');
+  return {
+    state: pr.state as 'OPEN' | 'MERGED' | 'CLOSED',
+    headRefOid: pr.headRefOid as string,
+    body: pr.body as string,
+    number,
+  };
+}
+
+export async function verifyWikiReceipt(
+  dir: string,
+  repo: string,
+  pushRepo: string,
+  receipt: WikiReceipt,
+  baseBranch?: string,
+) {
+  const pr = await readWikiPull(dir, repo, pushRepo, receipt, baseBranch);
 
   const ref = 'refs/heads/' + receipt.branch;
-  const pushUrl = repoURL(target) + '.git';
+  const pushUrl = repoURL(pushRepo) + '.git';
   if (pr.state === 'OPEN') {
     const remote = await git(dir, ['ls-remote', '--refs', pushUrl, ref]);
     if (remote !== pr.headRefOid + '\t' + ref) throw Error('PR 来源分支已变化，请重新预览。');
@@ -79,12 +116,13 @@ export async function verifyWikiReceipt(
   // The source branch may have been deleted after merge. Check the original PR head, not the merge tree.
   const version = () => git(dir, ['show', '--no-patch', '--format=%T %P', pr.headRefOid]);
   const actual = await version().catch(async () => {
-    const source = pr.state === 'OPEN' ? [pushUrl, ref] : ['origin', 'refs/pull/' + number + '/head'];
+    const source = pr.state === 'OPEN' ? [pushUrl, ref] : ['origin', 'refs/pull/' + pr.number + '/head'];
     await git(dir, ['fetch', '--no-write-fetch-head', '--no-tags', ...source]);
     return version();
   });
-  if (actual !== receipt.tree + ' ' + receipt.base) throw Error('PR 的文件差异与预览不一致，请重新预览。');
-  return { head: pr.headRefOid as string, merged: pr.state === 'MERGED' };
+  if (!matchesRevision(actual, receipt, receipt.previousHead))
+    throw Error('PR 的文件差异与预览不一致，请重新预览。');
+  return { head: pr.headRefOid, merged: pr.state === 'MERGED' };
 }
 
 export async function publishWikiRevision(
@@ -97,7 +135,7 @@ export async function publishWikiRevision(
     login?: string;
     memberLogin?: string;
     submission?: boolean;
-    inbox?: { previousHead?: string; branch?: string };
+    inbox?: { previousHead?: string; branch?: string; url?: string };
   },
 ) {
   const target = repoSlug(options.target);
@@ -144,7 +182,6 @@ export async function publishWikiRevision(
         '--head',
         branch,
         // A retargeted Wiki PR must be checked before attempting to create another one.
-        ...(options.inbox ? ['--base', base] : []),
         '--json',
         'url,headRefName,isCrossRepository,headRepositoryOwner,headRepository',
       ]),
@@ -157,8 +194,13 @@ export async function publishWikiRevision(
           : (p.headRepositoryOwner?.login + '/' + p.headRepository?.name).toLowerCase() ===
             target.toLowerCase()),
     );
-    if (!options.inbox && rows.length && !match?.url)
-      throw Error('无法核对同名 PR 的来源仓库，请在 GitHub 核对后重试。');
+    if (rows.length && !match?.url) throw Error('无法核对同名 PR 的来源仓库，请在 GitHub 核对后重试。');
+    if (
+      options.inbox &&
+      (rows.length > 1 ||
+        (options.inbox.url && match?.url?.toLowerCase() !== options.inbox.url.toLowerCase()))
+    )
+      throw Error('无法核对原投稿对应的 PR，请在 GitHub 核对后重试。');
     return match?.url;
   };
   async function updateInbox(previous: string) {
@@ -176,11 +218,7 @@ export async function publishWikiRevision(
   let url = await lookup();
   let expectedHead: string | undefined;
   if (url && options.inbox) {
-    const pr = JSON.parse(
-      await github(revision.repo, ['pr', 'view', url, '--json', 'state,headRefOid,headRefName']),
-    );
-    if (!['OPEN', 'MERGED'].includes(pr.state) || pr.headRefName !== branch || !sha(pr.headRefOid))
-      throw Error('投稿已关闭或合并，请重新同步。');
+    const pr = await readWikiPull(dir, revision.repo, target, { url, branch, login }, base);
     expectedHead = pr.headRefOid;
     if (pr.state === 'OPEN') await git(dir, ['fetch', '--no-tags', pushUrl, ref]);
     const headTree = await git(dir, ['rev-parse', pr.headRefOid + '^{tree}']);
@@ -197,9 +235,7 @@ export async function publishWikiRevision(
       expectedHead = oid;
       await git(dir, ['fetch', '--no-write-fetch-head', '--no-tags', pushUrl, ref]);
       const version = await git(dir, ['show', '--no-patch', '--format=%T %P', oid]);
-      const expected = revision.tree + ' ' + revision.base;
-      const previous = options.inbox?.previousHead;
-      if (version !== expected && !(previous && version === expected + ' ' + previous)) {
+      if (!matchesRevision(version, revision, options.inbox?.previousHead)) {
         if (!options.inbox) throw Error('远端分支已变化，请先在 GitHub 查看该分支。');
         expectedHead = await updateInbox(oid);
       }
@@ -254,17 +290,14 @@ export async function publishWikiRevision(
   }
   const result = { url, branch, base: revision.base, tree: revision.tree, headOid: expectedHead };
   if (options.inbox) {
-    const prNumber = pullNumber(revision.repo, url);
-    const receipt = JSON.parse(
-      await github(revision.repo, ['pr', 'view', prNumber, '--json', 'state,headRefOid,headRefName,body']),
+    if (!expectedHead) throw Error('投稿回执与确认的文件差异不一致，请重新预览。');
+    const receipt = await readWikiPull(
+      dir,
+      revision.repo,
+      target,
+      { url, branch, login, headOid: expectedHead },
+      base,
     );
-    if (
-      !expectedHead ||
-      receipt.headRefName !== branch ||
-      receipt.headRefOid !== expectedHead ||
-      !['OPEN', 'MERGED'].includes(receipt.state)
-    )
-      throw Error('投稿回执与确认的文件差异不一致，请重新预览。');
     if (receipt.state === 'OPEN' && receipt.body !== options.description)
       await github(
         revision.repo,
@@ -272,7 +305,7 @@ export async function publishWikiRevision(
           'api',
           '--method',
           'PATCH',
-          'repos/' + revision.repo + '/pulls/' + prNumber,
+          'repos/' + revision.repo + '/pulls/' + receipt.number,
           '--input',
           '-',
           '--silent',

@@ -720,6 +720,21 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     call(a, 'draft', 'publish', draft),
   ]);
   assert.equal(published.number, retry.number);
+  await t.test('项目草稿换号重试时不能把原成员的回执当作当前账号的投稿', async () => {
+    const state = await readFile(env.GH_STATE, 'utf8');
+    try {
+      await writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(state), login: 'Alice' }));
+      await assert.rejects(call(a, 'draft', 'publish', draft), /账号/);
+      await call(a, 'project', 'join', repo, '--project-id', 'storefront');
+      await call(a, 'draft', 'preview', draft);
+      await assert.rejects(call(a, 'draft', 'publish', draft), /账号/);
+      assert.equal(await git(bare, 'branch', '--list', 'submissions/alice/*'), '');
+    } finally {
+      await writeFile(env.GH_STATE, state);
+      await call(a, 'project', 'join', repo, '--project-id', 'storefront');
+    }
+    assert.equal((await call(a, 'draft', 'publish', draft)).number, published.number);
+  });
   const submitted = await git(bare, 'rev-parse', published.branch);
   assert.equal(
     await git(bare, 'diff', '--name-only', first, submitted),

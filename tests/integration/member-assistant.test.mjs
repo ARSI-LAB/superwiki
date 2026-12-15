@@ -294,26 +294,71 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   assert.ok(second);
   assert.notEqual(second.version, first.version);
   const memberUrl = new URL('../../packages/curator/dist/member.js', import.meta.url);
-  await run(process.execPath, [
-    '--input-type=module',
-    '-e',
-    `import { memberReply } from ${JSON.stringify(memberUrl.href)};
-     await memberReply(process.cwd(),7,${JSON.stringify(second.version)},'本地已编辑','save');`,
-  ]);
+  const editReply = (version, body, action) =>
+    run(process.execPath, [
+      '--input-type=module',
+      '-e',
+      `import { memberReply } from ${JSON.stringify(memberUrl.href)};
+     await memberReply(process.cwd(),7,...${JSON.stringify([version, body, action])});`,
+    ]);
+  await editReply(second.version, '本地已编辑', 'save');
   const stable = await store();
   await save({ ...stable, omitAssignments: true });
   assert.equal((await scan()).replies[0].body, '本地已编辑');
   await save(stable);
   assert.equal((await scan()).replies[0].body, '本地已编辑');
+  await call(
+    'assistant',
+    'configure',
+    '--bounty-enabled',
+    'on',
+    '--bounty-mode',
+    'daily',
+    '--bounty-time',
+    clock,
+  );
+  const elsewhere = path.join(temp, 'other-checkout');
+  await run('git', ['clone', '-q', '-b', 'main', bare, elsewhere]);
+  const advanceWiki = async (file) => {
+    await mkdir(path.dirname(path.join(elsewhere, file)), { recursive: true });
+    await writeFile(path.join(elsewhere, file), '# 无关实验');
+    await run('git', ['-C', elsewhere, 'add', '.']);
+    await run('git', [
+      '-C',
+      elsewhere,
+      '-c',
+      'user.name=fixture',
+      '-c',
+      'user.email=test@example.org',
+      'commit',
+      '-qm',
+      '其他成员整理',
+    ]);
+    await run('git', ['-C', elsewhere, 'push', 'origin', 'main']);
+  };
+  await advanceWiki('elsewhere.md');
+  const preserved = (await scan()).replies[0];
+  assert.equal(preserved.body, '本地已编辑');
+  assert.equal(preserved.version, second.version);
+  stable.issues[0].title += ' 补充核对环境。';
+  await save(stable);
+  const revised = (await scan()).replies[0];
+  assert.equal(revised.body, '本地已编辑');
+  assert.notEqual(revised.version, second.version);
+  assert.deepEqual((await store()).issues[0].comments, stable.issues[0].comments);
+  await assert.rejects(reply(second.version), /重新预览/);
+  await call('assistant', 'configure', '--bounty-enabled', 'off');
   const beforeReply = await store();
   await save({ ...beforeReply, login: 'another-account' });
-  await assert.rejects(reply(second.version), /账号/);
+  await assert.rejects(reply(revised.version), /账号/);
   assert.deepEqual((await store()).issues[0].comments, beforeReply.issues[0].comments);
   await save(beforeReply);
-  await reply(second.version);
+  await reply(revised.version);
   assert.match((await store()).issues[0].comments.at(-1).body, /成员核实后编辑的回复/);
   assert.equal((await status()).replies.length, 0);
-  await assert.rejects(reply(second.version), /重新预览/);
+  await assert.rejects(reply(revised.version), /重新预览/);
+  await advanceWiki('storefront/members/else/note.md');
+  await scan();
   await call('assistant', 'configure', '--review-enabled', 'off', '--bounty-enabled', 'off');
   assert.equal((await status()).config.enabled, false);
   assert.deepEqual((await status()).workers, { review: false, scan: false });
@@ -622,8 +667,10 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   assert.equal(heldComment.replies[0].autoSend, undefined);
   await scan();
   assert.equal((await store()).issues[0].comments.at(-1).body, '敏感自动回复');
+  await editReply(heldComment.replies[0].version, '', 'dismiss');
   await call('assistant', 'configure', '--sensitive-check', 'off');
-  await refused('敏感自动回复', /自动回复.*凭据/);
+  const again = await refused('敏感自动回复', /自动回复.*凭据/);
+  await editReply(again.replies[0].version, '', 'dismiss');
   await call('assistant', 'configure', '--sensitive-check', 'on');
   const unavailable = await refused('模型不可用', /不支持所选模型/);
   assert.match(unavailable.progress.errors.scan, /30 分钟.*手动检查/);

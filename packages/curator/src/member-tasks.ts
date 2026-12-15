@@ -247,9 +247,9 @@ export async function verifyMember(p: MemberPaths, signal?: AbortSignal) {
 function discussionVersion(
   detail: Awaited<ReturnType<typeof assistantWork>>,
   login: string,
-  commit?: string,
   autoShare = false,
 ) {
+  // An unrelated Wiki commit is not a new assignment, comment, review or PR revision.
   return digest([
     detail.revision?.own && detail.revision.needsChanges
       ? { ...detail.revision, autoShare }
@@ -261,7 +261,6 @@ function discussionVersion(
     detail.thread.assignees,
     detail.thread.assignmentId,
     detail.thread.state,
-    commit,
     detail.comments.filter(
       (c) =>
         !(
@@ -280,21 +279,34 @@ export async function prepareReply(
 ) {
   const detail = await assistantWork(p.project.repo, p.project.projectId, number, login, kind, signal);
   const title = detail.thread.title;
+  const previous = (await repliesAt(p))[number];
+  if (previous?.status === 'ready' && previous.held) {
+    if (!detail.eligible) return { title, outcome: '分派已变化，已保留本地回复' };
+    // Stale previews cannot be sent. A new preview keeps the member's text for explicit confirmation.
+    const version = discussionVersion(detail, login);
+    if (previous.version === version) return { title, outcome: '请先核对本地回复' };
+    await changeReplies(p, async (rows) => {
+      const row = rows[number];
+      if (row?.status === 'ready' && row.held && row.version === previous.version) {
+        row.version = version;
+        row.title = title;
+      }
+    });
+    return { title, outcome: '讨论已更新，请核对保留的本地回复' };
+  }
   if (!detail.eligible) {
-    if ((await repliesAt(p))[number]?.status === 'ready')
+    if (previous?.status === 'ready')
       await changeReplies(p, async (rows) => {
-        if (rows[number]?.status === 'ready') rows[number].status = 'dismissed';
+        const row = rows[number];
+        if (row?.status === 'ready' && !row.held && row.version === previous.version)
+          row.status = 'dismissed';
       });
     return { title, outcome: '已跳过，无需跟进' };
   }
-  const commit = (await getProject(p.project.projectDir)).snapshot?.commit;
   const config = await configAt(p);
   const automatic = active(config, 'scan');
-  const version = discussionVersion(detail, login, commit, automatic && config.autoShare);
-  const previous = (await repliesAt(p))[number];
+  const version = discussionVersion(detail, login, automatic && config.autoShare);
   // A manual preview is neither evidence of delivery nor permission to publish that text.
-  if (previous?.status === 'ready' && previous.held && previous.version === version)
-    return { title, outcome: '请先核对本地回复' };
   const preview = previous?.status === 'ready' && !previous.autoSend;
   if (previous?.version === version && !(preview && automatic)) {
     if (previous.status === 'ready' && previous.autoSend && automatic)
@@ -304,15 +316,11 @@ export async function prepareReply(
   const record = async (body: string, status: 'ready' | 'dismissed', autoSend = false) => {
     signal.throwIfAborted();
     const latest = await assistantWork(p.project.repo, p.project.projectId, number, login, kind, signal);
-    if (
-      !latest.eligible ||
-      discussionVersion(latest, login, commit, automatic && config.autoShare) !== version
-    )
+    if (!latest.eligible || discussionVersion(latest, login, automatic && config.autoShare) !== version)
       throw Error('讨论已更新，请重新检查。');
     await changeReplies(p, async (rows) => {
       const current = rows[number];
-      if (current?.status === 'ready' && current.held && current.version === version)
-        throw Error('本地回复正等待核对，请先处理。');
+      if (current?.status === 'ready' && current.held) throw Error('本地回复正等待核对，请先处理。');
       rows[number] = {
         number,
         kind,
@@ -355,7 +363,7 @@ export async function prepareReply(
             const latest = await assistantWork(repo, p.project.projectId, number, login, kind, signal);
             if (
               !latest.eligible ||
-              discussionVersion(latest, login, commit, automatic && config.autoShare) !== version
+              discussionVersion(latest, login, automatic && config.autoShare) !== version
             )
               throw Error('讨论或分派已更新。');
             return latest;
@@ -417,7 +425,7 @@ export async function prepareReply(
               kind,
               signal,
             );
-            if (!current.eligible || discussionVersion(current, login, commit, config.autoShare) !== version)
+            if (!current.eligible || discussionVersion(current, login, config.autoShare) !== version)
               throw Error('投稿、分派或审阅意见已变化。');
             return config;
           };
@@ -516,7 +524,7 @@ export async function scanAssignments(
   const errors: string[] = [];
   // A list can temporarily omit an assignment. Only dismiss after checking the item itself.
   for (const row of Object.values(await repliesAt(p))) {
-    if (row.status !== 'ready' || assigned.has(row.number)) continue;
+    if (row.status !== 'ready' || row.held || assigned.has(row.number)) continue;
     const current = await readWork(p.project.repo, row.number, signal).catch(() => {
       signal.throwIfAborted();
       errors.push('#' + row.number + ' 无法核实分派，已保留本地回复。');
@@ -525,7 +533,8 @@ export async function scanAssignments(
     if (workRoute(current, login).automatic) continue;
     await changeReplies(p, async (rows) => {
       const latest = rows[row.number];
-      if (latest?.version === row.version && latest.status === 'ready') latest.status = 'dismissed';
+      if (latest?.version === row.version && latest.status === 'ready' && !latest.held)
+        latest.status = 'dismissed';
     });
   }
   for (const [index, { number: n, kind }] of targets.entries()) {
@@ -610,12 +619,7 @@ export async function reviewReply(
       ) {
         if (
           !detail.eligible ||
-          discussionVersion(
-            detail,
-            login,
-            (await getProject(p.project.projectDir)).snapshot?.commit,
-            !!automatic && (await configAt(p)).autoShare,
-          ) !== version
+          discussionVersion(detail, login, !!automatic && (await configAt(p)).autoShare) !== version
         )
           throw Error('分派或讨论已变化，请重新检查当前事项。');
         automatic?.throwIfAborted();

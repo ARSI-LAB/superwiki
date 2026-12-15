@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { binding, git, sync, writeJson } from '../../packages/core/dist/index.js';
 import {
   collectRecentSessions,
@@ -17,10 +21,19 @@ import {
 } from '../../packages/collector/dist/index.js';
 import { ledgerPath, readLedger } from '../../packages/collector/dist/personal-catalog.js';
 import { saveMaterials } from '../../packages/collector/dist/personal-store.js';
+import { memberDefaults, memberPaths } from '../../packages/curator/dist/member-state.js';
+import { sharePending } from '../../packages/curator/dist/member-tasks.js';
 import { collectorService, jsonl, message, rollout } from './fixtures/collector-service.mjs';
 import { installGh } from './fixtures/install-gh.mjs';
 
 const member = 'storefront/members/anna/';
+const cli = fileURLToPath(new URL('../../apps/cli/dist/cli.js', import.meta.url));
+async function draftCommand(project, command, file) {
+  const { stdout } = await promisify(execFile)(process.execPath, [cli, 'draft', command, file, '--json'], {
+    cwd: project,
+  });
+  return JSON.parse(stdout);
+}
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'superwiki-personal-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
@@ -152,6 +165,56 @@ test('单个坏线程只拦截关联稿件，其他项目的异常历史不影�
   assert.equal(model.requests.length, 2);
 });
 
+test('无 origin 时根据本项目的明确会话来源撤回和恢复，多仓同线程拒绝猜测', async (t) => {
+  const { project, model, sessions, state, ledger, bare } = await setup(t);
+  const url = (name) => 'https://github.com/example/' + name + '.git';
+  for (const name of ['personal', 'upstream']) await git(project, ['remote', 'add', name, url(name)]);
+  const collect = async (id, name) => {
+    const file = join(sessions, id + '.jsonl');
+    await mkdir(sessions, { recursive: true });
+    await writeFile(
+      file,
+      jsonl([
+        { type: 'session_meta', payload: { id, cwd: project, git: { repository_url: url(name) } } },
+        message('user', '测试记录'),
+      ]),
+    );
+    model.managerResponses.push({ files: { [id + '-' + name + '.md']: '# 来源\n' + id } });
+    return collectSession(file);
+  };
+  const first = await collect('one', 'personal');
+  const second = await collect('two', 'upstream');
+  model.managerResponses.push({ files: { 'one-personal.md': null } });
+  await consolidateProject(project, 'one', true);
+  assert.deepEqual(
+    (await listDrafts(project)).map((d) => d.id),
+    [second.changeSets[0].id],
+  );
+  const p = await memberPaths(project);
+  await writeJson(p.config, {
+    ...memberDefaults,
+    login: 'anna',
+    enabled: true,
+    autoShare: true,
+    sensitiveCheck: false,
+  });
+  assert.equal((await sharePending(p, new AbortController().signal, async () => {})).shared.PR, 1);
+  const branches = Object.keys((await state()).pulls);
+  assert.equal(branches.length, 1);
+  assert.equal(await git(bare, ['diff', '--name-only', 'main', branches[0]]), member + 'two-upstream.md');
+  model.managerResponses.push({ files: { 'one-personal.md': '# 来源\none' } });
+  await consolidateProject(project, 'one', false);
+  assert.equal((await listDrafts(project))[0].file, first.draftPath);
+  await collect('both', 'personal');
+  await collect('both', 'upstream');
+  const original = await ledger();
+  await assert.rejects(consolidateProject(project, 'both', true), /多个代码项目/);
+  assert.deepEqual(await ledger(), original);
+  await git(project, ['remote', 'remove', 'personal']);
+  await assert.rejects(consolidateProject(project, 'one', true), /没有该会话来源/);
+  assert.deepEqual(await ledger(), original);
+});
+
 test('开放投稿提前合并或关闭，本地新稿与旧回执分离，已拒绝的改稿须成员先复核', async (t) => {
   const { project, propose, submit, state, update, bare, ledger } = await setup(t);
   for (const status of ['MERGED', 'CLOSED']) {
@@ -165,16 +228,91 @@ test('开放投稿提前合并或关闭，本地新稿与旧回执分离，已�
     row.headRefOid = await git(bare, ['rev-parse', first.branch]);
     if (status === 'MERGED') await git(bare, ['update-ref', 'refs/heads/main', row.headRefOid]);
     await update({ pulls });
-    const next = await previewForPublish(project, edit.draftPath);
+    const requested = status === 'MERGED' ? edit.draftPath : edit.changeSets[0].id;
+    const next = await draftCommand(project, 'preview', requested);
     assert.notEqual(next.id, first.id);
     assert.equal(next.changes[0].before, status === 'MERGED' ? '# 原始\n' + status : null);
     assert.equal((await listDrafts(project))[0].id, next.id);
     assert.equal((await ledger()).groups[first.id].published.number, first.number);
     if (status === 'CLOSED') assert.equal(next.memberEdit, true);
-    const receipt = await publish(next);
+    const receipt = await draftCommand(project, 'publish', requested);
+    assert.equal(receipt.id, next.id);
+    assert.equal((await draftCommand(project, 'publish', requested)).number, receipt.number);
+    assert.equal((await draftCommand(project, 'publish', initial.draftPath)).number, first.number);
     assert.notEqual(receipt.branch, first.branch);
     assert.equal(await git(bare, ['show', receipt.branch + ':' + member + file]), '# 修订\n' + status + '2');
   }
+});
+
+test('PR 已创建但回执查询中断，核对成员、分支和真实提交后才能续改已合入版本', async (t) => {
+  const { project, propose, submit, state, update, bare, ledger } = await setup(t);
+  const first = await propose('before', { 'note.md': '# 初稿\nbefore' });
+  await update({ failPrView: true });
+  await assert.rejects(submit(first.draftPath), /无法获取 PR 详情/);
+  const { pulls } = await state(),
+    [branch] = Object.keys(pulls);
+  const row = pulls[branch];
+  row.state = 'MERGED';
+  row.headRefOid = await git(bare, ['rev-parse', branch]);
+  await git(bare, ['update-ref', 'refs/heads/main', row.headRefOid]);
+  await git(bare, ['update-ref', '-d', 'refs/heads/' + branch]);
+  await sync(project);
+  const revise = () => propose('after', { 'note.md': '# 续改\nafter' });
+  row.author.login = 'other';
+  await update({ failPrView: false, pulls });
+  await assert.rejects(revise(), /无法确认中断投稿/);
+  row.author.login = 'anna';
+  row.headRefOid = await git(bare, ['rev-parse', 'main^']);
+  await update({ pulls });
+  await assert.rejects(revise(), /文件差异与预览不一致/);
+  assert.ok((await ledger()).groups[first.changeSets[0].id].intent);
+  row.headRefOid = await git(bare, ['rev-parse', 'main']);
+  await update({ pulls });
+  const next = await revise();
+  const receipt = await submit(next.draftPath);
+  assert.equal(receipt.number, 2);
+  assert.equal((await submit(next.draftPath)).number, receipt.number);
+  assert.equal(await git(bare, ['show', 'main:' + member + 'note.md']), '# 初稿\nbefore');
+  assert.equal(await git(bare, ['show', receipt.branch + ':' + member + 'note.md']), '# 续改\nafter');
+  assert.equal((await ledger()).groups[first.changeSets[0].id].published.number, 1);
+  assert.deepEqual(await listDrafts(project), []);
+});
+
+test('个人投稿改投其他目标或来源变化后，不更新其分支或另开 PR', async (t) => {
+  const { project, propose, submit, state, update, bare } = await setup(t);
+  const first = await propose('one', { 'note.md': '# 初稿\none' });
+  const receipt = await submit(first.draftPath);
+  const branch = receipt.branch;
+  const head = () => git(bare, ['rev-parse', branch]);
+  const original = await head();
+  const before = await state();
+  const changed = (fields) => ({ ...before, pulls: { [branch]: { ...before.pulls[branch], ...fields } } });
+  const amend = () => propose('two', { 'note.md': '# 第二版\ntwo' });
+  await git(bare, ['update-ref', 'refs/heads/release', 'main']);
+  await update(changed({ baseRefName: 'release' }));
+  await assert.rejects(amend(), /无法核对/);
+  await update(before);
+  const edit = await amend();
+  const preview = await previewForPublish(project, edit.draftPath);
+  for (const fields of [
+    { baseRefName: 'release' },
+    { headRepositoryOwner: { login: 'other' } },
+    { isCrossRepository: true },
+    { author: { login: 'other' } },
+  ]) {
+    // Simulate a change after the collector's last read, before core pushes.
+    await update(before);
+    await assert.rejects(
+      publish(preview, undefined, () => writeFileSync(process.env.GH_STATE, JSON.stringify(changed(fields)))),
+      /无法核对/,
+    );
+    assert.equal(await head(), original);
+    assert.equal(Object.keys((await state()).pulls).length, 1);
+  }
+  await update(before);
+  assert.equal((await publish(preview)).number, receipt.number);
+  assert.notEqual(await head(), original);
+  assert.equal(await git(bare, ['show', branch + ':' + member + 'note.md']), '# 第二版\ntwo');
 });
 
 test('建 PR 中断后续改，再次中断仍可重试同一分支，不覆盖第三方的提交', async (t) => {

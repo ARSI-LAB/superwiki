@@ -216,7 +216,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       c.user.login.toLowerCase() === actor.toLowerCase() ? parseCuratorReceipt(c.body)?.receipt : undefined;
     function discussionVersion(current: Issue, rows: Comment[]) {
       return digest([
-        ...(current.reopened || journal.round ? [current.reopened ?? journal.round] : []),
+        ...(current.reopened || journal.round ? [[current.reopened, journal.round]] : []),
         current.title,
         current.body,
         rows
@@ -334,7 +334,9 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
         version,
         base: commit,
         owners: ownersOf(current),
-        input,
+        // Wiki changes can warrant a fresh investigation without changing the public answer.
+        // A lost comment response or close request must not publish that same answer twice.
+        input: digest(['issue-answer', version, answer.trim()]),
         summary:
           answer + (commit === base ? '' : '\n\nWiki 更新：https://github.com/' + repo + '/commit/' + commit),
       };

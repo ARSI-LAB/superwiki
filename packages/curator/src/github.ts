@@ -69,6 +69,7 @@ export interface Host {
   meta(): Promise<Meta>;
   pull(n: number): Promise<Pull>;
   issue(n: number): Promise<Issue>;
+  lastReopen(n: number): Promise<{ id: number; created_at: string } | undefined>;
   handoff(expected: Issue, target: WorkTarget): Promise<WorkSnapshot>;
   pullPaths(n: number): Promise<string[]>;
 
@@ -133,16 +134,17 @@ export function makeHost(repo: string, projectId: string): Host {
       assignee?: { login: string } | null;
       created_at: string;
     }>('/issues/' + n + '/events?per_page=100');
+  const lastReopen = async (n: number) =>
+    (await issueEvents(n)).findLast((event) => event.event === 'reopened');
   return {
+    lastReopen,
     login: currentLogin,
     meta: () => get<Meta>(''),
     pull: (n) => get<Pull>('/pulls/' + n),
     issue: async (n) => {
       const issue = await get<Issue>('/issues/' + n);
-      if (issue.state === 'open' && isProjectQuestion(issue, projectId)) {
-        const events = await issueEvents(n);
-        issue.reopened = events.findLast((event) => event.event === 'reopened')?.id;
-      }
+      if (issue.state === 'open' && isProjectQuestion(issue, projectId))
+        issue.reopened = (await lastReopen(n))?.id;
       return issue;
     },
     closeIssue: (n) => mutate<Issue>('PATCH', '/issues/' + n, { state: 'closed', state_reason: 'completed' }),

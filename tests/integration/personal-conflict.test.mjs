@@ -67,6 +67,7 @@ for (const team of [false, true]) {
     ]);
     await git(dir, ['push', bare, 'main']);
     let base = await git(dir, ['rev-parse', 'HEAD']);
+    const secondary = project + '/members/anna/paired.md';
     const d = {
       id: (team ? 'tc-' : 'pc-') + 'b'.repeat(24),
       login: team ? 'team' : author,
@@ -75,7 +76,7 @@ for (const team of [false, true]) {
       observations: ['007', '7'],
       sources: ['源 A', '源 B'],
       options: ['文本比较', '数值比较'],
-      targets: [target],
+      targets: team ? [target] : [target, secondary],
     };
     let issue;
     if (team) {
@@ -133,6 +134,11 @@ for (const team of [false, true]) {
           ctx.humanOpinions.length === 2 ? ['保留前导零', '确认修订后重开'] : ['保留前导零'],
         );
         assert.equal(ctx.source, issue.html_url);
+        if (!team && ctx.revisionRequests.length) {
+          assert.ok(ctx.proposedPaths.includes(secondary));
+          assert.match(ctx.targets[secondary], /保留原始拼写/);
+          assert.match(ctx.targets[target], /默认按文本比较/);
+        }
         await duringInvestigation?.();
         return {
           status: decision,
@@ -147,6 +153,9 @@ for (const team of [false, true]) {
                       '# 标识符\n\n默认按文本比较。' +
                       (ctx.revisionRequests.length ? '\n仅限已核实的字段。' : ''),
                   },
+                  ...(!team && !ctx.proposedPaths.length
+                    ? [{ path: secondary, body: '# 对应示例\n\n保留原始拼写。' }]
+                    : []),
                 ]
               : [],
         };
@@ -240,7 +249,12 @@ for (const team of [false, true]) {
     assert.deepEqual(pr.assignees, []);
     assert.ok(!(await state()).issue.labels.some((l) => l.name === 'needs-human'));
     assert.deepEqual((await state()).issue.assignees, []);
-    assert.equal(await git(dir, ['--git-dir', bare, 'diff', '--name-only', base, pr.headRefName]), target);
+    assert.equal(
+      await git(dir, ['--git-dir', bare, 'diff', '--name-only', base, pr.headRefName]),
+      d.targets.join('\n'),
+    );
+    const secondaryBlob = () => git(dir, ['--git-dir', bare, 'rev-parse', pr.headRefName + ':' + secondary]);
+    const originalSecondary = team ? undefined : await secondaryBlob();
     assert.match(
       await git(dir, ['--git-dir', bare, 'show', pr.headRefName + ':' + target]),
       /issues\/7#issuecomment-/,
@@ -271,6 +285,33 @@ for (const team of [false, true]) {
     await run();
     assert.equal((await state()).pr.headRefOid, requested.pr.headRefOid);
     assert.deepEqual((await state()).pr.assignees, requested.pr.assignees);
+    if (!team) {
+      // An independent edit to the same page must not be overwritten by a later review.
+      const commit = async (message) => {
+        await git(dir, ['add', secondary]);
+        await git(dir, [
+          '-c',
+          'user.name=test',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit',
+          '-qm',
+          message,
+        ]);
+        await git(dir, ['push', bare, 'main']);
+      };
+      await writeFile(path.join(dir, secondary), '# 主干独立修改');
+      await commit('新增同名经验');
+      await assert.rejects(
+        run('resolved', () => assert.fail('冲突稿件不能自动改写')),
+        /主干与裁决稿同时修改/,
+      );
+      assert.equal(await secondaryBlob(), originalSecondary);
+      assert.equal(await git(dir, ['--git-dir', bare, 'show', 'main:' + secondary]), '# 主干独立修改');
+      await rm(path.join(dir, secondary));
+      await commit('维护者已处理重名');
+      base = await git(dir, ['rev-parse', 'HEAD']);
+    }
     requested.pr.reviews = [
       { state: 'CHANGES_REQUESTED', body: '请注明核实范围。', submittedAt: new Date().toISOString() },
     ];
@@ -288,6 +329,7 @@ for (const team of [false, true]) {
     await save({ ...requested, lagHead: requested.pr.headRefOid });
     await assert.rejects(run(), /审阅或分派/);
     assert.notEqual((await state()).pr.headRefOid, requested.pr.headRefOid);
+    if (!team) assert.equal(await secondaryBlob(), originalSecondary);
     if (team) {
       const takeover = await state();
       takeover.pr.assignees = [{ login: 'replacement' }];
@@ -326,9 +368,23 @@ for (const team of [false, true]) {
     ]);
     assert.equal(await git(dir, ['--git-dir', bare, 'ls-tree', 'main', '--', 'storefront/curator']), '');
     s.pr.state = 'MERGED';
+    s.pr.mergedAt = '2026-12-15T01:10:00Z';
+    s.events = [{ id: 1, event: 'reopened', created_at: '2026-12-15T01:09:00Z' }];
     await save(s);
     assert.equal((await run())[0].status, 'MERGED');
     assert.equal((await state()).issue.state, 'closed');
     assert.deepEqual(await run(), []);
+    const reopened = await state();
+    reopened.issue.state = 'open';
+    reopened.events.push({ id: 2, event: 'reopened', created_at: '2026-12-15T01:11:00Z' });
+    await save(reopened);
+    await addComment(team ? 'maintainer' : author, '新增反例，请重新核对。');
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await run('resolved', () => assert.fail('不能沿用已合入的 PR')))[0].status, 'reopened');
+      const pending = await state();
+      assert.equal(pending.issue.state, 'open');
+      assert.ok(pending.issue.labels.some((l) => l.name === 'needs-human'));
+      assert.equal(pending.pr.state, 'MERGED');
+    }
   });
 }

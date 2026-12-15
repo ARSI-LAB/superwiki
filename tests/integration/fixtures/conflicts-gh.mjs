@@ -69,7 +69,9 @@ else if (command === 'api' && action === '--paginate')
         : []
       : args.some((s) => /\/issues\/\d+\/comments/.test(s))
         ? state.comments
-        : [],
+        : args.some((s) => /\/issues\/\d+\/events/.test(s))
+          ? (state.events ?? [])
+          : [],
   ]);
 else if (command === 'api' && action.includes('/collaborators/'))
   emit({ permission: action.includes('/maintainer/') ? 'admin' : 'read' });

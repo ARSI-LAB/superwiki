@@ -27,6 +27,13 @@ async function codeIdentity(dir: string) {
   ]);
   return { common: await realpath(resolve(dir, common)), remote };
 }
+// A checkout without origin can still have several explicitly configured remotes.
+export async function checkoutRemotes(dir: string) {
+  const names = (await git(dir, ['remote'])).split('\n').filter(Boolean);
+  return Promise.all(
+    names.map(async (name) => gitRemoteId(await git(dir, ['config', '--get', 'remote.' + name + '.url']))),
+  );
+}
 function localDirectory(hint: string) {
   if (hint.startsWith('file://')) {
     const url = URL.parse(hint);
@@ -94,16 +101,7 @@ export class SessionProjects {
     const source = await this.repos.lookup(remote);
     const codeProject = await this.repos.project(source, dirs);
     if (bound !== remote) {
-      let candidates = [bound];
-      if (local && !bound) {
-        // A checkout without origin can still have several explicitly configured remotes.
-        const names = (await git(project.projectDir, ['remote'])).split('\n').filter(Boolean);
-        candidates = await Promise.all(
-          names.map(async (name) =>
-            gitRemoteId(await git(project.projectDir, ['config', '--get', 'remote.' + name + '.url'])),
-          ),
-        );
-      }
+      const candidates = local && !bound ? await checkoutRemotes(project.projectDir) : [bound];
       if (candidates.length && !candidates.includes(remote)) {
         if (!codeProject) return null;
         const matches = await Promise.all(

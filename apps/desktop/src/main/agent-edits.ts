@@ -157,14 +157,12 @@ export function agentEdits(session: WorkspaceSession) {
           async ({ number, state }) => {
             if (state !== 'closed' && state !== 'open') throw Error('无效的 Issue 状态。');
             const n = issueNumber(number);
-            const issue = await core.getBounty(dir, n);
-            if ((issue.state === 'closed') !== (state === 'closed'))
-              await core.github(repo, ['issue', state === 'closed' ? 'close' : 'reopen', String(n)]);
+            const issue = await issues.setState(n, state);
             operations.push({
               title: 'Issue #' + n + (state === 'closed' ? ' 已关闭' : ' 已重新打开'),
               url: issue.url,
             });
-            return { url: issue.url, state };
+            return issue;
           },
           false,
         ),

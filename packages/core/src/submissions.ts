@@ -1,4 +1,4 @@
-import { currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
+import { checkMemberLogin, currentLogin, parseDefaultHead, git, github, repoURL } from './adapters.js';
 import { commitGitTree, writeGitTree } from './git-tree.js';
 import {
   checkDraftIdentity,
@@ -215,6 +215,10 @@ export async function publish(
     const recordFile = await submissionStateFile(project, path, 'receipt');
     const saved = await readJson<Submission>(recordFile);
     if (saved && saved.repo === v.repo) {
+      const login = await currentLogin();
+      checkMemberLogin(project.memberLogin, login);
+      if (saved.login.toLowerCase() !== login.toLowerCase())
+        throw Error('这份草稿已由其他账号分享。请切回原账号，或用新的草稿标识投稿。');
       if (saved.hash !== v.hash) throw new Error('这份草稿已分享。请用新的草稿标识提交更正，并引用原分享。');
       return saved;
     }

@@ -18,8 +18,9 @@ import {
   type Project,
 } from '@superwiki/core';
 import { active, catalog, ledgerPath, overlay, readLedger, stageFile } from './personal-catalog.js';
-import { inspectSubmission, interruptedHead } from './personal-submission.js';
+import { inspectSubmission, interruptedHead, recoverSubmission } from './personal-submission.js';
 import { checkWithdrawn, integrateWorkspace, sourceMarkdown, type Material } from './personal-workspace.js';
+import { checkoutRemotes } from './session-project.js';
 import {
   sourceName,
   type Candidate,
@@ -120,13 +121,30 @@ export async function confirmScope(p: Project, repo: string | null, codeProject:
     return ledger;
   });
 }
-export async function checkoutScope(p: Project, reconcile = false) {
-  const remote = await projectRemote(p.projectDir);
+async function repositoryScope(p: Project, remote: string | null, reconcile: boolean) {
   const repos = new CodeRepositories();
   const codeProject = await repos.project(await repos.lookup(remote), await boundRepositoryDirectories(p));
   const repo = githubCodeName(remote);
   if (reconcile) await confirmScope(p, repo, codeProject);
   return scopeOf({ repo, codeProject });
+}
+export async function checkoutScope(p: Project, reconcile = false) {
+  return repositoryScope(p, await projectRemote(p.projectDir), reconcile);
+}
+async function sourceScopes(p: Project) {
+  const remote = await projectRemote(p.projectDir);
+  if (remote) return new Set([await repositoryScope(p, remote, true)]);
+  // Session discovery also accepts an explicit repository among non-origin remotes.
+  // An unqualified local thread keeps its separate scope.
+  const scopes = new Set([scopeOf({ repo: null })]);
+  for (const candidate of new Set(await checkoutRemotes(p.projectDir))) {
+    if (!candidate) continue;
+    // Match previously offline entries by their exact URL, without rewriting
+    // any other project's ledger while the requested thread is still ambiguous.
+    scopes.add(scopeOf({ repo: githubCodeName(candidate) }));
+    scopes.add(await repositoryScope(p, candidate, false));
+  }
+  return scopes;
 }
 async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   const source = await catalog(p, l),
@@ -395,6 +413,7 @@ export async function consolidate(
         ),
     );
     if (rejected || !ordinary.length) continue;
+    if (prior) await recoverSubmission(p, prior);
     const sourceKeys = [...new Set([...keys, ...owners.flatMap((g) => g.keys)])];
     const id =
       prior?.id ??
@@ -491,11 +510,15 @@ export async function consolidateScope(p: Project, scope: string, keys: Set<stri
 export async function consolidateProject(dir: string, thread?: string, withdrawn?: boolean) {
   const p = await binding(dir);
   if (!p.memberLogin) throw Error('请以成员身份接入项目。');
-  const scope = await checkoutScope(p, true);
+  const scopes = thread ? await sourceScopes(p) : new Set([await checkoutScope(p, true)]);
   return withLedger(p, async (l, path) => {
+    let [scope] = scopes;
     if (thread) {
-      const topics = materials(l, scope).filter((m) => m.candidate.thread === thread);
+      const topics = [...scopes].flatMap((s) => materials(l, s)).filter((m) => m.candidate.thread === thread);
       if (!topics.length) throw Error('本项目没有该会话来源。');
+      scope = scopeOf(topics[0].candidate);
+      if (topics.some((m) => scopeOf(m.candidate) !== scope))
+        throw Error('此会话在多个代码项目中都有来源，请在对应仓库的检出中操作。');
       const affected = new Set(topics.map(({ candidate }) => candidate.key));
       for (const { candidate } of topics) {
         l.sources[candidate.key].withdrawn = withdrawn;
@@ -574,6 +597,10 @@ async function continueAfterClose(p: Project, l: Ledger, path: string, g: Group,
   };
   await selectFile(p, next);
   l.groups[id] = next;
+  // A CLI user may reuse the exact path supplied to "draft preview". Keep
+  // only the unpublished file pointing at this successor, not the PR's v1 file.
+  const alias = g.selected && l.projections?.[g.selected.file];
+  if (alias?.group === g.id) alias.group = next.id;
   if (next.selected)
     (l.projections ??= {})[next.selected.file] = {
       name: changes[0].name,
@@ -594,6 +621,10 @@ export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group
   if (g.obsolete || g.closed || g.published?.kind === 'issue') return g;
   const candidate = l.runs[g.keys[0]]?.candidate;
   if (!candidate) return g;
+  if (await recoverSubmission(p, g)) {
+    await writeJson(path, l);
+    return g;
+  }
   const remoteChanged = await inspectSubmission(p, g);
   if (g.closed) {
     if (!g.published && g.previousSubmission) return continueAfterClose(p, l, path, g, candidate);
@@ -645,8 +676,9 @@ export function selectGroup(l: Ledger, input: string, projectDir: string) {
   };
   const live = Object.values(l.groups).filter((g) => !g.obsolete);
   if (Object.hasOwn(l.groups, input)) {
-    if (l.groups[input].obsolete) throw Error('此项已被后续改稿取代，请刷新待分享列表。');
-    return checked(l.groups[input]);
+    const group = l.groups[l.groups[input].previewTarget ?? input];
+    if (!group || group.obsolete) throw Error('此项已被后续改稿取代，请刷新待分享列表。');
+    return checked(group);
   }
   const canonical = (s: string) => {
     const path = resolve(projectDir, s);

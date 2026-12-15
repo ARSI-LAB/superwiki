@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { repositoryFileUrl } from './wiki-links.js';
 import { hasLabel, openRepositoryIssues } from './github-items.js';
 import { issueTimeline, assignmentReplies, humanStep } from './issue-replies.js';
-import { currentLogin, github, repoSlug } from './adapters.js';
+import { checkMemberLogin, currentLogin, github, repoSlug } from './adapters.js';
 import { binding, local, locked, readJson, writeJson } from './local.js';
 import { memberDirectory, validWikiSegment } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
@@ -291,6 +291,7 @@ export async function createBounty(projectDir: string, draft: TeamQuestion, turn
   const actor = await currentLogin().catch((error) => {
     throw new Error('GitHub 暂时无法连接或登录已失效，请核对 gh auth status 后重试。', { cause: error });
   });
+  checkMemberLogin(project.memberLogin, actor);
   const key = createHash('sha256')
     .update(JSON.stringify([actor, turnId, draft.title.trim(), draft.body]))
     .digest('hex');
@@ -363,14 +364,19 @@ export async function createBounty(projectDir: string, draft: TeamQuestion, turn
 }
 
 export async function getBounty(projectDir: string, number: number) {
+  return (await readBounty(projectDir, number)).item;
+}
+
+export async function readBounty(projectDir: string, number: number) {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new SuperWikiError('INVALID_ARGUMENT', '团队问题编号无效。');
-  const { repo, projectId } = await binding(projectDir);
+  const project = await binding(projectDir);
+  const { repo, projectId } = project;
   const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
   if (!hasLabel(issue, 'bounty')) throw Error('该 Issue 没有团队问题标签。');
   if (!projectIssue(issue, projectId)) throw Error('该 Issue 的项目标签不唯一或不属于当前项目。');
-  return bounty(issue);
+  return { item: bounty(issue), project };
 }
 
 export type WorkKind = 'Issue' | 'PR';
@@ -530,7 +536,10 @@ export async function listActivity(projectDir: string): Promise<Activity> {
   const memberRecords = (login: string | undefined) => records.filter((r) => isUser(r.login, login ?? ''));
   let login: string | undefined;
   try {
-    const account = (login = await currentLogin());
+    const account = await currentLogin();
+    // On mismatch the offline fallback must still use the bound member's cache.
+    checkMemberLogin(p.memberLogin, account);
+    login = account;
     const [prs, humanPrs, assigned, authored, humanIssues, disputes] = await Promise.all([
       github(p.repo, [
         'pr',

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createBounty, getBounty } from './activity.js';
-import { currentLogin, github } from './adapters.js';
+import { createBounty, readBounty } from './activity.js';
+import { checkMemberLogin, currentLogin, github } from './adapters.js';
 
 interface GitHubEntry {
   body: string | null;
@@ -11,16 +11,23 @@ interface GitHubEntry {
 export function agentIssues(dir: string, repo: string, projectId: string, turnId: string) {
   const uncertain = new Set<string>();
   const posted = new Map<string, string>();
+  async function forUpdate(number: number) {
+    const { item, project } = await readBounty(dir, number);
+    if (project.repo.toLowerCase() !== repo.toLowerCase() || project.projectId !== projectId)
+      throw Error('项目绑定已变更，请重新打开。');
+    const actor = await currentLogin();
+    checkMemberLogin(project.memberLogin, actor);
+    return { item, actor };
+  }
   async function comment(number: number, body: string) {
     if (!body.trim()) throw Error('回复不能为空。');
-    await getBounty(dir, number);
+    const { actor } = await forUpdate(number);
     const hash = createHash('sha256')
       .update(JSON.stringify([projectId, turnId, 'comment', String(number), body]))
       .digest('hex');
     const marker = '<!-- superwiki:chat ' + hash + ' -->';
     const known = posted.get(marker);
     if (known) return known;
-    const actor = await currentLogin();
     async function recover() {
       const pages: GitHubEntry[][] = JSON.parse(
         await github(repo, [
@@ -61,5 +68,11 @@ export function agentIssues(dir: string, repo: string, projectId: string, turnId
       return createBounty(dir, { title, body }, turnId);
     },
     comment,
+    async setState(number: number, state: 'open' | 'closed') {
+      const { item } = await forUpdate(number);
+      if ((item.state === 'closed') !== (state === 'closed'))
+        await github(repo, ['issue', state === 'closed' ? 'close' : 'reopen', String(number)]);
+      return { url: item.url, state };
+    },
   };
 }

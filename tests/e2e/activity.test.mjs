@@ -176,6 +176,35 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
       ).notified;
     assert.deepEqual((await receipts()).sort(), [repo + '#user:demo:12', repo + '#user:demo:21']);
 
+    await t.test('切换 gh 登录不串待办、缓存和通知，切回原账号后恢复刷新', async () => {
+      const refresh = () => page.evaluate(() => window.superwiki.refreshActivity('personal', true));
+      const cache = () => page.evaluate(() => window.superwiki.activityCache('personal'));
+      const original = await cache();
+      assert.equal(original.login, 'demo');
+      const other = issue(16, '其他账号的待办', 'worker', 'another');
+      other.labels.push(label('needs-human'));
+      await writeFile(
+        env.GH_STATE,
+        JSON.stringify({ ...host, login: 'another', issues: [...host.issues, other] }),
+      );
+      const switched = await refresh();
+      assert.equal(switched.stale, true);
+      assert.match(switched.error, /账号与项目成员不一致/);
+      assert.equal(switched.login, 'demo');
+      assert.deepEqual(switched.items, original.items);
+      assert.deepEqual(await cache(), original);
+      assert.ok(!(await app.evaluate(() => globalThis.testReminders)).includes(other.title));
+      assert.deepEqual((await receipts()).sort(), [repo + '#user:demo:12', repo + '#user:demo:21']);
+      await writeFile(env.GH_STATE, JSON.stringify({ ...host, offline: true }));
+      const offline = await refresh();
+      assert.equal(offline.stale, true);
+      assert.deepEqual(offline.items, original.items);
+      await writeFile(env.GH_STATE, JSON.stringify(host));
+      const restored = await refresh();
+      assert.equal(restored.stale, false);
+      assert.equal(restored.login, 'demo');
+    });
+
     await page.clock.install();
     await go('团队问答');
     await item('团队其他问题').waitFor();
@@ -225,6 +254,11 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await questionDialog.getByRole('alert').filter({ hasText: 'GitHub 暂时无法连接' }).waitFor();
     assert.deepEqual(await position(dialogHeading), dialogPosition);
     assert.equal(await questionDialog.getByLabel('问题标题').inputValue(), '如何验证 #42？');
+    await writeFile(env.GH_STATE, JSON.stringify({ ...host, login: 'another' }));
+    await button('提交团队问题').click();
+    await questionDialog.getByRole('alert').filter({ hasText: '账号与项目成员不一致' }).waitFor();
+    assert.equal(await body.inputValue(), freeform);
+    assert.deepEqual(JSON.parse(await readFile(env.GH_STATE, 'utf8')).issues, host.issues);
     await writeFile(env.GH_STATE, JSON.stringify(host));
     await button('提交团队问题').click();
     const receiptDialog = page.getByRole('dialog', { name: '问题已提交' });

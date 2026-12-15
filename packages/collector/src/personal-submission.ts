@@ -1,16 +1,89 @@
 import { posix } from 'node:path';
-import { git, gitBytes, github, mirror, personalPage, sha, type Project } from '@superwiki/core';
+import {
+  git,
+  gitBytes,
+  github,
+  mirror,
+  personalPage,
+  readWikiPull,
+  sha,
+  submissionStateFile,
+  verifyWikiReceipt,
+  writeJson,
+  type Submission,
+  type Project,
+} from '@superwiki/core';
 import type { Group, Change } from './personal-types.js';
 import { redactExperienceText } from './privacy.js';
+
+export async function recordSubmission(p: Project, receipt: Submission) {
+  await writeJson(
+    await submissionStateFile(p, { id: receipt.id, draftLogin: receipt.login }, 'receipt'),
+    receipt,
+  );
+  return receipt;
+}
+export function submissionBranch(p: Project, g: Group) {
+  return (
+    g.previousSubmission?.branch ?? 'submissions/' + p.memberLogin + '/' + p.projectId + '/' + g.id + '-inbox'
+  );
+}
+// The PR may already exist even when its creation response or final read was
+// lost. Recover it before discarding the old intent or replacing its text.
+export async function recoverSubmission(p: Project, g: Group) {
+  if (!g.intent || g.published || g.previousSubmission) return false;
+  const branch = submissionBranch(p, g);
+  const rows: { url: string; author: { login: string }; headRefName: string; isCrossRepository: boolean }[] =
+    JSON.parse(
+      await github(p.repo, [
+        'pr',
+        'list',
+        '--state',
+        'all',
+        '--head',
+        branch,
+        '--json',
+        'url,author,headRefName,isCrossRepository',
+      ]),
+    );
+  if (!rows.length) return false;
+  const [row] = rows;
+  if (
+    rows.length !== 1 ||
+    row.headRefName !== branch ||
+    row.isCrossRepository !== false ||
+    row.author?.login?.toLowerCase() !== p.memberLogin?.toLowerCase()
+  )
+    throw Error('无法确认中断投稿的仓库、成员或分支，请在 GitHub 核对。');
+  const { head, merged } = await verifyWikiReceipt(await mirror(p), p.repo, p.repo, {
+    url: row.url,
+    branch,
+    tree: g.intent.tree,
+    login: p.memberLogin,
+    base: g.intent.base,
+    previousHead: g.previousHead,
+  });
+  g.published = await recordSubmission(p, {
+    login: p.memberLogin!,
+    repo: p.repo,
+    id: g.id,
+    number: Number(row.url.split('/').at(-1)),
+    url: row.url,
+    branch,
+    hash: g.intent.hash,
+    title: g.title,
+  });
+  g.previousHead = head;
+  if (merged) g.closed = true;
+  return true;
+}
 
 // A push can succeed before GitHub creates the PR or returns its receipt.
 // Only the exact commit described by the saved intent may be replaced.
 export async function interruptedHead(p: Project, g: Group) {
   if (!g.intent || g.published) return g.previousHead;
   const dir = await mirror(p);
-  const branch =
-    g.previousSubmission?.branch ??
-    'submissions/' + p.memberLogin + '/' + p.projectId + '/' + g.id + '-inbox';
+  const branch = submissionBranch(p, g);
   const ref = 'refs/heads/' + branch;
   const remote = await git(dir, ['ls-remote', '--refs', 'origin', ref]);
   if (!remote) return g.previousHead;
@@ -32,10 +105,16 @@ export async function interruptedHead(p: Project, g: Group) {
 export async function inspectSubmission(p: Project, g: Group) {
   const receipt = g.published ?? g.previousSubmission;
   if (!receipt || g.closed) return false;
-  const row = JSON.parse(
-    await github(p.repo, ['pr', 'view', String(receipt.number), '--json', 'state,headRefOid,headRefName']),
+  const dir = await mirror(p);
+  const row = await readWikiPull(
+    dir,
+    p.repo,
+    p.repo,
+    { url: receipt.url, branch: receipt.branch, login: p.memberLogin },
+    undefined,
+    true,
   );
-  if (row.headRefName !== receipt.branch || !sha(row.headRefOid)) throw Error('个人投稿的分支与回执不一致。');
+  if (Number(row.number) !== receipt.number) throw Error('个人投稿的编号与回执不一致。');
   if (row.state === 'MERGED' || row.state === 'CLOSED') {
     g.closed = true;
     g.rejected = row.state === 'CLOSED';
@@ -47,7 +126,6 @@ export async function inspectSubmission(p: Project, g: Group) {
     return false;
   }
   if (g.conflict) throw Error('待决问题的投稿已被修改，需要核对双方依据。');
-  const dir = await mirror(p);
   await git(dir, ['fetch', '--no-tags', 'origin', 'refs/heads/' + receipt.branch]);
   if (!g.base || !sha(g.base)) throw Error('投稿缺少可核对的基线。');
   const parent = await git(dir, ['merge-base', g.base, row.headRefOid]);

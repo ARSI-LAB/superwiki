@@ -62,6 +62,25 @@ const call=${callAgentTool};
     await call('comment_issue',{number:'2',body:'请提供版本。'});
     await call('set_issue_state',{number:'2',state:'closed'});
     answer='已核对原文并创建问题。';sources=[page.path];
+  } else if(question==='换号后尝试操作团队问题') {
+    for(const [name,args] of [
+      ['create_issue',{title:'换号',body:'测试提问'}],
+      ['comment_issue',{number:'1',body:'测试回复'}],
+      ['set_issue_state',{number:'1',state:'closed'}],
+      ['set_issue_state',{number:'2',state:'open'}],
+    ]) {
+      const failure=await call(name,args).then(()=>'',e=>e.message);
+      if(!failure.includes('账号与项目成员不一致'))throw Error(name+' 未按预期拒绝：'+failure);
+    }
+    answer='当前账号与项目成员不一致，未修改团队问题。';
+  } else if(question==='查看当前项目的团队问题') {
+    const items=await call('search_issues',{query:''});
+    if(items.map(i=>i.number).sort().join(',')!=='1,2')throw Error('问题列表的项目范围错误');
+    const first=await call('read_issue',{number:'1'});
+    if(first.number!==1)throw Error('当前项目问题不可读');
+    const failure=await call('read_issue',{number:'3'}).then(()=>'',e=>e.message);
+    if(!failure.includes('当前项目的团队提问'))throw Error('未拒绝多项目问题');
+    answer='只读取了唯一属于当前项目的问题。';
   } else {
     if(question==='验证重试'){
       if(conversation.length) throw Error('新对话带入了旧上下文');
@@ -300,7 +319,13 @@ const call=${callAgentTool};
     const preview = page.getByRole('dialog', { name: '确认团队提问' });
     await preview.getByText(fixture.repo + ' / storefront', { exact: true }).waitFor();
     assert.match(await preview.getByTestId('agent-edit-preview').textContent(), /预览刷新间隔是多少？/);
+    const initial = await github();
+    assert.deepEqual(initial.issues ?? [], []);
+    await writeFile(fixture.env.GH_STATE, JSON.stringify({ ...initial, login: 'another' }));
+    await preview.getByRole('button', { name: '确认提交 Issue' }).click();
+    await preview.getByRole('alert').filter({ hasText: '账号与项目成员不一致' }).waitFor();
     assert.deepEqual((await github()).issues ?? [], []);
+    await writeFile(fixture.env.GH_STATE, JSON.stringify(initial));
     await preview.getByRole('button', { name: '确认提交 Issue' }).click();
     await button('查看已提交的 Issue').waitFor();
     await button('知识库').click();
@@ -374,6 +399,34 @@ const call=${callAgentTool};
     assert.equal(issues.at(-1).state, 'CLOSED');
     assert.equal(issues.at(-1).comments.length, 1);
     assert.equal(await answer.last().getByRole('button', { name: '预览并提交 Issue' }).count(), 0);
+  });
+  await t.test('换号后 Agent 不能创建、回复、关闭或重开原项目的团队问题', async () => {
+    const initial = await github();
+    await writeFile(fixture.env.GH_STATE, JSON.stringify({ ...initial, login: 'another' }));
+    try {
+      await question.fill('换号后尝试操作团队问题');
+      await question.press('Enter');
+      await page.getByText('当前账号与项目成员不一致，未修改团队问题。').waitFor();
+      assert.deepEqual((await github()).issues, initial.issues);
+    } finally {
+      await writeFile(fixture.env.GH_STATE, JSON.stringify(initial));
+    }
+  });
+  await t.test('Agent 搜索和按编号查看均排除多项目标签的问题', async () => {
+    const initial = await github();
+    const first = initial.issues[0];
+    const ambiguous = { ...first, number: 3, labels: [...first.labels, { name: 'project:other' }] };
+    await writeFile(
+      fixture.env.GH_STATE,
+      JSON.stringify({ ...initial, issues: [...initial.issues, ambiguous] }),
+    );
+    try {
+      await question.fill('查看当前项目的团队问题');
+      await question.press('Enter');
+      await page.getByText('只读取了唯一属于当前项目的问题。').waitFor();
+    } finally {
+      await writeFile(fixture.env.GH_STATE, JSON.stringify(initial));
+    }
   });
   await t.test('对话直接编辑、移动 Wiki 文件并提交实际的 Git 树', async () => {
     await question.fill('整理验收页并直接提交 PR');

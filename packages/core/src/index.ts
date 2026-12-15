@@ -62,7 +62,7 @@ export {
   checkConflict,
   type ExperienceConflict,
 } from './personal-experience.js';
-export { publishWikiRevision } from './wiki-publish.js';
+export { publishWikiRevision, readWikiPull, verifyWikiReceipt } from './wiki-publish.js';
 export { snapshotState, mirror } from './knowledge.js';
 export { atomicWrite, maybeRead, writeNewFile } from './local.js';
 export { publish } from './submissions.js';

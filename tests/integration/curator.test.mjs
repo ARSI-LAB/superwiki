@@ -441,10 +441,49 @@ test('两次扫描之间原文重开后发布本轮结论，重试不重复评�
   f.issue.reopened = 100;
   assert.equal((await check()).status, 'closed');
   assert.equal((await check()).status, 'closed');
+  // The local close is authoritative even if GitHub still returns the previous reopen event.
+  f.issue.state = 'open';
+  f.agent.bounty = async () => ({ summary: '再次核实', resolved: true, answer: '本轮结论2' });
+  assert.equal((await check()).status, 'closed');
   assert.deepEqual(
     f.comments.map((c) => c.body.split('\n')[0]),
-    ['本轮结论1', '本轮结论2'],
+    ['本轮结论1', '本轮结论2', '本轮结论2'],
   );
+});
+
+test('结案中断后主干前进会重新核实，只有新讨论或变化的结论需要另行回复', async (t) => {
+  for (const failure of ['评论回执丢失', '关单失败', '结论更正', '补充追问']) {
+    const f = await fixture(t);
+    const check = () => processItem(slug, 'bounty', 6, f.opts);
+    let answer = '已核实原结论。';
+    f.agent.bounty = async () => ({ summary: '已核实', resolved: true, answer });
+    const { comment, closeIssue } = f.host;
+    if (failure === '评论回执丢失')
+      f.host.comment = async (number, body) => {
+        await comment(number, body);
+        throw Error('送达后中断');
+      };
+    else
+      f.host.closeIssue = async () => {
+        throw Error('关单前中断');
+      };
+    await assert.rejects(check(), /中断/);
+    assert.equal(f.comments.length, 1);
+    assert.equal(f.issue.state, 'open');
+    Object.assign(f.host, { comment, closeIssue });
+    g(f.work, ['switch', 'main']);
+    await put(f.work, 'storefront/members/other/note.md', '# 新材料');
+    g(f.work, ['add', '.']);
+    g(f.work, ['commit', '-qm', '其他成员投稿']);
+    g(f.work, ['push', 'origin', 'main']);
+    if (failure === '结论更正') answer = '新证据更正了原结论。';
+    if (failure === '补充追问') await comment(6, '能再核实一次吗？');
+    const count = f.comments.length;
+    const sent = failure === '结论更正' || failure === '补充追问';
+    assert.equal((await check()).status, 'closed');
+    assert.equal(f.comments.length, count + Number(sent), failure);
+    assert.equal(f.comments.at(-1).body.split('\n')[0], answer);
+  }
 });
 
 test('团队 Curator 可选择不分派、分次发表不同证据，重复调用复用同一评论', async (t) => {
