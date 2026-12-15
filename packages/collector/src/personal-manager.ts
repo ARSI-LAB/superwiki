@@ -1,7 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { assetsRoot } from '@superwiki/core';
+import { collectorPrompt } from './prompts.js';
 import { personalRuntime, agentEnvironment } from './personal-runtime.js';
 import { collectorProvider } from './provider.js';
 import { accountOptions, checkAccount } from './account.js';
@@ -19,7 +17,7 @@ export async function editInbox(workspace: string, signal?: AbortSignal) {
   const { model } = provider;
   const key = provider.key;
   const log = managerLog(workspace, runtime.workspace, key);
-  const prompt = await readFile(join(assetsRoot(), 'collector', 'personal-experience-manager.md'), 'utf8');
+  const prompt = await collectorPrompt('personal-experience-manager.md');
   const quote = JSON.stringify;
   const paths = [
     [':minimal', 'read'],

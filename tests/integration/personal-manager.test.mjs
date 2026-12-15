@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { appendFile, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -193,6 +193,48 @@ test('手动采集与后台共享一次提取，空提取保留旧来源，无�
   await collectSession(file);
   assert.equal(service.requests.length, attempts);
   assert.equal(service.managerRequests.length, reviews);
+});
+
+test('整合失败的旧来源在会话离开扫描窗口后仍可补跑，限制工作区留存', async (t) => {
+  const project = await mkdtemp(path.join(tmpdir(), 'personal-backlog-'));
+  t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
+  await exec('git', ['init', '-q'], { cwd: project });
+  const state = path.join(project, '.superwiki');
+  await mkdir(state);
+  await writeFile(
+    path.join(state, 'config.json'),
+    JSON.stringify({ projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' }),
+  );
+  const service = await collectorService(t);
+  const env = { ...service.env, SUPERWIKI_CODEX_TRACE_HOME: path.join(project, 'trace') };
+  const original = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [k, v] of Object.entries(original))
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+  });
+  const file = await rollout(
+    path.join(env.SUPERWIKI_CODEX_TRACE_HOME, 'sessions', 'old.jsonl'),
+    project,
+    'old',
+  );
+  service.managerResponses.push(503, 503, 503);
+  await assert.rejects(collectSession(file), /503/);
+  await rm(file);
+  const retry = () => collectRecentSessions(project, new Date().toISOString());
+  await assert.rejects(retry(), /503/);
+  await assert.rejects(retry(), /503/);
+  const [saved] = await retry();
+  assert.equal(saved.threadId, 'old');
+  assert.equal(saved.status, 'created');
+  assert.equal(service.requests.length, 1);
+  assert.deepEqual(await retry(), []);
+  assert.equal(service.managerRequests.length, 4);
+  assert.equal(
+    (await readdir(path.join(path.dirname(saved.experiences[0].sourcePath), '../runs'))).length,
+    3,
+  );
 });
 
 test('另一设备新增不同文件名的同义经验后，旧预览不能投稿；本地手改进入重新调查', async (t) => {

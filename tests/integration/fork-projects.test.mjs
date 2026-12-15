@@ -10,12 +10,13 @@ import {
   CodeRepositories,
   experienceRemotes,
   gitRemoteId,
+  projectRemote,
   repositoryDirectories,
 } from '../../packages/core/dist/index.js';
 import { rememberProjectLocation } from '../../packages/core/dist/project-locations.js';
 import { dream } from '../../packages/curator/dist/dreaming.js';
 import { installGh } from './fixtures/install-gh.mjs';
-import { collectorService, jsonl, message } from './fixtures/collector-service.mjs';
+import { collectorService, jsonl, message, rollout } from './fixtures/collector-service.mjs';
 
 const exec = promisify(execFile);
 const git = async (dir, ...args) =>
@@ -99,6 +100,50 @@ async function session(dir, cwd, name, source) {
   );
   return file;
 }
+
+test('唯一非 origin 远端定位本地草稿，跨项目重名保留原件和引用', async (t) => {
+  const { root, model, state, save } = await setup(t);
+  state.repositories['other/project'] = { id: 999, full_name: 'Other/Project', fork: false };
+  await save();
+  const dir = await checkout(root, 'client', 'Other/Project', 'anna');
+  const old = await collectSession(await session(root, dir, 'old', 'Other/Project'));
+  const previous = await readFile(old.draftPath, 'utf8');
+  await git(dir, 'remote', 'add', 'personal', 'git@github.com:Team/Main.git');
+  assert.equal(await projectRemote(dir), 'github.com/other/project');
+  await git(dir, 'remote', 'rename', 'origin', 'second');
+  assert.equal(await projectRemote(dir), null);
+  await git(dir, 'remote', 'remove', 'second');
+  assert.equal(await projectRemote(dir), 'github.com/team/main');
+  const drafts = path.join(dir, '.superwiki/projects/team/wiki/storefront/drafts');
+  await mkdir(drafts, { recursive: true });
+  await writeFile(path.join(drafts, 'notes.md'), '# 我的原稿\n保留成员编辑');
+  const other = path.basename(old.draftPath);
+  model.managerResponses.push(({ documents, sources }) => {
+    assert.deepEqual(
+      documents.map((d) => d.name),
+      ['notes.md'],
+    );
+    assert.match(sources[0].text, /Team\/Main/);
+    return {
+      files: {
+        [other]: '# 本项目新增\n来源：Codex 会话 `current`。',
+        'notes.md': documents[0].text + '\n[补充](./' + other + '#section)',
+      },
+    };
+  });
+  const result = await collectSession(await rollout(path.join(root, 'new.jsonl'), dir, 'current'));
+  const files = result.changeSets[0].files;
+  const renamed = files.find((f) => f !== 'notes.md');
+  assert.match(renamed, /^experience-old--verify-checkpoint-[a-f0-9]{8}\.md$/);
+  assert.equal(await readFile(old.draftPath, 'utf8'), previous);
+  assert.equal(await readFile(path.join(drafts, 'notes.md'), 'utf8'), '# 我的原稿\n保留成员编辑');
+  model.managerResponses.push(({ documents }) => {
+    assert.ok(documents.find((d) => d.name === 'notes.md').text.includes('./' + renamed + '#section'));
+    assert.ok(!documents.some((d) => d.name === other));
+    return { files: {} };
+  });
+  await collectSession(await rollout(path.join(root, 'later.jsonl'), dir, 'later'));
+});
 
 test('成员 fork 无需 upstream；按同一项目匹配，保留来源，隔离成员、Wiki 和独立下游', async (t) => {
   const { root, state, save, model } = await setup(t);

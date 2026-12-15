@@ -74,6 +74,8 @@ export interface MemberRun {
 export interface MemberProgress {
   runs?: MemberRun[];
   autoScanStartedAt?: string;
+  attemptedReviewSlot?: string;
+  reviewSince?: string;
   lastRun?: string;
   lastScan?: string;
   activity?: string;

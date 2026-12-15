@@ -26,7 +26,7 @@ import { reviseSubmission } from './revise-submission.js';
 import { checkShare, submissionFields } from './share-check.js';
 import { recheckEmptyQueue } from './github.js';
 import { projectIssueTools } from './project-tools.js';
-import { agentFailure } from './agent.js';
+import { agentFailure, runIsolatedCodex } from './agent.js';
 import { digest } from './runtime-files.js';
 import {
   active,
@@ -65,12 +65,12 @@ async function runAgent(
   prompt: string,
   shapeSpec: object,
   signal: AbortSignal,
-  tools?: AgentTools,
+  tools: AgentTools,
 ) {
   const scratch = await mkdtemp(join(tmpdir(), 'superwiki-member-'));
   let endpoint: Awaited<ReturnType<typeof openAgentTools>> | undefined;
   try {
-    if (tools) endpoint = await openAgentTools(tools);
+    endpoint = await openAgentTools(tools);
     const shape = join(scratch, 'schema.json'),
       out = join(scratch, 'answer.json');
     await writeFile(shape, JSON.stringify(shapeSpec));
@@ -147,6 +147,13 @@ async function runAgent(
   }
 }
 
+// Only the outbound fields belong in a review. Keep it out of project sessions
+// and do not inherit a workbench model, tools or memory from the user's profile.
+function shareReviewer(signal: AbortSignal) {
+  return (prompt: string, schema: object) =>
+    runIsolatedCodex(prompt, schema, signal, undefined, { timeout: 15 * 60_000 });
+}
+
 export async function sharePending(p: MemberPaths, signal: AbortSignal, report: ReportMemberStep) {
   if (!(await configAt(p)).autoShare) return;
   let failed = false;
@@ -170,9 +177,7 @@ export async function sharePending(p: MemberPaths, signal: AbortSignal, report: 
         continue;
       }
       if (policy.sensitiveCheck) {
-        const findings = await checkShare(submissionFields(selection), (prompt, schema) =>
-          runAgent(p, prompt, schema, signal),
-        );
+        const findings = await checkShare(submissionFields(selection), shareReviewer(signal));
         if (findings.length) {
           pendingDrafts.push({
             file,
@@ -395,7 +400,7 @@ export async function prepareReply(
               if (config.sensitiveCheck) {
                 const findings = await checkShare(
                   contents.map((text, i) => ({ field: '文件 ' + (i + 1) + ' 正文', text })),
-                  (prompt, schema) => runAgent(p, prompt, schema, signal),
+                  shareReviewer(signal),
                 );
                 if (findings.length) throw Error('未通过敏感信息检查。' + findings.join('；'));
               }

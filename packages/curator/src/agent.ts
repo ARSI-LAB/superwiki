@@ -16,6 +16,8 @@ export function agentFailure(error: ExecFileException, stderr: string) {
     return '模型用量受限，请检查额度后重试。';
   if (/401 Unauthorized|authentication failed|not logged in|refresh.token/i.test(diagnostic))
     return '请在运行工作器的用户会话中检查 Codex 登录状态。';
+  if (/model is not supported|unsupported model/i.test(diagnostic))
+    return '当前账号不支持所选模型，请核对 Codex 的模型和账号设置。';
   if (
     /error sending request|stream disconnected|failed to connect|reconnecting\.{3}|timed out|connection (?:reset|refused)|dns error/i.test(
       diagnostic,
@@ -34,6 +36,22 @@ export async function runCodex<T>(
   options?: { timeout: number },
   signal?: AbortSignal,
 ): Promise<T> {
+  return runIsolatedCodex<T>(
+    instructions + '\n\n以下是任务输入。请输出符合 schema 的结果。\n' + JSON.stringify(context),
+    { type: 'object', additionalProperties: false, properties, required: Object.keys(properties) },
+    signal,
+    tools,
+    options,
+  );
+}
+
+export async function runIsolatedCodex<T>(
+  prompt: string,
+  shape: object,
+  signal?: AbortSignal,
+  tools?: AgentTools,
+  options?: { timeout: number },
+): Promise<T> {
   // Each invocation gets its own tools.
   const cwd = await mkdtemp(join(tmpdir(), 'superwiki-curator-agent-'));
   let endpoint: Awaited<ReturnType<typeof openAgentTools>> | undefined;
@@ -41,15 +59,7 @@ export async function runCodex<T>(
     if (tools) endpoint = await openAgentTools(tools);
     const schema = join(cwd, 'schema.json'),
       output = join(cwd, 'decision.json');
-    await writeFile(
-      schema,
-      JSON.stringify({
-        type: 'object',
-        additionalProperties: false,
-        properties,
-        required: Object.keys(properties),
-      }),
-    );
+    await writeFile(schema, JSON.stringify(shape));
     const args = [
       'exec',
       '--ignore-user-config',
@@ -105,9 +115,7 @@ export async function runCodex<T>(
         },
       );
       child.stdin?.on('error', () => {});
-      child.stdin?.end(
-        instructions + '\n\n以下是任务输入。请输出符合 schema 的结果。\n' + JSON.stringify(context),
-      );
+      child.stdin?.end(prompt);
     });
     return JSON.parse(await readFile(output, 'utf8')) as T;
   } finally {

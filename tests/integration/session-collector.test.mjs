@@ -51,6 +51,8 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
       ...process.env,
       ...model.env,
       CODEX_HOME: path.join(root, 'codex-home'),
+      // A detached worker can run while the desktop dist directory is being rebuilt.
+      SUPERWIKI_ASSETS_DIR: path.join(root, 'missing-assets'),
       SUPERWIKI_PROJECTS_HOME: path.join(root, 'locations'),
     };
   const bin = path.join(root, 'bin');

@@ -119,16 +119,25 @@ async function runOwnedMember(
         if (task === 'review') {
           const slot = reviewSlot(config, now);
           progress.nextRun = once ? undefined : reviewSlot(config, now, true);
-          const due = slot && slot > (progress.autoScanStartedAt ?? '') && slot >= config.enabledAt;
-          if (manual || (due && now.getTime() >= retryAt)) {
+          const due =
+            slot &&
+            slot > (progress.attemptedReviewSlot ?? progress.autoScanStartedAt ?? '') &&
+            slot >= config.enabledAt;
+          if (manual || due) {
+            // Keep discovery progress separate from scheduling. A failed slot must not
+            // turn into an unbounded loop, or move the first scan's seven-day window.
+            if (!manual) progress.attemptedReviewSlot = slot;
+            const since =
+              progress.reviewSince ??
+              new Date(
+                progress.autoScanStartedAt
+                  ? Date.parse(progress.autoScanStartedAt) - 60_000
+                  : now.getTime() - 7 * 86400_000,
+              ).toISOString();
+            if (!manual) progress.reviewSince = since;
             await begin(manual, now, '正在整理项目经验');
             await rm(requestFile, { force: true });
             await verifyBinding();
-            const since = new Date(
-              progress.autoScanStartedAt
-                ? Date.parse(progress.autoScanStartedAt) - 60_000
-                : now.getTime() - 7 * 86400_000,
-            ).toISOString();
             const sessions = await collectRecentSessions(p.project.projectDir, since, controller.signal);
             const count = new Set(
               sessions
@@ -152,7 +161,10 @@ async function runOwnedMember(
               if (sharing?.failed) run.status = 'partial';
             }
             progress.lastRun = now.toISOString();
-            if (!manual) progress.autoScanStartedAt = now.toISOString();
+            if (!manual) {
+              progress.autoScanStartedAt = now.toISOString();
+              delete progress.reviewSince;
+            }
             progress.error = undefined;
           }
         } else {
@@ -180,8 +192,10 @@ async function runOwnedMember(
         }
         if (!controller.signal.aborted) {
           progress.error = String(e);
-          retryAt = Date.now() + (task === 'review' ? 5 : 1) * 60_000;
-          if (task === 'scan' && config.bountyMode !== 'daily') fullScan = true;
+          if (task === 'scan') {
+            retryAt = Date.now() + 60_000;
+            if (config.bountyMode !== 'daily') fullScan = true;
+          }
         }
       }
       if (run) {

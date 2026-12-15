@@ -8,6 +8,11 @@ const root = path.resolve(cli, '../..');
 const target = process.argv[2] ? path.resolve(process.argv[2]) : cli;
 const out = path.join(target, 'dist');
 await mkdir(out, { recursive: true });
+// Detached workers outlive a desktop rebuild. Keep their prompts paired with
+// the running parser even if the distribution directory is replaced.
+const prompts = {};
+for (const name of ['stage_one_system_v2.md', 'stage_one_input_v2.md', 'personal-experience-manager.md'])
+  prompts[name] = await readFile(path.join(root, 'assets/collector', name), 'utf8');
 await build({
   absWorkingDir: cli,
   entryPoints: { cli: './src/cli.ts', curator: '@superwiki/curator/worker' },
@@ -17,6 +22,7 @@ await build({
   target: 'node24',
   format: 'esm',
   bundle: true,
+  define: { SUPERWIKI_COLLECTOR_PROMPTS: JSON.stringify(prompts) },
   banner: { js: '#!/usr/bin/env node' },
 });
 await rm(path.join(out, 'assets'), { recursive: true, force: true });

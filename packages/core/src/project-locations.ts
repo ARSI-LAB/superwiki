@@ -16,9 +16,11 @@ export function gitRemoteId(value: unknown) {
   return githubSsh ? 'github.com' + path.toLowerCase() : normalized;
 }
 
-const origin = (dir: string) => git(dir, ['config', '--get', 'remote.origin.url']).catch(() => null);
 export async function projectRemote(dir: string) {
-  return gitRemoteId(await origin(dir));
+  const remotes = (await git(dir, ['remote']).catch(() => '')).split('\n').filter(Boolean);
+  const name = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined;
+  if (!name) return null;
+  return gitRemoteId(await git(dir, ['config', '--get', 'remote.' + name + '.url']).catch(() => null));
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');

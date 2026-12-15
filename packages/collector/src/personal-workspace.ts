@@ -91,6 +91,30 @@ function conflictNote(body: string, projectId: string, login: string, key: strin
     id,
   );
 }
+// The ledger lock serializes runs for this member. Retain a small diagnostic
+// history, never the unbounded per-attempt copies of every source.
+async function createRun(root: string) {
+  const runs = join(root, 'runs');
+  await mkdir(runs, { recursive: true });
+  if (!(await lstat(root)).isDirectory() || !(await lstat(runs)).isDirectory())
+    throw Error('个人经验运行目录无效。');
+  const history = [];
+  for (const dir of await readdir(runs, { withFileTypes: true })) {
+    if (!dir.isDirectory() || !/^run-[A-Za-z0-9]{6}$/.test(dir.name)) continue;
+    const path = join(runs, dir.name);
+    history.push({ path, time: (await lstat(path)).mtimeMs });
+  }
+  for (const { path } of history.sort((a, b) => b.time - a.time).slice(2)) {
+    const entries = await readdir(path);
+    if (
+      entries.includes('baseline.git') &&
+      entries.includes('workspace') &&
+      entries.every((entry) => ['workspace', 'baseline.git', 'result.json', 'inbox.diff'].includes(entry))
+    )
+      await rm(path, { recursive: true, force: true, maxRetries: 3 });
+  }
+  return mkdtemp(join(runs, 'run-'));
+}
 export async function integrateWorkspace(
   root: string,
   projectId: string,
@@ -101,9 +125,7 @@ export async function integrateWorkspace(
   context: string,
   signal?: AbortSignal,
 ) {
-  const runs = join(root, 'runs');
-  await mkdir(runs, { recursive: true });
-  const run = await mkdtemp(join(runs, 'run-')),
+  const run = await createRun(root),
     work = join(run, 'workspace');
   for (const dir of ['raw-experiences', 'inbox', 'conflicts'])
     await mkdir(join(work, dir), { recursive: true });

@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { assetsRoot, experienceDigest } from '@superwiki/core';
+import { basename } from 'node:path';
+import { experienceDigest } from '@superwiki/core';
+import { collectorPrompt } from './prompts.js';
 import { collectorProvider } from './provider.js';
 import { accountExtract } from './account.js';
 import { maskedSecret, redactExperienceText } from './privacy.js';
@@ -147,9 +147,8 @@ export async function extract(
   signal?: AbortSignal,
   topics: { slug: string; title: string }[] = [],
 ): Promise<Experience[]> {
-  const assets = join(assetsRoot(), 'collector');
   const [system, template] = await Promise.all(
-    ['stage_one_system_v2.md', 'stage_one_input_v2.md'].map((f) => readFile(join(assets, f), 'utf8')),
+    ['stage_one_system_v2.md', 'stage_one_input_v2.md'].map(collectorPrompt),
   );
   const provider = await collectorProvider();
   const key = provider.mode === 'api' ? provider.key : '';

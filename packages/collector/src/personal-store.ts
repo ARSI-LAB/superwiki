@@ -7,6 +7,7 @@ import {
   CodeRepositories,
   experienceDigest,
   experienceRemotes,
+  githubCodeName,
   local,
   locked,
   maybeRead,
@@ -33,6 +34,7 @@ export const scopeOf = (c: Pick<Candidate, 'repo' | 'codeProject'>) =>
     : 'repo-' + experienceDigest(c.repo?.toLowerCase() ?? 'local').slice(0, 24);
 type Source = Omit<Candidate, 'key'>;
 const sourceKey = (c: Source) => experienceDigest([scopeOf(c), c.thread, c.slug]);
+const fileKey = (name: string) => name.normalize('NFC').toLowerCase();
 export async function withLedger<T>(p: Project, fn: (l: Ledger, path: string) => Promise<T>) {
   const path = await ledgerPath(p);
   return locked(path + '.lock', async () => fn(await readLedger(path), path));
@@ -44,6 +46,11 @@ function materials(l: Ledger, scope: string): Material[] {
 }
 function needsIntegration(m: Material) {
   return (m.withdrawn ? null : m.candidate.markdown) !== (m.integrated ?? null);
+}
+export function pendingCandidates(l: Ledger, scope: string) {
+  return materials(l, scope)
+    .filter(needsIntegration)
+    .map((m) => m.candidate);
 }
 export function sourceFile(path: string, c: Source) {
   if (!/^[a-z\d_-]{1,128}$/i.test(c.thread) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(c.slug))
@@ -72,6 +79,12 @@ export async function saveMaterials(p: Project, sources: Source[]) {
     return keys;
   });
 }
+export async function checkoutScope(p: Project) {
+  const remote = await projectRemote(p.projectDir);
+  const repos = new CodeRepositories();
+  const codeProject = await repos.project(await repos.lookup(remote), await boundRepositoryDirectories(p));
+  return scopeOf({ repo: githubCodeName(remote), codeProject });
+}
 async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   const source = await catalog(p, l),
     scope = scopeOf(c),
@@ -79,24 +92,37 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
     rules = await boundRepositoryDirectories(p);
   const groups = Object.values(l.groups).filter((g) => g.scope === scope);
   const known = new Map<string, string>();
-  for (const g of Object.values(l.groups)) for (const change of g.changes) known.set(change.name, g.scope);
+  const occupied = new Set([...source.pages.keys()].map(fileKey));
+  for (const g of Object.values(l.groups)) {
+    if (g.obsolete) continue;
+    for (const change of g.changes) {
+      known.set(change.name, g.scope);
+      if (!g.closed && g.id !== omit && change.after !== null) occupied.add(fileKey(change.name));
+    }
+  }
   const pages = new Map<string, Page>();
+  const single = new Set(Object.values(l.runs).map((r) => scopeOf(r.candidate))).size <= 1;
+  let localScope: string | undefined;
   for (const [name, page] of source.pages) {
     if (known.has(name)) {
       if (known.get(name) === scope) pages.set(name, page);
       continue;
     }
     const origins = experienceRemotes(page.body);
+    // An unassigned draft lives in this checkout. Do not lend it to a
+    // different code project merely because its thread was seen here first.
+    if (!origins.length && page.localFile && page.remote === null) {
+      localScope ??= await checkoutScope(p);
+      if (localScope === scope) pages.set(name, page);
+      continue;
+    }
     const related = async (remote: string) =>
       remote === 'github.com/' + c.repo?.toLowerCase() ||
       (!!c.codeProject && (await repos.project(await repos.lookup(remote), rules))?.id === c.codeProject.id);
     if (
       origins.length
         ? (await Promise.all(origins.map(related))).every(Boolean)
-        : (!!page.localFile ||
-            !c.repo ||
-            (rules.size === 1 && c.codeProject && rules.has(c.codeProject.id))) &&
-          new Set(Object.values(l.runs).map((r) => scopeOf(r.candidate))).size <= 1
+        : single && (!c.repo || (rules.size === 1 && c.codeProject && rules.has(c.codeProject.id)))
     )
       pages.set(name, page);
   }
@@ -107,7 +133,7 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   );
   const base = { ...source, pages, fingerprint: basis };
   return {
-    all: source.pages,
+    occupied,
     base,
     visible: overlay(
       base,
@@ -161,7 +187,7 @@ export async function consolidate(
     if (!group.published || group.closed || group.scope !== scope || group.conflict) continue;
     await inspectSubmission(p, group);
   }
-  const { base, visible, all: allPages } = await scoped(p, l, all[0].candidate, refresh?.id);
+  const { base, visible } = await scoped(p, l, all[0].candidate, refresh?.id);
   const keys = changed.length
     ? changed.map((m) => m.candidate.key)
     : (refresh?.keys ?? all.map((m) => m.candidate.key));
@@ -192,22 +218,31 @@ export async function consolidate(
     signal,
   );
   const latest = await binding(p.projectDir);
+  const current = await scoped(p, l, all[0].candidate, refresh?.id);
   if (
     latest.repo !== p.repo ||
     latest.projectId !== p.projectId ||
     latest.memberLogin !== p.memberLogin ||
-    (await scoped(p, l, all[0].candidate, refresh?.id)).base.fingerprint !== base.fingerprint
+    current.base.fingerprint !== base.fingerprint
   )
     throw Error('整理期间个人经验或项目绑定已改变，材料已保存，请重试。');
   const related = new Set<Group>();
   if (refresh && !refresh.conflict) related.add(refresh);
+  const occupied = new Set([...current.occupied, ...result.edits.map((e) => fileKey(e.name))]);
+  const renamed = new Map<string, string>();
   for (const edit of result.edits) {
-    if (
-      !visible.has(edit.name) &&
-      [...allPages.keys()].some((name) => name.toLowerCase() === edit.name.toLowerCase()) &&
-      !base.pages.has(edit.name)
-    )
-      throw Error('文件名与另一项目经验冲突：' + edit.name);
+    if (!visible.has(edit.name) && !base.pages.has(edit.name) && current.occupied.has(fileKey(edit.name))) {
+      // Only rename a new page. The other project's text never enters this workspace.
+      const stem =
+        Buffer.byteLength(edit.name) <= 230
+          ? edit.name.slice(0, -3) + '-' + experienceDigest(scope).slice(0, 8)
+          : 'experience-' + experienceDigest([scope, edit.name]).slice(0, 24);
+      let name = stem + '.md';
+      for (let i = 2; occupied.has(fileKey(name)); i++) name = stem + '-' + i + '.md';
+      renamed.set(edit.name, name);
+      occupied.add(fileKey(name));
+      edit.name = name;
+    }
     for (const g of Object.values(l.groups))
       if (
         !g.obsolete &&
@@ -217,6 +252,19 @@ export async function consolidate(
         (!g.published || visible.get(edit.name)?.group === g.id)
       )
         related.add(g);
+  }
+  if (renamed.size) {
+    for (const edit of result.edits) {
+      if (!edit.after) continue;
+      edit.after = edit.after.replace(
+        /(\]\((?:\.\/)?)((?:[^/#)\n])+\.md)(?=[#)])/gi,
+        (_, prefix: string, file: string) => prefix + (renamed.get(file) ?? file),
+      );
+    }
+    for (const conflict of result.conflicts)
+      conflict.targets = conflict.targets.map((path) =>
+        join(dirname(path), renamed.get(basename(path)) ?? basename(path)).replaceAll('\\', '/'),
+      );
   }
   const edits = new Map<string, Change>(result.edits.map((c) => [c.name, c]));
   // Preserve changes in linked batches. During a refresh only re-proposed or manually edited text survives.
@@ -346,10 +394,7 @@ export async function consolidateScope(p: Project, scope: string, keys: Set<stri
 export async function consolidateProject(dir: string, thread?: string, withdrawn?: boolean) {
   const p = await binding(dir);
   if (!p.memberLogin) throw Error('请以成员身份接入项目。');
-  const remote = await projectRemote(p.projectDir),
-    repos = new CodeRepositories(),
-    codeProject = await repos.project(await repos.lookup(remote), await boundRepositoryDirectories(p));
-  const scope = scopeOf({ repo: remote?.replace(/^github\.com\//, '') ?? null, codeProject });
+  const scope = await checkoutScope(p);
   return withLedger(p, async (l, path) => {
     if (thread) {
       const topics = materials(l, scope).filter((m) => m.candidate.thread === thread);

@@ -128,16 +128,19 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
     import { writeFileSync, readFileSync, appendFileSync } from 'node:fs';
     const args=process.argv.slice(2);
     if(args.includes('mcp')) { console.log('[{"name":"remote","enabled":true}]'); process.exit(0); }
-    if(!args.includes('mcp_servers.remote.enabled=false') || args.includes('--ignore-user-config') ||
-      args[args.indexOf('--sandbox')+1]!=='read-only' || args[args.indexOf('-C')+1]!==process.cwd()) process.exit(3);
+    if(args[args.indexOf('--sandbox')+1]!=='read-only') process.exit(3);
     const prompt=readFileSync(0,'utf8');
     if(prompt.startsWith('审查以下')) {
+      if(!args.includes('--ignore-user-config') || !args.includes('--ephemeral') ||
+        !args.includes('shell_tool') || args.includes('-C') || process.env.SUPERWIKI_AGENT_TOKEN) process.exit(3);
       appendFileSync(process.env.CALLS,'check\\n');
       const fields=JSON.parse(prompt.trim().split('\\n').at(-1));
       const field=fields.find(({text})=>text.startsWith('# 模拟敏感内容'))?.field;
       writeFileSync(args[args.indexOf('--output-last-message')+1],JSON.stringify({findings:field===undefined?[]:[{field,category:'confidential'}]}));
       process.exit(0);
     }
+    if(!args.includes('mcp_servers.remote.enabled=false') || args.includes('--ignore-user-config') ||
+      args[args.indexOf('-C')+1]!==process.cwd()) process.exit(3);
     if(!prompt.includes('原生记忆')) process.exit(4);
     const bounty=prompt.includes('根据以下团队提问');
     appendFileSync(process.env.CALLS,(bounty?'bounty':'review')+'\\n');
@@ -351,18 +354,41 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   assert.equal((await call('collect', session)).status, 'unchanged');
   await appendFile(session, jsonl([output('late-test', '补测检查点成功')]));
   model.responses.push(
+    503,
     extraction({ ...exampleExperience, summary: '# 恢复前先核对检查点\n\n补测检查点成功。' }),
   );
   await writeFile(workerProgress, JSON.stringify({ ...progress, lastRun: '2025-01-02T00:00:00Z' }));
   await call('assistant', 'enable');
+  await until((s) => !s.taskBusy.review && s.progress.errors.review?.includes('503'));
+  await call('assistant', 'disable');
+  const failed = JSON.parse(await readFile(workerProgress, 'utf8'));
+  assert.ok(failed.attemptedReviewSlot);
+  assert.ok(failed.reviewSince);
+  assert.equal(failed.autoScanStartedAt, undefined);
+  const resume = async () => {
+    await writeFile(
+      configFile,
+      JSON.stringify({ ...JSON.parse(await readFile(configFile, 'utf8')), enabled: true }),
+    );
+    await call('assistant', 'enable');
+  };
+  // Restarting a worker during the failed slot cannot retry it.
+  await resume();
+  await wait(1200);
+  assert.equal(model.requests.length, 2);
+  assert.equal(JSON.parse(await readFile(workerProgress, 'utf8')).runs.length, failed.runs.length);
+  await call('assistant', 'disable');
+  await writeFile(workerProgress, JSON.stringify({ ...failed, attemptedReviewSlot: '2025-01-01T00:00:00Z' }));
+  await resume();
   await until((s) => s.progress.lastReview > '2025-01-03');
   assert.match((await status()).progress.result, /1 份经验草稿/);
-  assert.equal(model.requests.length, 2);
+  assert.equal(model.requests.length, 3);
   const autoProgress = JSON.parse(await readFile(workerProgress, 'utf8'));
   assert.equal(autoProgress.autoScanStartedAt, autoProgress.lastRun);
+  assert.equal(autoProgress.reviewSince, undefined);
   const collected = await call('collect', session);
   assert.equal(collected.status, 'unchanged');
-  assert.equal(model.requests.length, 2);
+  assert.equal(model.requests.length, 3);
   assert.match(await readFile(collected.draftPath, 'utf8'), /补测检查点成功/);
   assert.equal(collected.changeSets[0].files[0], path.basename(collected.draftPath));
   assert.equal((await readdir(path.dirname(collected.draftPath))).filter((f) => f.endsWith('.md')).length, 1);

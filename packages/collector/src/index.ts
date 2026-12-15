@@ -15,7 +15,15 @@ export {
   previewForPublish,
   publish,
 } from './personal-drafts.js';
-import { saveMaterials, consolidateScope, scopeOf, outcome, sourceFile } from './personal-store.js';
+import {
+  checkoutScope,
+  pendingCandidates,
+  saveMaterials,
+  consolidateScope,
+  scopeOf,
+  outcome,
+  sourceFile,
+} from './personal-store.js';
 import { ledgerPath, readLedger } from './personal-catalog.js';
 import { extract } from './model.js';
 import type { Candidate } from './personal-types.js';
@@ -261,19 +269,15 @@ async function discoverSessions(projectDir: string, threshold: number, signal?: 
     )
       latest.set(file.meta.threadId, file);
   }
-  return { projects, latest };
+  return { project, projects, latest };
 }
 
 export async function collectRecentSessions(projectDir: string, since: string, signal?: AbortSignal) {
-  const { projects, latest } = await discoverSessions(projectDir, Date.parse(since), signal);
-  return collectFiles(projects, latest.values(), signal);
-}
-
-async function collectFiles(projects: SessionProjects, files: Iterable<SessionFile>, signal?: AbortSignal) {
+  const { project, projects, latest } = await discoverSessions(projectDir, Date.parse(since), signal);
   const batches = new Map<string, Prepared[]>(),
     failures: string[] = [],
     results = new Map<string, Collection>();
-  for (const file of files) {
+  for (const file of latest.values()) {
     try {
       const ready = await prepare(await projects.get(file.meta), file, signal);
       // Keep discovery order even when several code projects are consolidated in separate batches.
@@ -285,6 +289,37 @@ async function collectFiles(projects: SessionProjects, files: Iterable<SessionFi
       signal?.throwIfAborted();
       failures.push(file.meta.threadId + '：' + (error as Error).message);
     }
+  }
+  // A successful extraction can outlive the rollout file or the scan window.
+  // Resume those sources only on scheduled/bulk runs, never on single-thread requests.
+  if (project.memberLogin) {
+    const ledger = await readLedger(await ledgerPath(project));
+    const scope = await checkoutScope(project);
+    const pending = new Map<string, Prepared>();
+    for (const c of pendingCandidates(ledger, scope)) {
+      if (latest.has(c.thread)) continue;
+      let item = pending.get(c.thread);
+      if (!item) {
+        item = {
+          project,
+          scope,
+          keys: [],
+          result: {
+            threadId: c.thread,
+            sessionId: c.session,
+            status: 'unchanged',
+            experiences: [],
+            draftPath: null,
+            changeSets: [],
+            conflicts: [],
+          },
+        };
+        pending.set(c.thread, item);
+        results.set(c.thread, item.result);
+      }
+      item.keys.push(c.key);
+    }
+    if (pending.size) batches.set(scope, [...(batches.get(scope) ?? []), ...pending.values()]);
   }
   for (const batch of batches.values()) {
     try {
