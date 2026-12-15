@@ -62,17 +62,22 @@ export function humanStep(events: IssueTimelineEvent[], login: string) {
       if (owner === member) replied = false;
       if (event.event === 'unassigned') {
         owners.delete(owner);
-        // A transfer replaces the owner in one PATCH. GitHub can report the
-        // removal and addition in either order, with the same actor and time.
+        // A single PATCH can add the recipient just before a second boundary
+        // and remove the claimant just after it. A later assignment following
+        // a release must not inherit the previous claim.
         if (claimed.delete(owner)) {
           const actor = event.actor?.login.toLowerCase() ?? owner;
-          const recipient = [events[index - 1], events[index + 1]]
+          const previous = events[index - 1];
+          const removedSelfNextSecond =
+            event.actor?.login.toLowerCase() === owner &&
+            Date.parse(event.created_at ?? '') - Date.parse(previous?.created_at ?? '') === 1000;
+          const recipient = [previous, events[index + 1]]
             .find(
               (other) =>
                 other?.event === 'assigned' &&
                 other.assignee?.login.toLowerCase() !== owner &&
                 other.actor?.login.toLowerCase() === actor &&
-                other.created_at === event.created_at,
+                (other.created_at === event.created_at || (other === previous && removedSelfNextSecond)),
             )
             ?.assignee?.login.toLowerCase();
           if (recipient) claimed.add(recipient);

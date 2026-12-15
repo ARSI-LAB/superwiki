@@ -84,6 +84,19 @@ test('人工交接只认本轮本人回帖，退出或转交须有团队认领�
   );
   assert.equal(humanStep([...claim, handoff, release], 'zhou').transferable, true);
   assert.equal(humanStep([...claim, release, handoff], 'zhou').transferable, true);
+  // GitHub recorded the add and self-removal from one transfer in adjacent seconds.
+  const nextSecond = '2026-12-09T10:00:03Z';
+  const removeSelf = { ...release, created_at: nextSecond };
+  assert.equal(humanStep([...claim, handoff, removeSelf], 'zhou').transferable, true);
+  assert.equal(
+    humanStep([...claim, release, { ...handoff, created_at: nextSecond }], 'zhou').transferable,
+    false,
+  );
+  assert.equal(humanStep([...claim, directZhou, removeSelf], 'zhou').transferable, false);
+  assert.equal(
+    humanStep([...claim, handoff, { ...release, created_at: '2026-12-09T10:00:04Z' }], 'zhou').transferable,
+    false,
+  );
   const transferred = [
     ...claim,
     answer,
