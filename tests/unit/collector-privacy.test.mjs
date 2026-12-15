@@ -36,3 +36,31 @@ test('逐值遮盖凭据并保留周围正文和链接结构，二次检查结�
   assert.equal(redactExperienceText('Bearer of good news'), 'Bearer of good news');
   assert.deepEqual(safeValue({ access_token: 'fixture-token' }), { access_token: '[REDACTED_SECRET]' });
 });
+
+test('结构化认证字段、链接和数据库连接串脱敏，保留普通业务字段', () => {
+  const input = {
+    accessToken: 'fixture-access',
+    refreshToken: 'fixture-refresh',
+    idToken: 'fixture-id',
+    clientSecret: 'fixture-client',
+    tokenCount: 23,
+    pageToken: 'next',
+    nested: JSON.stringify({ refreshToken: 'fixture-nested' }),
+  };
+  const safe = safeValue(input);
+  assert.doesNotMatch(JSON.stringify(safe), /fixture-/);
+  assert.equal(safe.tokenCount, 23);
+  assert.equal(safe.pageToken, 'next');
+  assert.deepEqual(safeValue(safe), safe);
+  const links = [
+    'https://example.org/?accessToken=fixture-access&verbose=1#refreshToken=fixture-refresh',
+    'postgresql://alice:fixture-pass@db.test:5432/app?sslmode=require',
+    'mongodb://alice:fixture-pass@one.test:27017,two.test:27017/app?accessToken=fixture-query',
+    'rediss://:fixture-cache@cache.test:6380/1',
+  ].join('\n');
+  const text = redactExperienceText(links);
+  assert.doesNotMatch(text, /fixture-|alice/);
+  assert.match(text, /verbose=1/);
+  assert.match(text, /db.test:5432\/app\?sslmode=require/);
+  assert.equal(redactExperienceText(text), text);
+});

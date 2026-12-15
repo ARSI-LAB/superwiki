@@ -14,6 +14,7 @@ import {
   listTeamKnowledge,
   isMemberFile,
   locked,
+  projectRemote,
   repoSlug,
   projectId as validId,
   writeJson,
@@ -37,6 +38,7 @@ interface Config {
   projectDir?: string;
   target: string;
   latest?: string;
+  retry?: string;
 }
 interface Outcome {
   baseline?: Record<string, number>;
@@ -54,6 +56,7 @@ export interface ReviewSkillStatus {
   job?: Job;
   outcome?: Outcome;
   url?: string;
+  retryCandidate?: string;
 }
 type ReviewScope = string | { repo: string; projectId: string; projectDir?: string };
 async function wiki(project: ReviewScope) {
@@ -99,7 +102,8 @@ async function status(
   if (job.target !== target) return { enabled, target };
 
   const publication = await readJson<{ url: string }>(join(dir, 'published.json'));
-  return { enabled, target, job, outcome, url: publication?.url };
+  const retryCandidate = job.phase === 'failed' ? settings.retry : undefined;
+  return { enabled, target, job, outcome, url: publication?.url, retryCandidate };
 }
 export async function reviewSkillStatus(project: ReviewScope) {
   const { repo, projectId } = await wiki(project);
@@ -126,23 +130,30 @@ async function mainRepository(project: ReviewScope, settings: Config) {
   const targetWiki = await wiki(project);
   if (bound.repo.toLowerCase() !== targetWiki.repo.toLowerCase() || bound.projectId !== targetWiki.projectId)
     throw Error('本地项目的 Wiki 绑定已改变。');
-  const remotes = (await git(dir, ['remote'])).split(/\r?\n/);
-  const remote = remotes.includes('upstream') ? 'upstream' : 'origin';
-  if (!remotes.includes(remote)) throw Error('本地项目缺少 GitHub origin 或 upstream，无法识别项目主仓。');
-  const slug = repoSlug(await git(dir, ['config', '--get', 'remote.' + remote + '.url']));
+  const upstream = (await git(dir, ['remote'])).split(/\r?\n/).includes('upstream');
+  const remote = upstream
+    ? await git(dir, ['config', '--get', 'remote.upstream.url'])
+    : await projectRemote(dir);
+  if (!remote) throw Error('无法识别项目主仓。请设置 GitHub upstream 或 origin，或只保留一个 GitHub 远端。');
+  const slug = repoSlug(upstream ? remote : 'https://' + remote);
   const metadata = JSON.parse(await github(slug, ['api', 'repos/' + slug])) as {
     full_name: string;
     fork: boolean;
     parent?: { full_name: string };
   };
-  const name = remote === 'origin' && metadata.fork ? metadata.parent?.full_name : metadata.full_name;
+  const name = !upstream && metadata.fork ? metadata.parent?.full_name : metadata.full_name;
   if (!name) throw Error('GitHub 未返回项目主仓信息。');
   const target = repoSlug(name).toLowerCase();
   if (target === bound.repo.toLowerCase()) throw Error('当前检出指向团队 Wiki，请接入项目代码仓。');
   return { projectDir: bound.projectDir, target };
 }
 async function publicationHead(target: string, viaFork: boolean) {
-  if (!viaFork) return target;
+  if (!viaFork) {
+    const repo = JSON.parse(await github(target, ['api', 'repos/' + target]));
+    if (repo.archived || !repo.permissions?.push)
+      throw Error('当前账号无法向项目主仓推送。请检查仓库状态和写权限，或选择个人 fork。');
+    return target;
+  }
   const login = (await currentLogin()).toLowerCase();
   const matches = await github(target, [
     'api',
@@ -172,6 +183,7 @@ export async function rememberReviewProject(project: ReviewScope, action: 'enabl
     await writeJson(join(root, 'config.json'), {
       ...main,
       latest: main.target === settings.target ? settings.latest : undefined,
+      retry: main.target === settings.target ? settings.retry : undefined,
     });
     return main;
   });
@@ -260,8 +272,15 @@ async function launch(
   }
   return status(root, { ...settings, latest: job.id }, repo, projectId);
 }
-export function generateReviewSkill(project: ReviewScope, stateDir?: string) {
-  return edit(project, async (root, settings) => {
+export function generateReviewSkill(
+  project: ReviewScope,
+  stateDir?: string,
+  manual = typeof project === 'string',
+) {
+  return edit(project, async (root, settings, current) => {
+    const retry = current.job?.phase === 'ready' ? current.job.id : current.retryCandidate;
+    // A scheduled run must not hide a candidate awaiting publication.
+    if (retry && !manual) return current;
     const main = await mainRepository(project, settings);
     const { repo, projectId } = await wiki(project);
     if (typeof project !== 'string' && !project.projectDir && settings.target !== main.target)
@@ -283,7 +302,7 @@ export function generateReviewSkill(project: ReviewScope, stateDir?: string) {
     });
     return launch(
       root,
-      { ...settings, ...main },
+      { ...main, retry: main.target === current.target ? retry : undefined },
       {
         id,
         target: main.target,
@@ -302,15 +321,18 @@ export function generateReviewSkill(project: ReviewScope, stateDir?: string) {
 }
 export function publishReviewSkill(project: ReviewScope, id: string) {
   return edit(project, async (root, settings, current) => {
-    const job = current.job;
+    const { repo, projectId } = await wiki(project);
+    const job =
+      current.retryCandidate && id === current.retryCandidate
+        ? (await status(root, { ...settings, latest: id, retry: undefined }, repo, projectId)).job
+        : current.job;
     if (!job || id !== job.id || job.phase !== 'ready') throw Error('请重新预览当前已通过评测的候选。');
     const main = await mainRepository(project, settings);
     if (main.target !== job.target) throw Error('候选不属于当前项目主仓，请重新生成。');
-    const { repo, projectId } = await wiki(project);
     const preferences = await readConfig(curatorPaths(repo, { projectId }).config);
     const head = await publicationHead(main.target, preferences.reviewSkillViaFork === true);
     if ((job.headRepository ?? job.target) !== head)
       throw Error('提交来源已改变，请点「立即更新」从新来源重新评测。');
-    return launch(root, { ...settings, ...main }, job, 'publish', repo, projectId);
+    return launch(root, main, job, 'publish', repo, projectId);
   });
 }

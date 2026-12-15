@@ -45,6 +45,7 @@ export interface Reply {
   body: string;
   status: 'ready' | 'sent' | 'dismissed';
   autoSend?: boolean;
+  held?: boolean;
   login: string;
 }
 export interface RunDiscussion {
@@ -78,6 +79,7 @@ export interface MemberProgress {
   reviewSince?: string;
   lastRun?: string;
   lastScan?: string;
+  retryAt?: string;
   activity?: string;
   error?: string;
   reviewResult?: { summary: string; pendingDrafts: DraftRequiringReview[] };

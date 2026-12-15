@@ -98,6 +98,25 @@ async function stageWiki(mirror: string, dir: string, base: string, projectId: s
   }
   return git(mirror, ['write-tree'], options);
 }
+async function pendingEdits(
+  dir: string,
+  base: string,
+  commit: string,
+  repo: string,
+  project: string,
+  host: DreamHost,
+) {
+  const changed = await git(dir, ['diff', '--name-only', '--no-renames', '-z', base, commit]);
+  const held = await pendingDecisionTargets(host, repo, project);
+  return changed.split('\0').filter((path) => held.has(path));
+}
+
+/** Recheck open decisions at publication, including changes made by index generation. */
+export async function assertNoPendingDecisions(...args: Parameters<typeof pendingEdits>) {
+  const blocked = await pendingEdits(...args);
+  if (blocked.length) throw Error('以下页面正在等待团队裁决，暂不发布：' + blocked.join('、'));
+}
+
 /** Validate and stage the same publication tree for Dreaming and Issue follow-up. */
 export async function prepareWikiTree(
   mirror: string,
@@ -109,7 +128,7 @@ export async function prepareWikiTree(
   discussions: ReadonlySet<string> = new Set(),
 ) {
   let tree = await stageWiki(mirror, dir, base, projectId);
-  if (repositories || (await git(mirror, ['diff', '--name-only', base, tree, '--', projectId + '/repos']))) {
+  if (repositories || (await git(mirror, ['diff', '--name-only', base, tree, '--', projectId]))) {
     tree = await bindDreamDirectories(
       mirror,
       base,
@@ -119,6 +138,7 @@ export async function prepareWikiTree(
     );
   }
   await validateDreamTree(mirror, base, tree, repo, projectId, discussions);
+  await checkNewEntrypoints(mirror, base, tree, projectId);
   return tree;
 }
 export async function readDreamReport(root: string): Promise<DreamReport | undefined> {
@@ -171,16 +191,8 @@ export function dream(
     const interrupted = await readJson<Pending>(pending);
     if (interrupted) {
       if (base === interrupted.base && base !== interrupted.report.commit) {
-        const held = await pendingDecisionTargets(host, repo, projectId);
-        const changed = await git(mirror, [
-          'diff',
-          '--name-only',
-          '--no-renames',
-          '-z',
-          base,
-          interrupted.report.commit,
-        ]);
-        if (!changed.split('\0').some((path) => held.has(path))) {
+        const blocked = await pendingEdits(mirror, base, interrupted.report.commit, repo, projectId, host);
+        if (!blocked.length) {
           await push(interrupted.report.commit);
           base = interrupted.report.commit;
         }
@@ -263,7 +275,16 @@ export function dream(
           } else restore.push({ path, remove: true as const });
         }
         if (restore.length) official = await writeGitTree(mirror, official, restore);
-        official = await bindDreamDirectories(mirror, base, official, repo, repositories);
+        const indexed = await bindDreamDirectories(
+          mirror,
+          base,
+          official,
+          repo,
+          repositories,
+          manual || !prior,
+        );
+        // Registration must not rewrite a PROJECT.md held by a decision raised in this same run.
+        if (!held.has(repositories.indexPath)) official = indexed;
         await validateDreamTree(
           mirror,
           base,
@@ -314,7 +335,10 @@ export function dream(
       });
       if (commit !== base) await git(mirror, ['update-ref', 'refs/superwiki/dreaming-prepared', commit]);
       await storeJson(pending, receipt);
-      if (commit !== base) await push(commit);
+      if (commit !== base) {
+        await assertNoPendingDecisions(mirror, base, commit, repo, projectId, host);
+        await push(commit);
+      }
       await finish(receipt);
       return publicReport(report);
     }

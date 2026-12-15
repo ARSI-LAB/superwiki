@@ -34,12 +34,23 @@ function Editor({ draft }: { draft: Draft }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const editing = new URLSearchParams(location.search).has('edit') && !draft.readOnly;
   const [diff, setDiff] = useState<Preview['diff'] | null>(null);
+  const skill = !draft.readOnly && !draft.file.toLowerCase().endsWith('.md');
+  const [attachmentHash, setAttachmentHash] = useState(draft.attachmentHash);
   const [readingPath, setReadingPath] = useState('');
   const [diffError, setDiffError] = useState('');
   useEffect(() => {
     if (editing || draft.kind === 'issue') return;
     let current = true;
-    void api.draftDiff(draft.file).then(
+    // Search can select a list row without going through draftsLoader.
+    // Capture its attachments when opening it, never at deletion time.
+    const readFiles = async () => {
+      if (skill && !draft.attachmentHash) {
+        const detail = await api.draft(draft.file);
+        if (current) setAttachmentHash(detail.attachmentHash);
+      }
+      return api.draftDiff(draft.file);
+    };
+    void readFiles().then(
       (files) => {
         if (current) setDiff(files);
       },
@@ -50,7 +61,7 @@ function Editor({ draft }: { draft: Draft }) {
     return () => {
       current = false;
     };
-  }, [draft.file, draft.kind, editing]);
+  }, [draft.file, draft.kind, draft.attachmentHash, editing, skill]);
   useEffect(() => {
     if (editing) editor.current?.focus();
   }, [editing]);
@@ -141,7 +152,7 @@ function Editor({ draft }: { draft: Draft }) {
           <Button
             icon="trash"
             kind="link draft-discard"
-            disabled={publishing || busy}
+            disabled={publishing || busy || (skill && !attachmentHash)}
             action={() => setConfirmDelete(true)}
           >
             {draft.readOnly ? '放弃改稿' : '删除草稿'}
@@ -215,7 +226,7 @@ function Editor({ draft }: { draft: Draft }) {
                 pending={busy}
                 action={() =>
                   run(async () => {
-                    await api.trashDraft(draft.file, saved.current);
+                    await api.trashDraft(draft.file, saved.current, attachmentHash);
                     setConfirmDelete(false);
                     await navigate('/drafts', { replace: true });
                     report(draft.readOnly ? '已放弃改稿' : '已移至系统废纸篓');

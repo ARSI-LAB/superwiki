@@ -4,6 +4,38 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 
+test('一支团队的配置异常不会阻止其他团队刷新托盘，修正后可恢复', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const store = path.join(f.data, 'project-workspaces.json');
+  const settings = JSON.parse(await readFile(store, 'utf8'));
+  settings.teams.push({ repo: f.repo, projectId: 'dashboard', dirs: [path.join(f.temp, 'dashboard')] });
+  await writeFile(store, JSON.stringify(settings));
+  const { app, page } = await f.openProfile(f.data);
+  await app.evaluate(({ Menu }) => {
+    const build = Menu.buildFromTemplate;
+    Menu.buildFromTemplate = function (template) {
+      if (template.some((item) => item.label === '打开 SuperWiki'))
+        globalThis.trayEntries = template
+          .filter((item) => item.label?.startsWith('团队自动化 ·'))
+          .map((item) => ({ label: item.label, disabled: item.enabled === false }));
+      return build.call(this, template);
+    };
+  });
+  const dir = path.join(f.env.SUPERWIKI_CURATOR_HOME, f.repo, 'dashboard');
+  await mkdir(dir, { recursive: true });
+  const config = path.join(dir, 'config.json');
+  const refresh = async () => {
+    await page.evaluate(() => window.superwiki.configureAssistant(false, {}));
+    return app.evaluate(() => globalThis.trayEntries);
+  };
+  await writeFile(config, JSON.stringify({ tasks: {}, reviewSkillViaFork: false }));
+  const ok = { label: '团队自动化 · 已关闭', disabled: false };
+  assert.deepEqual(await refresh(), [ok, { label: '团队自动化 · 状态不可用', disabled: true }]);
+  await writeFile(config, '{}');
+  assert.deepEqual(await refresh(), [ok, ok]);
+});
+
 test(
   '个人自动化关闭时仍可收起和恢复原页面，托盘菜单可以退出',
   {

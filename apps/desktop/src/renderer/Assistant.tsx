@@ -290,7 +290,7 @@ export function Assistant() {
             pending={!!toggleLabel}
             pendingLabel={toggleLabel || (config.enabled ? '正在停止…' : '正在启动…')}
             kind={config.enabled ? 'destructive' : 'primary'}
-            disabled={busy || (!config.enabled && !canStart)}
+            disabled={busy || (!config.enabled && (!canStart || !!saveError))}
             action={toggle}
           >
             {config.enabled ? '关闭个人自动化' : '开启个人自动化'}
@@ -312,7 +312,7 @@ export function Assistant() {
           enabled={reviewOn}
           switchLabel="自动整理经验"
           toggle={() => toggleTask('review', !reviewOn)}
-          disabled={busy}
+          disabled={busy || (!reviewOn && !!saveError)}
           lastManualAt={progress.reviewManualAt ?? null}
           error={progress.errors.review}
           detail="开启后，按设定时间从本项目新增或续写的 Codex 会话中提取经验，生成的草稿可在「待分享」查看。"
@@ -334,6 +334,7 @@ export function Assistant() {
             changeTime={(time) => saveOptions({ time })}
             changeMinutes={(value) => saveOptions({ reviewMinutes: Number(value) })}
             runOnce={() => task('review')}
+            runDisabled={busy || !!saveError}
             runPending={state.taskBusy.review}
             runLabel="立即执行"
           />
@@ -399,7 +400,7 @@ export function Assistant() {
           enabled={bountyOn}
           switchLabel="自动跟进分派给我的事项"
           toggle={() => toggleTask('scan', !bountyOn)}
-          disabled={busy}
+          disabled={busy || (!bountyOn && !!saveError)}
           lastManualAt={progress.scanManualAt ?? null}
           error={progress.errors.scan}
           detail="助手可分析并回复分派给你的 Issue 和 PR，不代签审批。开启自动分享后，可按审阅意见修订本人目录中的投稿。"
@@ -413,6 +414,7 @@ export function Assistant() {
             changeTime={(bountyTime) => saveOptions({ bountyTime })}
             changeMinutes={(value) => saveOptions({ pollMinutes: Number(value) })}
             runOnce={() => task('scan')}
+            runDisabled={busy || !!saveError}
             runPending={state.taskBusy.scan}
             runLabel="立即执行"
           />

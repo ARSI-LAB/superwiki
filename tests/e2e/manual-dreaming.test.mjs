@@ -13,6 +13,49 @@ import {
 
 const report = { slug: 'open-report', summary: '# 查阅旧报告\n\n先确认结果目录是否已有报告。' };
 
+test('关闭自动提交的设置写入失败时取消等待中的立即执行，重试成功后仅执行一次', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const { page, app } = await f.openProfile(f.data);
+  const snapshot = await page.evaluate(() => window.superwiki.configureAssistant(false, { autoShare: true }));
+  await page.getByRole('button', { name: '个人自动化', exact: true }).click();
+  const panel = page.getByRole('region', { name: '从 Agent 会话整理经验' });
+  const autoShare = panel.getByLabel('整理后自动提交全部待分享内容');
+  const run = panel.getByRole('button', { name: '立即执行' });
+  assert.equal(await autoShare.isChecked(), true);
+  await app.evaluate(({ ipcMain }, state) => {
+    const first = Promise.withResolvers();
+    globalThis.rejectSave = () => first.reject(Error('模拟写入失败'));
+    globalThis.requests = [];
+    for (const name of ['assistant', 'configureAssistant', 'requestAssistant'])
+      ipcMain.removeHandler('superwiki:' + name);
+    let failed = false;
+    ipcMain.handle('superwiki:assistant', () => state);
+    ipcMain.handle('superwiki:configureAssistant', async (_event, _session, _enabled, options) => {
+      if (!failed) {
+        failed = true;
+        return first.promise;
+      }
+      Object.assign(state.config, options);
+      return state;
+    });
+    ipcMain.handle('superwiki:requestAssistant', (_event, _session, task) => {
+      globalThis.requests.push({ task, autoShare: state.config.autoShare });
+    });
+  }, snapshot);
+  await autoShare.uncheck();
+  await run.click();
+  await app.evaluate(() => globalThis.rejectSave());
+  await page.locator('.assistant-feedback [role="alert"]').filter({ hasText: '模拟写入失败' }).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.requests), []);
+  assert.equal(await run.isEnabled(), false);
+  await panel.getByLabel('分享前检查').waitFor();
+  await autoShare.uncheck();
+  await run.click();
+  await page.getByText('任务已排队', { exact: true }).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.requests), [{ task: 'review', autoShare: false }]);
+});
+
 for (const mode of ['关闭自动分享', '检查未通过', '检查通过']) {
   test('批量整理：' + mode, async (t) => {
     const f = await desktopFixture(t);

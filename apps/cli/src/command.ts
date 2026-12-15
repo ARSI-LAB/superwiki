@@ -12,6 +12,7 @@ export const options = {
   issue: { type: 'string', hint: '<编号>' },
   revision: { type: 'string', hint: '<讨论版本>' },
   'body-file': { type: 'string', hint: '<回复正文文件>' },
+  'via-fork': { type: 'string', hint: 'on|off  通过个人 fork 或直接向代码主仓投稿' },
   'auto-share': { type: 'string', hint: 'on|off' },
   'sensitive-check': { type: 'string', hint: 'on|off' },
   'review-enabled': { type: 'string', hint: 'on|off' },

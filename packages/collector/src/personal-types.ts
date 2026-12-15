@@ -50,6 +50,7 @@ export interface Group {
   rejected?: boolean;
   obsolete?: boolean;
   memberEdit?: boolean;
+  withdrawalPending?: boolean;
   previewHash?: string;
   intent?: { base: string; tree: string; hash: string };
 }

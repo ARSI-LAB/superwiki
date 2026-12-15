@@ -23,10 +23,10 @@ import {
 } from '@superwiki/core';
 import { listDrafts, preview, publish } from '@superwiki/collector';
 import { reviseSubmission } from './revise-submission.js';
-import { checkShare, submissionFields } from './share-check.js';
+import { checkCredentials, checkShare, submissionFields } from './share-check.js';
 import { recheckEmptyQueue } from './github.js';
 import { projectIssueTools } from './project-tools.js';
-import { agentFailure, runIsolatedCodex } from './agent.js';
+import { AgentConfigurationError, agentError, runIsolatedCodex } from './agent.js';
 import { digest } from './runtime-files.js';
 import {
   active,
@@ -133,7 +133,7 @@ async function runAgent(
           maxBuffer: 8 * 1024 * 1024,
         },
         (error, _stdout, stderr) => {
-          if (error) reject(Error('Agent 执行失败：' + agentFailure(error, stderr)));
+          if (error) reject(agentError(error, stderr, 'Agent 执行失败：'));
           else resolve();
         },
       );
@@ -154,15 +154,37 @@ function shareReviewer(signal: AbortSignal) {
     runIsolatedCodex(prompt, schema, signal, undefined, { timeout: 15 * 60_000 });
 }
 
-export async function sharePending(p: MemberPaths, signal: AbortSignal, report: ReportMemberStep) {
+class UnsafeComment extends Error {}
+
+async function checkAutomaticComment(p: MemberPaths, signal: AbortSignal, field: string, text: string) {
+  const policy = await configAt(p);
+  if (!active(policy, 'scan')) throw Error('成员已关闭自动跟进。');
+  const fields = [{ field, text }];
+  const findings = policy.sensitiveCheck
+    ? await checkShare(fields, shareReviewer(signal))
+    : checkCredentials(fields);
+  if (findings.length) throw new UnsafeComment('未通过敏感信息检查。' + findings.join('；'));
+  return policy.sensitiveCheck;
+}
+
+export async function sharePending(
+  p: MemberPaths,
+  signal: AbortSignal,
+  report: ReportMemberStep,
+  blocked: ReadonlySet<string> = new Set(),
+) {
   if (!(await configAt(p)).autoShare) return;
   let failed = false;
   const pendingDrafts: DraftRequiringReview[] = [];
-  let shared = 0;
-  for (const { file, title } of await listDrafts(p.project.projectDir)) {
+  const shared = { PR: 0, Issue: 0 };
+  for (const { id, file, title } of await listDrafts(p.project.projectDir)) {
     signal.throwIfAborted();
     const policy = await configAt(p);
     if (!policy.autoShare) break;
+    if (blocked.has(id)) {
+      pendingDrafts.push({ file, title, reason: '关联会话未完成整理，暂不自动提交' });
+      continue;
+    }
     try {
       await report('正在核对草稿「' + title + '」');
       const selection = await preview(p.project.projectDir, file);
@@ -194,13 +216,14 @@ export async function sharePending(p: MemberPaths, signal: AbortSignal, report: 
       signal.throwIfAborted();
       await report('正在提交草稿「' + (selection.pr?.title ?? title) + '」');
       const receipt = await publish(selection);
-      await report('已分享 PR #' + receipt.number, {
-        kind: 'PR',
+      const kind = receipt.kind === 'issue' ? 'Issue' : 'PR';
+      await report(`已分享 ${kind} #${receipt.number}`, {
+        kind,
         number: receipt.number,
         url: receipt.url,
         title: receipt.title,
       });
-      shared++;
+      shared[kind]++;
     } catch (error) {
       signal.throwIfAborted();
       failed = true;
@@ -217,7 +240,8 @@ export async function sharePending(p: MemberPaths, signal: AbortSignal, report: 
 
 export async function verifyMember(p: MemberPaths, signal?: AbortSignal) {
   const login = (await currentLogin(signal)).toLowerCase();
-  if (login !== p.project.memberLogin?.toLowerCase()) throw Error('当前 gh 账号与本项目接入成员不一致。');
+  if (login !== p.project.memberLogin?.toLowerCase())
+    throw new AgentConfigurationError('当前 gh 账号与本项目接入成员不一致。');
   return login;
 }
 function discussionVersion(
@@ -269,6 +293,8 @@ export async function prepareReply(
   const version = discussionVersion(detail, login, commit, automatic && config.autoShare);
   const previous = (await repliesAt(p))[number];
   // A manual preview is neither evidence of delivery nor permission to publish that text.
+  if (previous?.status === 'ready' && previous.held && previous.version === version)
+    return { title, outcome: '请先核对本地回复' };
   const preview = previous?.status === 'ready' && !previous.autoSend;
   if (previous?.version === version && !(preview && automatic)) {
     if (previous.status === 'ready' && previous.autoSend && automatic)
@@ -284,6 +310,9 @@ export async function prepareReply(
     )
       throw Error('讨论已更新，请重新检查。');
     await changeReplies(p, async (rows) => {
+      const current = rows[number];
+      if (current?.status === 'ready' && current.held && current.version === version)
+        throw Error('本地回复正等待核对，请先处理。');
       rows[number] = {
         number,
         kind,
@@ -336,7 +365,10 @@ export async function prepareReply(
 
           if (
             !latest.comments.some((c) => c.author?.login?.toLowerCase() === login && c.body.endsWith(marker))
-          )
+          ) {
+            const checked = await checkAutomaticComment(p, signal, '转人工说明', reason.trim());
+            await check();
+            if (!checked && (await configAt(p)).sensitiveCheck) throw Error('分享检查配置已变化。');
             await github(
               repo,
               [kind === 'PR' ? 'pr' : 'issue', 'comment', String(number), '--body-file', '-'],
@@ -351,6 +383,7 @@ export async function prepareReply(
                 signal,
               },
             );
+          }
           const snapshot = await readWork(repo, number, signal);
           await check();
           if (!workRoute(snapshot, login).automatic || snapshot.assignees?.length !== 1)
@@ -463,7 +496,7 @@ export async function prepareReply(
   if (handedOff) return { title, outcome: '已转交成员' };
   if (failures.size) throw failures.values().next().value;
   if (reply?.version === version && reply.status === 'sent') return { title, outcome: '已回复' };
-  if (reply?.version === version && reply.status === 'ready' && !automatic)
+  if (reply?.version === version && reply.status === 'ready' && (!automatic || reply.held))
     return { title, outcome: '待确认回复' };
   await record('', 'dismissed');
   return { title, outcome: tools.revise_submission ? '尚未改稿，等待复查' : '无需回复' };
@@ -480,15 +513,21 @@ export async function scanAssignments(
   const targets = recheckEmpty ? await recheckEmptyQueue(read, signal) : await read();
   if (targets.length) await sync(p.project.projectDir);
   const assigned = new Set(targets.map((t) => t.number));
-  const outdated = Object.values(await repliesAt(p)).filter(
-    (row) => row.status === 'ready' && !assigned.has(row.number),
-  );
-  if (outdated.length)
-    await changeReplies(p, async (rows) => {
-      for (const row of outdated)
-        if (rows[row.number]?.version === row.version) rows[row.number].status = 'dismissed';
-    });
   const errors: string[] = [];
+  // A list can temporarily omit an assignment. Only dismiss after checking the item itself.
+  for (const row of Object.values(await repliesAt(p))) {
+    if (row.status !== 'ready' || assigned.has(row.number)) continue;
+    const current = await readWork(p.project.repo, row.number, signal).catch(() => {
+      signal.throwIfAborted();
+      errors.push('#' + row.number + ' 无法核实分派，已保留本地回复。');
+    });
+    if (!current) continue;
+    if (workRoute(current, login).automatic) continue;
+    await changeReplies(p, async (rows) => {
+      const latest = rows[row.number];
+      if (latest?.version === row.version && latest.status === 'ready') latest.status = 'dismissed';
+    });
+  }
   for (const [index, { number: n, kind }] of targets.entries()) {
     signal.throwIfAborted();
     const message = '正在检查 ' + kind + ' #' + n + '（' + (index + 1) + '/' + targets.length + '）';
@@ -505,6 +544,7 @@ export async function scanAssignments(
     } catch (e) {
       signal.throwIfAborted();
       await report('检查 ' + kind + ' #' + n + ' 失败', { ...issue, outcome: '检查失败' });
+      if (e instanceof AgentConfigurationError) throw e;
       errors.push('#' + n + ' ' + String(e));
     }
   }
@@ -527,6 +567,25 @@ export async function reviewReply(
     body.length > 30000
   )
     throw Error('回复内容无效。');
+  let checked = false;
+  if (action === 'send' && automatic) {
+    const previous = (await repliesAt(p))[number];
+    if (!previous?.autoSend || previous.body !== body || previous.version !== version) return;
+    try {
+      checked = await checkAutomaticComment(p, automatic, '自动回复', body.trim());
+    } catch (error) {
+      automatic.throwIfAborted();
+      if (!(error instanceof UnsafeComment)) throw error;
+      await changeReplies(p, async (rows) => {
+        const row = rows[number];
+        if (row?.autoSend && row.version === version && row.body === body) {
+          delete row.autoSend;
+          row.held = true;
+        }
+      });
+      throw error;
+    }
+  }
   return changeReplies(p, async (rows) => {
     const row = rows[number];
     if (!row || row.status !== 'ready' || row.version !== version)
@@ -560,17 +619,23 @@ export async function reviewReply(
         )
           throw Error('分派或讨论已变化，请重新检查当前事项。');
         automatic?.throwIfAborted();
-        if (automatic && !active(await configAt(p), 'scan')) return;
+        if (automatic) {
+          const policy = await configAt(p);
+          if (!active(policy, 'scan')) return;
+          if (policy.sensitiveCheck && !checked) throw Error('分享检查配置已变化。');
+        }
         await github(
           p.project.repo,
           [row.kind === 'PR' ? 'pr' : 'issue', 'comment', String(number), '--body-file', '-'],
           {
             input: body.trim() + '\n\n' + marker,
+            signal: automatic,
           },
         );
       }
     }
     delete row.autoSend;
+    if (action === 'save') row.held = true;
     row.body = body;
     row.status = action === 'send' ? 'sent' : action === 'dismiss' ? 'dismissed' : 'ready';
   });

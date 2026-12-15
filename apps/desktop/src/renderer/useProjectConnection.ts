@@ -91,6 +91,7 @@ export function connectionState({
   wiki,
   projectId,
   list,
+  login,
   pending,
   canJoin,
   connecting,
@@ -102,6 +103,7 @@ export function connectionState({
   wiki: string;
   projectId: string;
   list?: Catalog;
+  login?: string;
   pending: boolean;
   canJoin: boolean;
   connecting: boolean;
@@ -109,20 +111,25 @@ export function connectionState({
 }) {
   const selected = list?.projects.find((p) => p.id === projectId);
   const conflict = !!(project?.repo && wiki && project.repo.toLowerCase() !== wiki.toLowerCase());
-  const bound = !!(
-    project?.personal &&
+  const existing = !!(
+    project?.memberLogin &&
     wiki &&
     !conflict &&
     project.projectId === projectId &&
     (selected || list?.error || list?.permissionError)
   );
-  const switching = !!(project?.personal && selected && (conflict || selected.id !== project.projectId));
-  const canConnect = !!(
-    !checkingDir &&
-    project &&
-    wiki &&
-    (bound || (selected && canJoin && !list?.permissionError && !list?.error && !list?.initializationReason))
+  const canSync = !!(
+    selected &&
+    canJoin &&
+    !list?.permissionError &&
+    !list?.error &&
+    !list?.initializationReason
   );
+  const newMember = existing && login && project.memberLogin !== login.toLowerCase() ? login : undefined;
+  const rejoin = !!newMember && canSync;
+  const bound = existing && !rejoin;
+  const switching = !!(project?.memberLogin && selected && (conflict || selected.id !== project.projectId));
+  const canConnect = !!(!checkingDir && project && wiki && !pending && (bound || canSync));
 
   const emptyWiki =
     !!list && !list.error && !list.permissionError && !list.initializationReason && !list.projects.length;
@@ -158,6 +165,8 @@ export function connectionState({
   function connectionStatus() {
     if (connecting) return '正在连接项目…';
     if (checkingDir) return '正在检查本地项目仓库…';
+    if (existing && pending) return '正在检查本机环境…';
+    if (newMember) return '此目录绑定的是 @' + project?.memberLogin + '，当前登录的是 @' + newMember;
     if (bound) return selected ? '此目录已连接到「' + selected.title + '」' : '可以打开此目录已绑定的项目';
     if (!wiki) return '下一步：选择或创建团队知识库';
     if (!list) return '正在读取项目…';
@@ -169,17 +178,15 @@ export function connectionState({
     return '将「' + project.dir + '」连接到「' + selected.title + '」';
   }
 
-  const detail = conflict
-    ? '连接后会覆盖此目录原有的 ' + project?.repo + ' 绑定。'
-    : bound
-      ? '打开此目录已连接的项目。'
-      : !canJoin && !pending
-        ? '请在下方查看本机环境，处理提示后重新检查。'
-        : switching
-          ? '原项目的个人草稿会保留。你可以随时在项目设置中切换回来。'
-          : selected && project
-            ? '同步后即可打开项目首页、知识库和个人工作区。'
-            : '';
+  function connectionDetail() {
+    if (rejoin) return '重新接入后将使用当前登录账号。原成员的草稿会保留。';
+    if (newMember) return '可以打开原绑定。切换成员需要网络连接和知识库的 Write 权限。';
+    if (conflict) return '连接后会覆盖此目录原有的 ' + project?.repo + ' 绑定。';
+    if (bound) return '打开此目录已连接的项目。';
+    if (!canJoin && !pending) return '请在下方查看本机环境，处理提示后重新检查。';
+    if (switching) return '原项目的个人草稿会保留。你可以随时在项目设置中切换回来。';
+    return selected && project ? '同步后即可打开项目首页、知识库和个人工作区。' : '';
+  }
   return {
     bound,
     conflict,
@@ -190,7 +197,13 @@ export function connectionState({
     directoryState,
     connectionProblem,
     status: connectionStatus(),
-    detail,
-    label: bound ? '打开已绑定项目' : switching ? '切换并同步' : '连接并同步',
+    detail: connectionDetail(),
+    label: rejoin
+      ? '以 @' + newMember + ' 重新接入'
+      : bound
+        ? '打开已绑定项目'
+        : switching
+          ? '切换并同步'
+          : '连接并同步',
   };
 }

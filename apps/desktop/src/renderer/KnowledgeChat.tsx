@@ -29,6 +29,7 @@ function Reply({ result, askTeam, pending }: { result: ChatResult; askTeam(): vo
   return (
     <>
       <p className="chat-answer">
+        {result.snapshot?.stale && '本次同步失败，回答参考的是上次同步的本地副本。'}
         {result.answer ||
           (result.proposals.length || result.operations.length
             ? ''

@@ -4,7 +4,7 @@ interface Blob {
   oid: string;
   size: number;
 }
-const batchLimit = 4 * 1024 * 1024;
+export const batchLimit = 4 * 1024 * 1024;
 
 /** Keep small objects in bounded batches and retain the transport's full limit for a single large blob. */
 export async function* readGitBlobs<T extends Blob>(dir: string, entries: T[]): AsyncGenerator<[T, Buffer]> {

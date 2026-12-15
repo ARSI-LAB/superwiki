@@ -22,7 +22,7 @@ export function ledgerPath(p: Project) {
     'ledger.json',
   );
 }
-export const active = (g: Group) => !g.obsolete && !g.closed && !g.published;
+export const active = (g: Group) => !g.obsolete && !g.closed && !g.published && !g.withdrawalPending;
 export async function readLedger(path: string): Promise<Ledger> {
   const ledger = await readJson<Ledger>(path);
   if (!ledger) return { runs: {}, groups: {}, sources: {} };
@@ -47,16 +47,35 @@ async function files(dir: string) {
     .map((f) => f.name)
     .sort();
 }
+// Follow published revisions of this page back from the synced text. The
+// original draft can outlive several successive PRs without being edited.
+function archivedOriginal(owner: Group | undefined, published: Group[], name: string, remote: string | null) {
+  if (!owner || remote === null) return false;
+  const versions = new Set([remote]);
+  for (const group of published) {
+    if (group.scope !== owner.scope) continue;
+    const change = group.changes.find((c) => c.name === name);
+    if (!change || change.after === null || !versions.has(change.after)) continue;
+    if (group === owner) return true;
+    if (change.before !== null) versions.add(change.before);
+  }
+  return false;
+}
 export async function catalog(p: Project, ledger: Ledger): Promise<View> {
   const login = p.memberLogin!,
     snap = await snapshotState(p);
   const pages = new Map<string, Page>(),
     baseline = new Map<string, string>();
   if (snap) {
-    const archive = await local(p, 'cache', snap.commit, memberDirectory(p.projectId, login));
+    const archive = await local(
+      p,
+      'cache',
+      snap.cacheCommit ?? snap.commit,
+      memberDirectory(p.projectId, login),
+    );
     for (const name of await files(archive)) {
       const body = await readFile(
-        await local(p, 'cache', snap.commit, personalPage(p.projectId, login, name)),
+        await local(p, 'cache', snap.cacheCommit ?? snap.commit, personalPage(p.projectId, login, name)),
         'utf8',
       );
       pages.set(name, { name, body, remote: body });
@@ -64,6 +83,20 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
     }
   }
   const groups = Object.values(ledger.groups);
+  const published = groups
+    .filter((group) => {
+      const pr = group.published;
+      return (
+        !group.obsolete &&
+        !group.rejected &&
+        pr?.repo === p.repo &&
+        pr.login === login &&
+        pr.id === group.id &&
+        pr.kind !== 'issue' &&
+        pr.number > 0
+      );
+    })
+    .reverse();
   const projections = new Map<string, Group>();
   for (const group of groups) if (group.selected) projections.set(group.selected.file, group);
   const others = await readdir(await local(p, 'member-drafts'), { withFileTypes: true }).catch(
@@ -81,21 +114,31 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
       const body = (await maybeRead(file))?.toString('utf8');
       if (body === undefined) continue;
       const projection = ledger.projections?.[file];
-      if (projection && !projection.source && projection.hash === experienceDigest(body)) continue;
-      const managed = projections.get(file);
-      if (managed?.changes.some((c) => c.name === name && c.after === body)) continue;
-      const receipt = await readJson<{ repo: string }>(
-        await submissionStateFile(
-          p,
-          { id: basename(name, '.md'), draftLogin: dir[0] === 'drafts' ? undefined : login },
-          'receipt',
-        ),
-      );
       const remote = pages.get(name)?.remote ?? null;
-      if (receipt?.repo === p.repo && remote !== null && !managed) continue;
+      const hash = experienceDigest(body);
+      if (projection?.source) {
+        if (
+          projection.name === name &&
+          projection.hash === hash &&
+          archivedOriginal(ledger.groups[projection.group], published, name, remote)
+        )
+          continue;
+      } else {
+        if (projection?.hash === hash) continue;
+        const managed = projections.get(file);
+        if (managed?.changes.some((c) => c.name === name && c.after === body)) continue;
+        const receipt = await readJson<{ repo: string }>(
+          await submissionStateFile(
+            p,
+            { id: basename(name, '.md'), draftLogin: dir[0] === 'drafts' ? undefined : login },
+            'receipt',
+          ),
+        );
+        if (receipt?.repo === p.repo && remote !== null && !managed) continue;
+      }
       if (remote === body) continue;
       pages.set(name, { name, body, remote, localFile: file });
-      baseline.set('local/' + file, experienceDigest(body));
+      baseline.set('local/' + file, hash);
     }
   }
   // Include edits made in the single-file staging area as material for a new decision.

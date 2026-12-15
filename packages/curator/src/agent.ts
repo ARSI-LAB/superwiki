@@ -4,28 +4,31 @@ import { join } from 'node:path';
 import { openAgentTools, type AgentTools, codexCommand } from '@superwiki/core';
 import { execFile, type ExecFileException } from 'node:child_process';
 
+export class AgentConfigurationError extends Error {}
+
 // Only publish fixed messages. Codex stderr can contain the complete input and shell transcript.
-export function agentFailure(error: ExecFileException, stderr: string) {
-  if (error.code === 'ENOENT') return '找不到 Codex CLI，请确认安装位置和 PATH。';
+export function agentError(error: ExecFileException, stderr: string, prefix: string) {
+  if (error.code === 'ENOENT')
+    return new AgentConfigurationError(prefix + '找不到 Codex CLI，请确认安装位置和 PATH。');
   const diagnostic = stderr
     .split(/\r?\n/)
     .filter((line) => /(?:^|\s)(?:ERROR[: ]|WARN |Reconnecting\.{3})/i.test(line))
     .slice(-20)
     .join('\n');
   if (/quota exceeded|rate.limit|usage limit|429 Too Many Requests/i.test(diagnostic))
-    return '模型用量受限，请检查额度后重试。';
+    return new AgentConfigurationError(prefix + '模型用量受限，请检查额度后重试。');
   if (/401 Unauthorized|authentication failed|not logged in|refresh.token/i.test(diagnostic))
-    return '请在运行工作器的用户会话中检查 Codex 登录状态。';
-  if (/model is not supported|unsupported model/i.test(diagnostic))
-    return '当前账号不支持所选模型，请核对 Codex 的模型和账号设置。';
+    return new AgentConfigurationError(prefix + '请在运行工作器的用户会话中检查 Codex 登录状态。');
+  if (/model (?:[^\n]{1,100} )?is not supported|unsupported model|model_not_found/i.test(diagnostic))
+    return new AgentConfigurationError(prefix + '当前账号不支持所选模型，请核对 Codex 的模型和账号设置。');
   if (
     /error sending request|stream disconnected|failed to connect|reconnecting\.{3}|timed out|connection (?:reset|refused)|dns error/i.test(
       diagnostic,
     )
   )
-    return '连接模型服务失败，请检查运行工作器的用户会话能否访问该服务。';
-  if (error.killed) return 'Codex 已超时或被终止。';
-  return '退出状态 ' + (error.code ?? error.signal ?? '未知') + '。';
+    return Error(prefix + '连接模型服务失败，请检查运行工作器的用户会话能否访问该服务。');
+  if (error.killed) return Error(prefix + 'Codex 已超时或被终止。');
+  return Error(prefix + '退出状态 ' + (error.code ?? error.signal ?? '未知') + '。');
 }
 
 export async function runCodex<T>(
@@ -110,7 +113,7 @@ export async function runIsolatedCodex<T>(
           },
         },
         (error, _stdout, stderr) => {
-          if (error) reject(new Error('Codex 调用失败：' + agentFailure(error, String(stderr))));
+          if (error) reject(agentError(error, String(stderr), 'Codex 调用失败：'));
           else resolve();
         },
       );

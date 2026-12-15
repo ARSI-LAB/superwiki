@@ -43,27 +43,32 @@ export function createItemQueue(
   }
 
   async function scanSubmissions() {
-    const [prs, journals] = await Promise.all([host.openSubmissions(), readdir(dir.items)]);
-    const open = new Set(prs.map((p) => p.number));
+    const prs = await host.openSubmissions();
     for (const p of prs) {
-      terminal.delete(p.number);
+      if (terminal.delete(p.number)) observed.delete('submission:' + p.number);
       enqueue(
         'submission',
         p.number,
         digest([p.head.sha, p.base.sha, p.base.ref, p.updated_at, p.draft, p.labels, p.assignees]),
       );
     }
-    // Tracked submissions can close or merge outside the open feed, including manual reviews.
-    for (const file of journals) {
-      const match = /^submission-(\d+)\.json$/.exec(file);
-      if (!match) continue;
-      const number = Number(match[1]);
+    return prs;
+  }
+
+  // Tracked issues and submissions may be closed outside the open feed.
+  async function reconcileMissing(kind: Kind, open: Set<number>) {
+    for (const file of await readdir(dir.items)) {
+      const match = /^(submission|bounty)-(\d+)\.json$/.exec(file);
+      if (!match || match[1] !== kind) continue;
+      const number = Number(match[2]);
       if (terminal.has(number) || open.has(number)) continue;
-      const journal = await readJson<{ result?: Result; archive?: unknown }>(join(dir.items, file));
+      const journal = await readJson<{ result?: Result; archive?: unknown; resolution?: unknown }>(
+        join(dir.items, file),
+      );
       if (journal?.result && ['merged', 'closed'].includes(journal.result.status)) terminal.add(number);
-      else if (journal?.archive || journal?.result) {
-        observed.delete('submission:' + number);
-        enqueue('submission', number);
+      else if (journal?.archive || journal?.result || journal?.resolution) {
+        observed.delete(kind + ':' + number);
+        enqueue(kind, number);
       }
     }
   }
@@ -71,17 +76,21 @@ export function createItemQueue(
   async function scan(kind: Kind, manual: boolean, starting: boolean, signal: AbortSignal) {
     if (manual || starting)
       for (const key of observed.keys()) if (key.startsWith(kind + ':')) observed.delete(key);
-    if (kind === 'submission') await scanSubmissions();
-    else {
+    if (kind === 'submission') {
+      const prs = await scanSubmissions();
+      await reconcileMissing(kind, new Set(prs.map((p) => p.number)));
+    } else {
       const read = () => host.openBounties(signal);
       const bounties = manual && !opts.once ? await recheckEmptyQueue(read, signal) : await read();
       for (const b of bounties) {
+        if (terminal.delete(b.number)) observed.delete('bounty:' + b.number);
         enqueue(
           'bounty',
           b.number,
           digest([b.updated_at, b.comments, b.labels, b.title, b.body, b.assignees]),
         );
       }
+      await reconcileMissing(kind, new Set(bounties.map((b) => b.number)));
     }
     if (manual) for (const item of queue.values()) if (item.kind === kind) item.manual = true;
   }
@@ -98,10 +107,8 @@ export function createItemQueue(
         (history[kind] ??= {}).lastRun = new Date().toISOString();
         const result = await processItem(repo, kind, number, { ...opts, host });
         if (version && result.status !== 'changed') observed.set(key, { version, at: Date.now() });
-        if (kind === 'submission') {
-          if (['merged', 'closed'].includes(result.status)) terminal.add(number);
-          else terminal.delete(number);
-        }
+        if (['merged', 'closed'].includes(result.status)) terminal.add(number);
+        else terminal.delete(number);
         if (!['skipped', 'changed', 'draft'].includes(result.status)) {
           status.recent = [result, ...status.recent.filter((r) => r.kind !== kind || r.number !== number)]
             .sort((a, b) => lastActivity(b) - lastActivity(a))

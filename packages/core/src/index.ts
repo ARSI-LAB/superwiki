@@ -43,6 +43,7 @@ export { checkWikiPath, readWikiTree, InvalidWikiTree } from './wiki-tree.js';
 export { readWikiFormat, previewWikiFormat, publishWikiFormat } from './wiki-format-edit.js';
 export {
   exampleDraftBody,
+  isDraftId,
   draftImportChoices,
   previewDraftImport,
   importDraft,

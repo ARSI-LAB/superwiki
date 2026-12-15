@@ -58,6 +58,7 @@ interface Header {
   inherited: number;
   prefixBytes: number;
   historyThreadId: string;
+  invalidHistory: boolean;
 }
 export interface SessionFile {
   path: string;
@@ -84,16 +85,15 @@ export async function readSessionFile(path: string, signal?: AbortSignal): Promi
     if (event.type !== 'session_meta' || !valid(id) || !valid(session) || typeof p.cwd !== 'string') break;
     const base = record(p.history_base),
       ordinal = Number(event.ordinal ?? 0);
-    if (
+    const invalidHistory = Boolean(
       p.history_base &&
       (!valid(base.thread_id) ||
         !Number.isSafeInteger(ordinal) ||
         ordinal <= 0 ||
         base.end_ordinal_exclusive !== ordinal ||
         !Number.isSafeInteger(base.end_byte_offset) ||
-        Number(base.end_byte_offset) <= 0)
-    )
-      throw Error('Codex 续写历史的边界无效。');
+        Number(base.end_byte_offset) <= 0),
+    );
     return {
       path: resolve(path),
       mtime: info.mtimeMs,
@@ -104,7 +104,8 @@ export async function readSessionFile(path: string, signal?: AbortSignal): Promi
         remote: gitRemoteId(g.repository_url),
         commit: sha(g.commit_hash) ? g.commit_hash : null,
         branch: typeof g.branch === 'string' ? g.branch : '',
-        ordinal: p.history_base ? ordinal : 0,
+        ordinal: invalidHistory ? Number.MAX_SAFE_INTEGER : p.history_base ? ordinal : 0,
+        invalidHistory,
         // Only the first segment of a fork inherits a different conversation. Later
         // resumptions can name an earlier physical segment of this same logical thread.
         prefixBytes:
@@ -149,7 +150,11 @@ async function history(file: SessionFile, signal?: AbortSignal) {
   paths.delete(file.path);
   for (const path of paths) {
     const other = await readSessionFile(path, signal).catch(() => null);
-    if (other?.meta.threadId === file.meta.threadId && other.meta.sessionId === file.meta.sessionId)
+    if (
+      other?.meta.threadId === file.meta.threadId &&
+      !other.meta.invalidHistory &&
+      other.meta.sessionId === file.meta.sessionId
+    )
       candidates.push(other);
   }
   for (let child = file; child.meta.prefixBytes;) {
@@ -195,6 +200,8 @@ async function history(file: SessionFile, signal?: AbortSignal) {
 }
 
 export async function* sessionEvents(file: SessionFile, signal?: AbortSignal) {
+  // Resolve project ownership before rejecting another project's damaged history.
+  if (file.meta.invalidHistory) throw Error('Codex 续写历史的边界无效。');
   for (const part of await history(file, signal)) {
     let lineNumber = 0;
     for await (const line of lines(part.file.path, signal, part.limit)) {

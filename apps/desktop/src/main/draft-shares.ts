@@ -25,7 +25,11 @@ export class DraftShares {
   list() {
     const active = this.selection();
     return [...this.jobs.values()].filter(
-      (job) => job.dir === active?.dir && job.repo === active?.repo && job.projectId === active?.projectId,
+      (job) =>
+        job.dir === active?.dir &&
+        job.repo === active.repo &&
+        job.projectId === active.projectId &&
+        job.memberLogin === active.memberLogin,
     );
   }
 
@@ -56,6 +60,7 @@ export class DraftShares {
       dir: preview.projectDir,
       repo: preview.repo,
       projectId: preview.projectId,
+      memberLogin: this.selection()?.memberLogin,
       progress: '正在核对草稿',
     };
     this.jobs.set(token, job);

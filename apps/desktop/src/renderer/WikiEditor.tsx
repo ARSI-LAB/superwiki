@@ -1,6 +1,6 @@
 import { WikiDiff } from './WikiDiff';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useLoaderData, type LoaderFunctionArgs } from 'react-router-dom';
+import { useLoaderData, useNavigate, type LoaderFunctionArgs } from 'react-router-dom';
 import { api, base, errorText } from './model';
 import { markdown } from './markdown';
 import { Button, Modal, Tool } from './ui';
@@ -24,6 +24,8 @@ export async function editorLoader({ request }: LoaderFunctionArgs) {
 export function WikiEditor() {
   const initial = useLoaderData<typeof editorLoader>();
   const { run, save, busy, report, go, error } = useWorkbench();
+  const navigate = useNavigate();
+  const [saveFailed, setSaveFailed] = useState(false);
   const session = useRef(initial.workspace);
   const [workspace, setWorkspace] = useState(initial.workspace);
   const [path, setPath] = useState(initial.path);
@@ -89,6 +91,7 @@ export function WikiEditor() {
     setWorkspace(w);
   }, []);
   const display = (p: string, text: string | null) => {
+    setSaveFailed(false);
     setPath(p);
     saved.current = text;
     setBody(text);
@@ -101,8 +104,14 @@ export function WikiEditor() {
         .catch(() => {})
         .then(async () => {
           if (!path || body === null || saved.current === body) return;
-          update(await api.changeWikiFile(session.current.revision, { kind: 'save', path, text: body }));
-          saved.current = body;
+          try {
+            update(await api.changeWikiFile(session.current.revision, { kind: 'save', path, text: body }));
+            saved.current = body;
+            setSaveFailed(false);
+          } catch (cause) {
+            setSaveFailed(true);
+            throw cause;
+          }
         });
       pendingSave.current = pending;
       return pending;
@@ -117,6 +126,14 @@ export function WikiEditor() {
       if (save.current === flush) save.current = null;
     };
   }, [body, path, save, report, update]);
+  function copyAndLeave() {
+    if (body === null) return;
+    run(async () => {
+      await api.copyDraftText(body);
+      await navigate('/knowledge');
+      report('已复制未保存的内容。重新打开编辑器后可对照最新版本粘贴。');
+    }, false);
+  }
   async function select(p: string) {
     const result = await api.wikiFile(session.current.revision, p);
     display(p, result.text);
@@ -271,14 +288,23 @@ export function WikiEditor() {
               <Icon name="git" />
               {workspace.base.slice(0, 8)}
             </span>
-            <span className="ide-save-status">
-              {body !== saved.current ? (
-                <span className="share-spinner" aria-hidden="true" />
-              ) : (
-                <Icon name="check" />
-              )}
-              {body !== saved.current ? '正在保存…' : '已保存到本地'}
-            </span>
+            {saveFailed && body !== saved.current ? (
+              <>
+                <span role="alert">保存失败</span>
+                <button disabled={busy} onClick={copyAndLeave}>
+                  复制我的修改并退出编辑
+                </button>
+              </>
+            ) : (
+              <span className="ide-save-status">
+                {body !== saved.current ? (
+                  <span className="share-spinner" aria-hidden="true" />
+                ) : (
+                  <Icon name="check" />
+                )}
+                {body !== saved.current ? '正在保存…' : '已保存到本地'}
+              </span>
+            )}
             {workspace.receipt && (
               <button onClick={() => run(() => api.open(workspace.receipt!.url))}>
                 在 GitHub 查看 PR <Icon name="external" />

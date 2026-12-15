@@ -1,11 +1,11 @@
 // Manual edits have their own Git tree. The mirror's index and the official snapshot are never edited.
 import { randomUUID } from 'node:crypto';
 import { writeGitTree, type TreeEdit } from './git-tree.js';
-import { git, gitBytes } from './adapters.js';
+import { checkMemberLogin, currentLogin, git, gitBytes } from './adapters.js';
 import { binding, local, locked, readJson, writeJson } from './local.js';
 import { checkWikiPath } from './wiki-tree.js';
 import { mirror, snapshotState } from './knowledge.js';
-import { publishWikiRevision, type WikiRevision } from './wiki-publish.js';
+import { publishWikiRevision, verifyWikiReceipt, type WikiRevision } from './wiki-publish.js';
 
 interface Session extends WikiRevision {
   receipt?: Awaited<ReturnType<typeof publishWikiRevision>>;
@@ -22,7 +22,7 @@ export type WikiChange =
 
 async function session<T>(
   projectDir: string,
-  fn: (dir: string, s: Session, persist: () => Promise<void>) => Promise<T>,
+  fn: (dir: string, s: Session, persist: () => Promise<void>, memberLogin?: string) => Promise<T>,
   refresh = false,
 ) {
   const project = await binding(projectDir);
@@ -56,7 +56,7 @@ async function session<T>(
       await git(dir, ['update-ref', 'refs/superwiki/editor/tree', current.tree]);
       await writeJson(file, current);
     };
-    return fn(dir, current, persist);
+    return fn(dir, current, persist, project.memberLogin);
   });
 }
 
@@ -78,6 +78,7 @@ function verify(s: Session, revision: string) {
 }
 function validPath(path: string) {
   if (
+    typeof path !== 'string' ||
     !path ||
     /[\\\0\r\n]/.test(path) ||
     path.split('/').some((p) => !p || ['.', '..', '.git'].includes(p.toLowerCase()))
@@ -126,12 +127,18 @@ export function wikiFile(projectDir: string, revision: string, path: string) {
 export function changeWikiFile(projectDir: string, revision: string, change: WikiChange) {
   return session(projectDir, async (dir, s, persist) => {
     verify(s, revision);
+    if (
+      !change ||
+      !['save', 'move', 'remove'].includes(change.kind) ||
+      (change.kind === 'save' && typeof change.text !== 'string')
+    )
+      throw Error('无效的 Wiki 编辑操作。');
     validPath(change.path);
+    const target = change.kind === 'move' ? change.destination : change.path;
+    if (change.kind === 'move') validPath(target);
     const files = await filesAt(dir, s.tree, s.projectId);
     const source = files.find((f) => f.path === change.path);
     if (!source && change.kind !== 'save') throw Error('文件不存在。');
-    const target = change.kind === 'move' ? change.destination : change.path;
-    validPath(target);
     if (![target, change.path].every((p) => p.startsWith(s.projectId + '/')))
       throw Error('只能编辑当前项目。');
     if (
@@ -154,7 +161,7 @@ export function changeWikiFile(projectDir: string, revision: string, change: Wik
       checkWikiPath(target, keys);
     }
     const edits: TreeEdit[] = [];
-    if (source && change.kind !== 'save') edits.push({ path: source.path, remove: true });
+    if (change.kind === 'move' || change.kind === 'remove') edits.push({ path: change.path, remove: true });
     if (change.kind === 'move') edits.push({ path: target, mode: source!.mode, oid: source!.oid });
     if (change.kind === 'save') {
       if (source && !['100644', '100755'].includes(source.mode)) throw Error('此条目不支持文本编辑。');
@@ -185,17 +192,21 @@ export function wikiDiff(projectDir: string, revision: string) {
 }
 
 export function publishWikiEdit(projectDir: string, revision: string, title: string, pushRepo: string) {
-  return session(projectDir, async (dir, s, persist) => {
+  return session(projectDir, async (dir, s, persist, memberLogin) => {
     if (
       s.receipt &&
       revision === s.projectId + ':' + s.receipt.base + ':' + s.receipt.tree &&
       revision !== s.projectId + ':' + s.base + ':' + s.tree
-    )
+    ) {
+      checkMemberLogin(memberLogin, await currentLogin());
+      await verifyWikiReceipt(dir, s.repo, pushRepo, s.receipt);
       return s.receipt;
+    }
     verify(s, revision);
     const original = await git(dir, ['rev-parse', s.base + '^{tree}']);
     if (original === s.tree) throw Error('工作区没有改动。');
     const receipt = await publishWikiRevision(dir, s, {
+      memberLogin,
       title,
       target: pushRepo,
       description: '通过 SuperWiki 工作台直接编辑知识库。',

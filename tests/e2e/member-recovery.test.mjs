@@ -1,8 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, cp, rename, utimes } from 'node:fs/promises';
+import { readFile, writeFile, cp, mkdir, rename, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
+
+test('搜索直接显示 Skill 时，确认删除会核对打开详情时的附件', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const drafts = path.join(f.project, '.superwiki/projects/example/team-wiki/storefront/drafts');
+  const skill = path.join(drafts, 'review-ui');
+  const attachment = path.join(skill, 'notes.md');
+  await mkdir(skill);
+  await writeFile(path.join(skill, 'SKILL.md'), '# 界面审查');
+  await writeFile(attachment, '初版');
+  await utimes(path.join(skill, 'SKILL.md'), new Date(0), new Date(0));
+  await writeFile(path.join(drafts, 'other.md'), '# 另一份草稿');
+  const { page, app } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const trash = path.join(f.temp, 'trash');
+  await app.evaluate(({ shell }, trash) => {
+    shell.trashItem = (file) => process.getBuiltinModule('node:fs/promises').rename(file, trash);
+  }, trash);
+  await button('待分享').click();
+  const title = page.locator('.draft-identity h2');
+  await title.filter({ hasText: '另一份草稿' }).waitFor();
+  await page.getByLabel('搜索草稿').fill('界面审查');
+  await title.filter({ hasText: '界面审查' }).waitFor();
+  await button('删除草稿').click();
+  await writeFile(attachment, '新版本');
+  await button('确认删除').click();
+  await page.getByRole('dialog').getByRole('alert').filter({ hasText: 'Skill 附件已变化' }).waitFor();
+  assert.equal(await readFile(attachment, 'utf8'), '新版本');
+  await button('取消').click();
+  await button('刷新').click();
+  await page.locator('#loading').waitFor({ state: 'hidden' });
+  await title.filter({ hasText: '界面审查' }).waitFor();
+  await button('删除草稿').click();
+  await button('确认删除').click();
+  await page.getByRole('status').filter({ hasText: '已移至系统废纸篓' }).waitFor();
+  assert.equal(await readFile(path.join(trash, 'notes.md'), 'utf8'), '新版本');
+});
 
 test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，深色窗口可放大阅读', async (t) => {
   const f = await desktopFixture(t);

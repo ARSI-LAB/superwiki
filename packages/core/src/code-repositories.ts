@@ -66,13 +66,11 @@ export function repositoryDirectories(markdown: string) {
     const id = Number(match?.[1]),
       dir = match?.[2] ?? '';
     const key = dir.normalize('NFC').toLowerCase();
+    // Several repositories can share the project's root knowledge directories.
     if (
       !Number.isSafeInteger(id) ||
-      !validWikiSegment(dir) ||
-      dir.includes('/') ||
-      key === 'index.md' ||
       directories.has(id) ||
-      used.has(key)
+      (dir !== '.' && (!validWikiSegment(dir) || dir.includes('/') || key === 'index.md' || used.has(key)))
     )
       throw Error('代码仓库索引中的 superwiki-project 仓库 ID 或目录无效或重复。');
     directories.set(id, dir);

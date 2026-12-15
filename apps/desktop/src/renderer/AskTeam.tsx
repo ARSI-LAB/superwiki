@@ -21,7 +21,13 @@ export function AskTeam({
   const { revalidate } = useRevalidator();
   const [open, setOpen] = useState(false);
   const [receipt, setReceipt] = useState<{ url: string; title: string }>();
-  const projectScope = ['question', home.team?.repo, home.team?.projectId, home.project?.dir];
+  const projectScope = [
+    'question',
+    home.team?.repo,
+    home.team?.projectId,
+    home.project?.dir,
+    home.project?.memberLogin,
+  ];
   const defaultKey = JSON.stringify([...projectScope, question, checked]);
   const [activeKey, setActiveKey] = useState(defaultKey);
   const storageKey = open ? activeKey : defaultKey;

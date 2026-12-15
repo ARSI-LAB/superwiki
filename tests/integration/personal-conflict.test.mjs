@@ -66,7 +66,7 @@ for (const team of [false, true]) {
       'seed',
     ]);
     await git(dir, ['push', bare, 'main']);
-    const base = await git(dir, ['rev-parse', 'HEAD']);
+    let base = await git(dir, ['rev-parse', 'HEAD']);
     const d = {
       id: (team ? 'tc-' : 'pc-') + 'b'.repeat(24),
       login: team ? 'team' : author,
@@ -140,7 +140,14 @@ for (const team of [false, true]) {
           question: '',
           edits:
             decision === 'resolved' && !duringInvestigation
-              ? [{ path: target, body: '# 标识符\n\n默认按文本比较。' }]
+              ? [
+                  {
+                    path: target,
+                    body:
+                      '# 标识符\n\n默认按文本比较。' +
+                      (ctx.revisionRequests.length ? '\n仅限已核实的字段。' : ''),
+                  },
+                ]
               : [],
         };
       });
@@ -202,9 +209,20 @@ for (const team of [false, true]) {
     if (!team) {
       assert.equal((await run('clarify'))[0].status, 'clarify');
       const count = (await state()).comments.length;
-      assert.equal((await run('clarify'))[0].url, issue.html_url);
+      assert.equal((await run('clarify', () => assert.fail('相同材料不重复调查')))[0].url, issue.html_url);
+      const receipt = path.join(root, repo, project, 'decision-investigation-' + issue.number + '.json');
+      const cached = JSON.parse(await readFile(receipt, 'utf8'));
+      await writeFile(receipt, JSON.stringify({ ...cached, at: Date.now() - 24 * 3600_000 }));
+      let reassessed = false;
+      await run('clarify', () => {
+        reassessed = true;
+      });
+      assert.equal(reassessed, true);
       assert.equal((await state()).comments.length, count);
       assert.equal((await state()).pr, undefined);
+      const refreshed = await state();
+      refreshed.comments.find((c) => c.user.login === author).updated_at = new Date().toISOString();
+      await save(refreshed);
     }
     if (!team) {
       await save({ ...(await state()), failCreate: true });
@@ -230,6 +248,29 @@ for (const team of [false, true]) {
     assert.equal((await run())[0].url, result.url);
     const requested = await state();
     requested.pr.assignees = [{ login: 'reviewer' }];
+    await save(requested);
+    const other = project + '/members/anna/other.md';
+    await mkdir(path.dirname(path.join(dir, other)), { recursive: true });
+    await writeFile(path.join(dir, other), '# 无关经验');
+    await git(dir, ['add', other]);
+    await git(dir, [
+      '-c',
+      'user.name=test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-qm',
+      '无关经验',
+    ]);
+    await git(dir, ['push', bare, 'main']);
+    base = await git(dir, ['rev-parse', 'HEAD']);
+    await run('resolved', () => assert.fail('无关 Wiki 改动不重做调查'));
+    requested.comments.find((c) => c.user.login === (team ? 'maintainer' : author)).updated_at =
+      new Date().toISOString();
+    await save(requested);
+    await run();
+    assert.equal((await state()).pr.headRefOid, requested.pr.headRefOid);
+    assert.deepEqual((await state()).pr.assignees, requested.pr.assignees);
     requested.pr.reviews = [
       { state: 'CHANGES_REQUESTED', body: '请注明核实范围。', submittedAt: new Date().toISOString() },
     ];

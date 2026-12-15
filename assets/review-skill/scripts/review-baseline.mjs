@@ -59,8 +59,13 @@ function readRoutes(git, sha) {
 // The target default branch owns review instructions. An existing update PR
 // supplies a measured incumbent, never a replacement protocol or route table.
 export function reviewBaseline(git, trustedSha, parent) {
-  const files = skillFiles(git, parent);
   const corePath = skillRoot + '/SKILL.md';
+  const required = [corePath, routesPath, 'AGENTS.md'];
+  const entries = git(['ls-tree', '-rz', '--name-only', trustedSha, '--', ...required]).split('\0');
+  const missing = required.filter((name) => !entries.includes(name));
+  if (missing.length)
+    throw Error('代码主仓缺少检视评测文件，请先在默认分支补齐 ' + missing.join('、'));
+  const files = skillFiles(git, parent);
   const trustedEntry = git(['show', trustedSha + ':' + corePath]);
   const incumbentIndex = git(['show', parent + ':' + corePath]);
   if (trustedCore(trustedEntry) !== trustedCore(incumbentIndex))

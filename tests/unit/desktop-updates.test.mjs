@@ -2,6 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createUpdateController } from '../../apps/desktop/src/main/update-controller.ts';
 
+test('推迟更新后会发现新版本，暂时离线保留原下载入口', async () => {
+  const downloads = [];
+  let latest = '2';
+  const updates = createUpdateController('1', async () => {
+    if (!latest) throw Error('离线');
+    const version = latest;
+    return {
+      version,
+      async download() {
+        downloads.push(version);
+        return null;
+      },
+    };
+  });
+  assert.equal((await updates.check()).nextVersion, '2');
+  latest = '';
+  assert.equal((await updates.check()).nextVersion, '2');
+  latest = '3';
+  assert.equal((await updates.check()).nextVersion, '3');
+  assert.deepEqual(downloads, []);
+  await updates.download();
+  assert.deepEqual(downloads, ['3']);
+});
+
 test('后台检查只下载一次，下载完成后等待用户明确安装', async () => {
   const phases = [];
   const pending = Promise.withResolvers();

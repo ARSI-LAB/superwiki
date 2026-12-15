@@ -44,6 +44,7 @@ export interface Issue {
   pull_request?: unknown;
   updated_at?: string;
   comments?: number;
+  reopened?: number;
 }
 export interface Pull extends Issue {
   user: { login: string } | null;
@@ -73,6 +74,8 @@ export interface Host {
 
   pullReview(n: number): Promise<
     PullReviews & {
+      headRefOid?: string;
+      baseRefName?: string;
       statusCheckRollup?: { status?: string; state?: string; conclusion?: string }[];
     }
   >;
@@ -123,11 +126,25 @@ export function makeHost(repo: string, projectId: string): Host {
       (i) => hasLabel(i, 'bounty') && isProjectQuestion(i, projectId),
     );
   }
+  const issueEvents = (n: number) =>
+    list<{
+      id: number;
+      event: string;
+      assignee?: { login: string } | null;
+      created_at: string;
+    }>('/issues/' + n + '/events?per_page=100');
   return {
     login: currentLogin,
     meta: () => get<Meta>(''),
     pull: (n) => get<Pull>('/pulls/' + n),
-    issue: (n) => get<Issue>('/issues/' + n),
+    issue: async (n) => {
+      const issue = await get<Issue>('/issues/' + n);
+      if (issue.state === 'open' && isProjectQuestion(issue, projectId)) {
+        const events = await issueEvents(n);
+        issue.reopened = events.findLast((event) => event.event === 'reopened')?.id;
+      }
+      return issue;
+    },
     closeIssue: (n) => mutate<Issue>('PATCH', '/issues/' + n, { state: 'closed', state_reason: 'completed' }),
     comments: (n) => list<Comment>('/issues/' + n + '/comments?per_page=100'),
     handoff: (expected, target) => handoffWork(repo, expected, target),
@@ -140,15 +157,16 @@ export function makeHost(repo: string, projectId: string): Host {
 
     pullReview: async (n) =>
       JSON.parse(
-        await github(repo, ['pr', 'view', String(n), '--json', 'reviewDecision,statusCheckRollup,reviews']),
+        await github(repo, [
+          'pr',
+          'view',
+          String(n),
+          '--json',
+          'headRefOid,baseRefName,reviewDecision,statusCheckRollup,reviews',
+        ]),
       ),
     assignmentEvents: async (n) => {
-      const events = await list<{
-        id: number;
-        event: string;
-        assignee?: { login: string } | null;
-        created_at: string;
-      }>('/issues/' + n + '/events?per_page=100');
+      const events = await issueEvents(n);
       const history = new Map<number, AssignmentEvent>();
       for (const { id, event, assignee, created_at } of events) {
         if ((event === 'assigned' || event === 'unassigned') && assignee?.login)

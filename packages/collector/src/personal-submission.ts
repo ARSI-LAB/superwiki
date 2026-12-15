@@ -3,6 +3,31 @@ import { git, gitBytes, github, mirror, personalPage, sha, type Project } from '
 import type { Group, Change } from './personal-types.js';
 import { redactExperienceText } from './privacy.js';
 
+// A push can succeed before GitHub creates the PR or returns its receipt.
+// Only the exact commit described by the saved intent may be replaced.
+export async function interruptedHead(p: Project, g: Group) {
+  if (!g.intent || g.published) return g.previousHead;
+  const dir = await mirror(p);
+  const branch =
+    g.previousSubmission?.branch ??
+    'submissions/' + p.memberLogin + '/' + p.projectId + '/' + g.id + '-inbox';
+  const ref = 'refs/heads/' + branch;
+  const remote = await git(dir, ['ls-remote', '--refs', 'origin', ref]);
+  if (!remote) return g.previousHead;
+  const [head, actual] = remote.split('\t');
+  if (actual !== ref || !sha(head)) throw Error('无法确认中断投稿的远端分支。');
+  if (head === g.previousHead) return head;
+  await git(dir, ['fetch', '--no-write-fetch-head', '--no-tags', 'origin', ref]);
+  const commit = await git(dir, ['show', '--no-patch', '--format=%T %P', head]);
+  const parents = [
+    g.intent.base,
+    ...(g.previousHead && g.previousHead !== g.intent.base ? [g.previousHead] : []),
+  ];
+  if (commit !== [g.intent.tree, ...parents].join(' '))
+    throw Error('中断投稿的分支已被修改，请核对远端内容后重试。');
+  return head;
+}
+
 /** Refresh a receipt against its exact remote head. Import edits made by the member on another device. */
 export async function inspectSubmission(p: Project, g: Group) {
   const receipt = g.published ?? g.previousSubmission;

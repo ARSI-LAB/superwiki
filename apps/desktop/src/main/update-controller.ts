@@ -33,7 +33,8 @@ export function createUpdateController(
   return {
     status: () => state,
     async check() {
-      if (!find || !['idle', 'current', 'error'].includes(state.phase)) return state;
+      if (!find || !['idle', 'current', 'error', 'available'].includes(state.phase)) return state;
+      const previous = state;
       publish({ version, phase: 'checking' });
       try {
         offer = await find(version);
@@ -42,7 +43,8 @@ export function createUpdateController(
           publish({ version, phase: 'available', nextVersion: offer.version });
         } else publish({ version, phase: 'current' });
       } catch (error) {
-        fail(error);
+        if (previous.phase === 'available') publish(previous);
+        else fail(error);
       }
       return state;
     },

@@ -251,13 +251,9 @@ async function personalBounty(repo: string, issue: Issue, login: string, signal?
   };
 }
 
-async function bountyIssues(
-  repo: string,
-  projectId: string,
-  filters: string[] = [],
-  openHuman = false,
-): Promise<Issue[]> {
-  return JSON.parse(
+async function bountyIssues(repo: string, projectId: string, filters: string[] = [], openHuman = false) {
+  const limit = openHuman ? openQueueLimit : listLimit;
+  const issues: Issue[] = JSON.parse(
     await github(repo, [
       'issue',
       'list',
@@ -270,11 +266,15 @@ async function bountyIssues(
       ...filters,
       ...(openHuman ? ['--label', 'needs-human'] : []),
       '--limit',
-      String(openHuman ? openQueueLimit : listLimit),
+      String(limit),
       '--json',
       issueFields,
     ]),
   );
+  return {
+    items: issues.filter((issue) => projectIssue(issue, projectId) && hasLabel(issue, 'bounty')),
+    limited: issues.length >= limit,
+  };
 }
 
 export interface TeamQuestion {
@@ -368,8 +368,8 @@ export async function getBounty(projectDir: string, number: number) {
   const { repo, projectId } = await binding(projectDir);
   const raw = await github(repo, ['issue', 'view', String(number), '--json', issueFields]);
   const issue = JSON.parse(raw) as Issue;
-  if (!hasLabel(issue, 'bounty') || !projectIssue(issue, projectId))
-    throw Error('该 Issue 没有团队问题标签。');
+  if (!hasLabel(issue, 'bounty')) throw Error('该 Issue 没有团队问题标签。');
+  if (!projectIssue(issue, projectId)) throw Error('该 Issue 的项目标签不唯一或不属于当前项目。');
   return bounty(issue);
 }
 
@@ -475,10 +475,10 @@ export async function listBounties(projectDir: string) {
     bountyIssues(p.repo, p.projectId),
     bountyIssues(p.repo, p.projectId, [], true),
   ]);
-  const issues = [...new Map([...history, ...human].map((i) => [i.number, i])).values()];
+  const issues = [...new Map([...history.items, ...human.items].map((i) => [i.number, i])).values()];
   return {
     items: issues.map((issue) => bounty(issue)).sort(byUpdated),
-    limited: history.length === listLimit,
+    limited: history.limited || human.limited,
   };
 }
 
@@ -588,8 +588,8 @@ export async function listActivity(projectDir: string): Promise<Activity> {
     );
     const issues = new Map(
       [
-        ...assigned,
-        ...authored,
+        ...assigned.items,
+        ...authored.items,
         ...humanRows.filter((i) => hasLabel(i, 'bounty') && workRoute(i, account).mine),
       ].map((issue) => [issue.number, issue]),
     );
@@ -655,8 +655,7 @@ export async function listActivity(projectDir: string): Promise<Activity> {
       login: account,
       teamTasks,
       items,
-      limited:
-        assigned.length >= listLimit || authored.length >= listLimit || JSON.parse(prs).length >= listLimit,
+      limited: assigned.limited || authored.limited || JSON.parse(prs).length >= listLimit,
       stale: false,
       refreshedAt: new Date().toISOString(),
     };

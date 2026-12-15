@@ -72,6 +72,18 @@ test('人工交接只认本轮本人回帖，退出或转交须有团队认领�
   assert.equal(humanStep([human, assigned], 'lin').transferable, false);
   const claim = [human, { ...assigned, created_at: '2026-12-09T10:00:01Z' }];
   assert.equal(humanStep(claim, 'lin').transferable, true);
+  const release = { ...assigned, event: 'unassigned', created_at: '2026-12-09T10:00:02Z' };
+  const handoff = { ...assigned, assignee: zhou, created_at: release.created_at };
+  const directZhou = { ...handoff, actor: { login: 'manager' } };
+  assert.equal(humanStep([...claim, release, directZhou], 'zhou').transferable, false);
+  assert.equal(humanStep([...claim, directZhou], 'zhou').transferable, false);
+  assert.equal(humanStep([...claim, directZhou], 'lin').transferable, true);
+  assert.equal(
+    humanStep([...claim, release, { ...handoff, created_at: '2026-12-09T11:00:00Z' }], 'zhou').transferable,
+    false,
+  );
+  assert.equal(humanStep([...claim, handoff, release], 'zhou').transferable, true);
+  assert.equal(humanStep([...claim, release, handoff], 'zhou').transferable, true);
   const transferred = [
     ...claim,
     answer,

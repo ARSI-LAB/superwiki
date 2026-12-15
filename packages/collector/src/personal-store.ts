@@ -12,13 +12,14 @@ import {
   locked,
   maybeRead,
   projectRemote,
+  snapshotState,
   writeJson,
   writeNewFile,
   type Project,
 } from '@superwiki/core';
 import { active, catalog, ledgerPath, overlay, readLedger, stageFile } from './personal-catalog.js';
-import { inspectSubmission } from './personal-submission.js';
-import { integrateWorkspace, sourceMarkdown, type Material } from './personal-workspace.js';
+import { inspectSubmission, interruptedHead } from './personal-submission.js';
+import { checkWithdrawn, integrateWorkspace, sourceMarkdown, type Material } from './personal-workspace.js';
 import {
   sourceName,
   type Candidate,
@@ -52,6 +53,11 @@ export function pendingCandidates(l: Ledger, scope: string) {
     .filter(needsIntegration)
     .map((m) => m.candidate);
 }
+export function threadWithdrawn(l: Ledger, scope: string, thread: string) {
+  return Object.values(l.runs).some(
+    ({ candidate: c }) => c.thread === thread && scopeOf(c) === scope && l.sources[c.key]?.withdrawn,
+  );
+}
 export function sourceFile(path: string, c: Source) {
   if (!/^[a-z\d_-]{1,128}$/i.test(c.thread) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(c.slug))
     throw Error('无效的会话标识或经验短名。');
@@ -60,6 +66,8 @@ export function sourceFile(path: string, c: Source) {
 export async function saveMaterials(p: Project, sources: Source[]) {
   if (!sources.length) return [];
   return withLedger(p, async (l, path) => {
+    // A withdrawal may have acquired the ledger lock while extraction was running.
+    if (threadWithdrawn(l, scopeOf(sources[0]), sources[0].thread)) return null;
     const known = new Map(
       Object.values(l.runs).map(({ candidate }) => [sourceKey(candidate), candidate.key]),
     );
@@ -79,11 +87,46 @@ export async function saveMaterials(p: Project, sources: Source[]) {
     return keys;
   });
 }
-export async function checkoutScope(p: Project) {
+// Resolve an earlier offline extraction by its complete repository name. Keep
+// the source keys and existing proposals so previews and receipts stay linked.
+export async function confirmScope(p: Project, repo: string | null, codeProject: Candidate['codeProject']) {
+  const ledger = await readLedger(await ledgerPath(p));
+  if (!repo || !codeProject) return ledger;
+  const old = scopeOf({ repo });
+  const pending = (c: Candidate) => !c.codeProject && c.repo?.toLowerCase() === repo.toLowerCase();
+  if (!Object.values(ledger.runs).some((r) => pending(r.candidate))) return ledger;
+  return withLedger(p, async (ledger, path) => {
+    const runs = Object.values(ledger.runs).map((r) => r.candidate);
+    const verified = new Set(runs.filter((c) => c.codeProject).map(sourceKey));
+    const scope = scopeOf({ repo, codeProject });
+    const originals = new Map<string, string>();
+    for (const candidate of runs.filter(pending)) {
+      if (verified.has(sourceKey({ ...candidate, codeProject })))
+        throw Error('同一会话存在两份待核对的仓库来源，请核对后再整理。');
+      const original = sourceFile(path, candidate);
+      candidate.codeProject = codeProject;
+      if (!ledger.sources[candidate.key]?.withdrawn) {
+        const body = sourceMarkdown(candidate),
+          file = sourceFile(path, candidate);
+        if (!(await writeNewFile(file, body)) && (await maybeRead(file))?.toString('utf8') !== body)
+          throw Error('待确认的仓库来源与已保存的内容不一致，请核对后再整理。');
+        originals.set(original, body);
+      }
+    }
+    for (const group of Object.values(ledger.groups)) if (group.scope === old) group.scope = scope;
+    await writeJson(path, ledger);
+    for (const [file, body] of originals)
+      if ((await maybeRead(file))?.toString('utf8') === body) await rm(file, { force: true });
+    return ledger;
+  });
+}
+export async function checkoutScope(p: Project, reconcile = false) {
   const remote = await projectRemote(p.projectDir);
   const repos = new CodeRepositories();
   const codeProject = await repos.project(await repos.lookup(remote), await boundRepositoryDirectories(p));
-  return scopeOf({ repo: githubCodeName(remote), codeProject });
+  const repo = githubCodeName(remote);
+  if (reconcile) await confirmScope(p, repo, codeProject);
+  return scopeOf({ repo, codeProject });
 }
 async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
   const source = await catalog(p, l),
@@ -152,6 +195,66 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
 async function install(g: Group) {
   if (g.selected && active(g) && g.changes[0]?.after) await writeNewFile(g.selected.file, g.changes[0].after);
 }
+async function selectFile(p: Project, group: Group) {
+  const [change] = group.changes;
+  if (group.changes.length !== 1 || change.after === null) return;
+  const file = await local(p, 'member-drafts', p.memberLogin!, change.name);
+  const current = await maybeRead(file);
+  group.selected = {
+    file:
+      (!current && !change.before) || current?.toString('utf8') === change.after
+        ? file
+        : await stageFile(p, group.id + '-' + experienceDigest(change.after).slice(0, 12), change.name),
+  };
+}
+
+// A single manager run can change several independent PRs. Preserve each
+// branch's own file set, including unchanged files in its original diff.
+function partitions(related: Set<Group>, edits: Change[]) {
+  const groups = [...related];
+  const submissions = groups.filter((g) => g.published || g.previousSubmission || g.intent || g.previousHead);
+  if (submissions.length < 2) return [{ prior: submissions[0] ?? groups[0], changes: edits, owners: groups }];
+  const buckets = new Map<Group | undefined, Change[]>();
+  for (const edit of edits) {
+    const matches = submissions.filter((g) => g.changes.some((c) => c.name === edit.name));
+    if (matches.length > 1) throw Error('同一文件关联多条投稿，请先核对各条投稿的改动。');
+    const owner = matches[0];
+    const bucket = buckets.get(owner) ?? [];
+    bucket.push(edit);
+    buckets.set(owner, bucket);
+  }
+  return Array.from(buckets, ([prior, changes]) => ({
+    prior,
+    changes,
+    owners: groups.filter((g) => g === prior || !submissions.includes(g)),
+  }));
+}
+
+// Preserve Markdown examples, prose and titles. Only replace a link's local
+// destination or a reference definition, retaining its prefix and fragment.
+function renameLinks(text: string, renamed: ReadonlyMap<string, string>) {
+  let fence = '';
+  return text
+    .split('\n')
+    .map((line) => {
+      const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence) {
+        if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = '';
+        return line;
+      }
+      if (marker) fence = marker[1];
+      if (marker || /^(?: {4}|\t)/.test(line)) return line;
+      let inline = '';
+      return line.replace(
+        /(`+)|((?:\]\(\s*|^ {0,3}\[[^\]]+\]:\s*)<?(?:\.\/)?)([^/#?<>`\n)]+?\.md)(?=[#?>)\s]|$)/gi,
+        (match, code: string, prefix: string, file: string) => {
+          if (code) inline = code === inline ? '' : inline || code;
+          return code || inline ? match : prefix + (renamed.get(file) ?? file);
+        },
+      );
+    })
+    .join('\n');
+}
 export async function consolidate(
   p: Project,
   l: Ledger,
@@ -163,7 +266,7 @@ export async function consolidate(
   onlyKeys?: Set<string>,
 ) {
   const all = materials(l, scope).flatMap((m) => {
-    if (!onlyKeys || onlyKeys.has(m.candidate.key)) return [m];
+    if (!onlyKeys || m.withdrawn || onlyKeys.has(m.candidate.key)) return [m];
     return m.integrated
       ? [
           {
@@ -256,10 +359,7 @@ export async function consolidate(
   if (renamed.size) {
     for (const edit of result.edits) {
       if (!edit.after) continue;
-      edit.after = edit.after.replace(
-        /(\]\((?:\.\/)?)((?:[^/#)\n])+\.md)(?=[#)])/gi,
-        (_, prefix: string, file: string) => prefix + (renamed.get(file) ?? file),
-      );
+      edit.after = renameLinks(edit.after, renamed);
     }
     for (const conflict of result.conflicts)
       conflict.targets = conflict.targets.map((path) =>
@@ -277,21 +377,25 @@ export async function consolidate(
       else if (g !== refresh) edits.set(c.name, { ...c });
     }
   const groupKeys = [...new Set([...keys, ...[...related].flatMap((g) => g.keys)])];
-  const ordinary = [...edits.values()].filter((c) => c.after !== c.before);
-  const rejected = Object.values(l.groups).some(
-    (g) =>
-      g.closed &&
-      g.rejected &&
-      g.scope === scope &&
-      g.changes.length === ordinary.length &&
-      g.changes.every((c) =>
-        ordinary.some((e) => e.name === c.name && e.before === c.before && e.after === c.after),
-      ),
+  const withdrawnIds = new Set(
+    all.filter((m) => m.withdrawn).flatMap(({ candidate: c }) => [c.thread, c.session]),
   );
-  if (rejected) ordinary.length = 0;
+  for (const change of edits.values()) if (change.after) checkWithdrawn(change.after, withdrawnIds);
   const groups: Group[] = [];
-  if (ordinary.length) {
-    const prior = [...related].find((g) => g.previousSubmission || g.published) ?? [...related][0];
+  for (const { prior, changes, owners } of partitions(related, [...edits.values()])) {
+    const ordinary = changes.filter((c) => c.after !== c.before);
+    const rejected = Object.values(l.groups).some(
+      (g) =>
+        g.closed &&
+        g.rejected &&
+        g.scope === scope &&
+        g.changes.length === ordinary.length &&
+        g.changes.every((c) =>
+          ordinary.some((e) => e.name === c.name && e.before === c.before && e.after === c.after),
+        ),
+    );
+    if (rejected || !ordinary.length) continue;
+    const sourceKeys = [...new Set([...keys, ...owners.flatMap((g) => g.keys)])];
     const id =
       prior?.id ??
       'pe-' +
@@ -299,34 +403,27 @@ export async function consolidate(
           p.projectId,
           scope,
           base.base,
-          groupKeys,
+          sourceKeys,
           ordinary.map((c) => [c.name, c.after]),
         ]).slice(0, 24);
     const g: Group = {
       id,
       scope,
-      keys: groupKeys,
+      keys: sourceKeys,
       reason: result.summary,
       title: ordinary[0].after?.match(/^#\s+(.+)$/m)?.[1] ?? '修订个人经验',
       changes: ordinary,
       base: base.base,
       basis: base.fingerprint,
       memberEdit:
-        !result.edits.length && ordinary.some((c) => base.pages.get(c.name)?.localFile) ? true : undefined,
+        owners.some((g) => g.withdrawalPending || g.memberEdit) ||
+        (!result.edits.length && ordinary.some((c) => base.pages.get(c.name)?.localFile)) ||
+        undefined,
       previousSubmission: prior?.published ?? prior?.previousSubmission,
-      previousHead: prior?.previousHead,
+      previousHead: prior ? await interruptedHead(p, prior) : undefined,
+      remoteChanges: prior?.published ? prior.changes : prior?.remoteChanges,
     };
-    if (ordinary.length === 1 && ordinary[0].after !== null) {
-      const c = ordinary[0],
-        file = await local(p, 'member-drafts', p.memberLogin!, c.name);
-      const current = await maybeRead(file);
-      g.selected = {
-        file:
-          (!current && !c.before) || current?.toString('utf8') === c.after
-            ? file
-            : await stageFile(p, id + '-' + experienceDigest(c.after).slice(0, 12), c.name),
-      };
-    }
+    await selectFile(p, g);
     groups.push(g);
   }
   for (const conflict of result.conflicts)
@@ -370,7 +467,7 @@ export async function consolidate(
     r.groups = [
       ...new Set([
         ...(keys.includes(key) ? [] : r.groups.filter((id) => !l.groups[id]?.obsolete)),
-        ...groups.map((g) => g.id),
+        ...groups.filter((g) => g.keys.includes(key)).map((g) => g.id),
       ]),
     ];
     r.reason = result.summary;
@@ -394,17 +491,28 @@ export async function consolidateScope(p: Project, scope: string, keys: Set<stri
 export async function consolidateProject(dir: string, thread?: string, withdrawn?: boolean) {
   const p = await binding(dir);
   if (!p.memberLogin) throw Error('请以成员身份接入项目。');
-  const scope = await checkoutScope(p);
+  const scope = await checkoutScope(p, true);
   return withLedger(p, async (l, path) => {
     if (thread) {
       const topics = materials(l, scope).filter((m) => m.candidate.thread === thread);
       if (!topics.length) throw Error('本项目没有该会话来源。');
+      const affected = new Set(topics.map(({ candidate }) => candidate.key));
       for (const { candidate } of topics) {
         l.sources[candidate.key].withdrawn = withdrawn;
+      }
+      // Invalidate the old proposal before invoking the manager. A failed
+      // review or a no-op must never restore the old approval.
+      for (const group of Object.values(l.groups)) {
+        if (group.closed || group.obsolete || !group.keys.some((key) => affected.has(key))) continue;
+        if (withdrawn) group.withdrawalPending = true;
+        else if (group.keys.every((key) => !l.sources[key]?.withdrawn)) delete group.withdrawalPending;
+        delete group.previewHash;
+      }
+      await writeJson(path, l);
+      for (const { candidate } of topics) {
         if (withdrawn) await rm(sourceFile(path, candidate), { force: true });
         else await atomicWrite(sourceFile(path, candidate), sourceMarkdown(candidate));
       }
-      await writeJson(path, l);
     }
     const groups = await consolidate(p, l, path, scope, !thread);
     return {
@@ -413,12 +521,82 @@ export async function consolidateProject(dir: string, thread?: string, withdrawn
     };
   });
 }
+// A terminal receipt belongs to the previous submission, never to unpublished
+// edits. Keep that receipt with its actual text and start a separate proposal.
+async function continueAfterClose(p: Project, l: Ledger, path: string, g: Group, candidate: Candidate) {
+  const snapshot = await snapshotState(p);
+  if (!snapshot || snapshot.stale) throw Error('需要同步最新的团队快照，才能续改已结束的投稿。');
+  const previous = g.previousSubmission!;
+  const submitted = g.remoteChanges ?? [];
+  const archive = await catalog(p, l);
+  const changes: Change[] = [];
+  let memberEdit = g.memberEdit || g.rejected;
+  for (const change of g.changes) {
+    const before = archive.pages.get(change.name)?.remote ?? null;
+    const prior = submitted.find((item) => item.name === change.name);
+    const edited = g.selected && (await maybeRead(g.selected.file))?.toString('utf8');
+    const after = edited ?? change.after;
+    if (after === before) continue;
+    const expected = prior && !g.rejected ? prior.after : change.before;
+    if (before !== expected) throw Error('此前投稿已结束，成员原文也已变化，请重新整理并核对差异。');
+    if (change.after !== after) memberEdit = true;
+    changes.push({ ...change, before, after });
+  }
+  const id = 'pe-' + experienceDigest([g.id, previous.number, snapshot.commit, changes]).slice(0, 24);
+  l.groups[g.id] = {
+    id: g.id,
+    scope: g.scope,
+    keys: g.keys,
+    reason: g.reason,
+    title: previous.title,
+    changes: submitted,
+    published: previous,
+    closed: true,
+    rejected: g.rejected,
+    base: g.base,
+    basis: g.basis,
+  };
+  if (!changes.length) {
+    await writeJson(path, l);
+    throw Error('当前改动已全部归档，请刷新待分享列表。');
+  }
+  const next: Group = {
+    id,
+    scope: g.scope,
+    keys: g.keys,
+    reason: g.reason,
+    title: g.title,
+    changes,
+    memberEdit,
+    modifiedAt: new Date().toISOString(),
+    base: snapshot.commit,
+    basis: '',
+  };
+  await selectFile(p, next);
+  l.groups[id] = next;
+  if (next.selected)
+    (l.projections ??= {})[next.selected.file] = {
+      name: changes[0].name,
+      hash: experienceDigest(changes[0].after),
+      group: id,
+    };
+  for (const key of next.keys) {
+    const run = l.runs[key];
+    if (run) run.groups = run.groups.map((old) => (old === g.id ? id : old));
+  }
+  next.basis = (await scoped(p, l, candidate)).base.fingerprint;
+  await writeJson(path, l);
+  await install(next);
+  return next;
+}
+
 export async function refreshGroup(p: Project, l: Ledger, path: string, g: Group) {
   if (g.obsolete || g.closed || g.published?.kind === 'issue') return g;
   const candidate = l.runs[g.keys[0]]?.candidate;
   if (!candidate) return g;
   const remoteChanged = await inspectSubmission(p, g);
   if (g.closed) {
+    if (!g.published && g.previousSubmission) return continueAfterClose(p, l, path, g, candidate);
     await writeJson(path, l);
     return g;
   }
@@ -452,10 +630,23 @@ export function outcome(l: Ledger, runs: Ledger['runs'][string][]) {
   };
 }
 export function selectGroup(l: Ledger, input: string, projectDir: string) {
+  const checked = (group: Group | undefined) => {
+    if (group?.withdrawalPending) throw Error('此稿使用的会话已撤回，请重新整理或恢复来源。');
+    if (group && !group.published) {
+      const withdrawn = new Set(
+        materials(l, group.scope)
+          .filter((m) => m.withdrawn)
+          .flatMap(({ candidate: c }) => [c.thread, c.session]),
+      );
+      for (const change of group.changes) if (change.after) checkWithdrawn(change.after, withdrawn);
+      if (group.conflict) checkWithdrawn(JSON.stringify(group.conflict), withdrawn);
+    }
+    return group;
+  };
   const live = Object.values(l.groups).filter((g) => !g.obsolete);
-  if (l.groups[input]) {
+  if (Object.hasOwn(l.groups, input)) {
     if (l.groups[input].obsolete) throw Error('此项已被后续改稿取代，请刷新待分享列表。');
-    return l.groups[input];
+    return checked(l.groups[input]);
   }
   const canonical = (s: string) => {
     const path = resolve(projectDir, s);
@@ -475,5 +666,5 @@ export function selectGroup(l: Ledger, input: string, projectDir: string) {
           : [input, input + '.md'].includes(basename(g.selected.file))),
     );
   if (!match && projection) throw Error('此项已经跳过或被后续改稿取代，请刷新待分享列表。');
-  return match;
+  return checked(match);
 }

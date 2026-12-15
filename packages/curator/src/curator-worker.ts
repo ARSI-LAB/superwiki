@@ -116,7 +116,11 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
           } else if (kind === 'reviewSkill') {
             const review = await reviewSkillStatus({ repo, projectId: opts.projectId });
             if (review.job?.phase !== 'running' && review.job?.phase !== 'publishing') {
-              await generateReviewSkill({ repo, projectId: opts.projectId }, opts.stateDir);
+              await generateReviewSkill(
+                { repo, projectId: opts.projectId },
+                opts.stateDir,
+                requested.has(kind),
+              );
             }
           } else {
             await items.scan(kind, requested.has(kind), starting.has(kind), discovery.signal);
@@ -136,14 +140,14 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       const pendingConflicts = (
         await readJson<{ open?: boolean }>(join(dir.root, 'experience-conflicts.json'))
       )?.open;
-      if (
+      const checkConflicts =
         attempted.includes('dreaming') ||
         (pendingConflicts && (hadItems || (!opts.once && now >= nextConflictCheck))) ||
-        attempted.includes('submission')
-      ) {
+        attempted.includes('submission');
+      if (!stopped && checkConflicts) {
         nextConflictCheck = Date.now() + 60_000;
         try {
-          const results = await reviewExperienceConflicts(repo, opts);
+          const results = await reviewExperienceConflicts(repo, { ...opts, signal: discovery.signal });
           for (const result of results)
             if (result.status === 'failed') {
               failed.add('submission');
@@ -159,7 +163,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
         errors.push(error.message);
       }
       for (const kind of attempted) {
-        if (stopped && items.pending) continue;
+        if (stopped && (items.pending || kind === 'submission' || kind === 'dreaming')) continue;
         if (!failed.has(kind)) history[kind]!.lastScan = status.lastPollAt = new Date().toISOString();
         if (!opts.once && enabled[kind]) {
           const row = history[kind]!;
@@ -179,7 +183,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       if (errors.length) {
         status.lastError = [...new Set(errors)].join('\n').slice(0, 4000);
         if (!opts.once) console.error(new Date().toISOString(), status.lastError);
-      } else if (attempted.length) delete status.lastError;
+      } else if (!stopped && attempted.length) delete status.lastError;
       await storeJson(dir.status, status);
       if (opts.once || stopped) break;
       if (!items.pending && !manual.size && !scanRequested && !stopped)

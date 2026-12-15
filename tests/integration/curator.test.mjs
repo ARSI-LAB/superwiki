@@ -6,6 +6,10 @@ import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { processItem } from '../../packages/curator/dist/index.js';
+import { createItemQueue } from '../../packages/curator/dist/item-queue.js';
+import { ensureState } from '../../packages/curator/dist/state.js';
+import { bindDreamDirectories } from '../../packages/curator/dist/dream-repositories.js';
+import { repositoryDirectories, writeGitTree } from '../../packages/core/dist/index.js';
 import { callAgentTool } from './fixtures/agent-tools.mjs';
 
 // This test process only pushes to temporary bare repositories, including through Curator.
@@ -262,6 +266,96 @@ test('混合共享代码的 PR 留给用户合并', async (t) => {
   assert.equal(f.state.merged, false);
   assert.equal(f.state.proposalCount, 0);
 });
+test('复核时主干前进则暂停，下一轮即使 PR 基线仍旧也能保留双方原稿并合入', async (t) => {
+  const f = await fixture(t);
+  const pr = await f.host.pull();
+  const other = 'storefront/members/reader/another.md';
+  const original = 'storefront/members/demo/abc.md';
+  // The open list and the individual PR can both lag behind the actual Git ref.
+  f.host.openSubmissions = async () => [structuredClone(pr)];
+  f.host.pull = async () => structuredClone(pr);
+  let reviews = 0;
+  f.host.pullReview = async () => {
+    if (++reviews === 2) {
+      g(f.work, ['switch', 'main']);
+      await put(f.work, other, '# 另一份已合入的投稿');
+      g(f.work, ['add', other]);
+      g(f.work, ['commit', '-m', '另一份投稿先合入']);
+      g(f.work, ['push', 'origin', 'main']);
+    }
+    return { headRefOid: pr.head.sha, baseRefName: 'main', reviewDecision: 'APPROVED' };
+  };
+  const dir = await ensureState(slug, f.opts);
+  const queue = createItemQueue(slug, dir, f.opts, f.host, () => {});
+  const status = { recent: [] };
+  async function poll() {
+    await queue.scan('submission', false, false, new AbortController().signal);
+    assert.deepEqual(await queue.drain(status, () => false), []);
+  }
+  await poll();
+  assert.equal(f.state.merged, false);
+  const advanced = g(f.repo, ['rev-parse', 'main']);
+  assert.notEqual(advanced, pr.base.sha);
+  assert.deepEqual(f.labels, []);
+  await poll();
+  assert.equal(status.recent[0].status, 'merged');
+  assert.equal(f.comments.length, 1);
+  for (const [sha, file] of [
+    [advanced, other],
+    [pr.head.sha, original],
+  ]) {
+    assert.equal(g(f.repo, ['rev-parse', 'main:' + file]), g(f.repo, ['rev-parse', sha + ':' + file]));
+  }
+});
+test('PR 时间戳未变也复核审批与自动检查，不按过期结果合入或改派', async (t) => {
+  const f = await fixture(t);
+  const pr = { ...(await f.host.pull()), updated_at: '2026-12-15T00:00:00Z', mergeable_state: 'unknown' };
+  f.host.pull = async () => structuredClone(pr);
+  const passed = {
+    headRefOid: pr.head.sha,
+    baseRefName: 'main',
+    reviewDecision: 'APPROVED',
+    statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+  };
+  for (const change of [
+    { statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] },
+    { statusCheckRollup: [{ status: 'IN_PROGRESS' }] },
+    { reviewDecision: 'CHANGES_REQUESTED' },
+    { reviewDecision: 'REVIEW_REQUIRED' },
+  ]) {
+    let reads = 0;
+    f.host.pullReview = async () => (++reads === 1 ? passed : { ...passed, ...change });
+    const result = await processItem(slug, 'submission', 5, f.opts);
+    assert.equal(result.status, 'changed');
+    assert.equal(reads, 2);
+    assert.equal(f.state.merged, false);
+    assert.deepEqual(f.labels, []);
+  }
+  for (const mismatch of [{ headRefOid: pr.base.sha }, { baseRefName: 'other' }]) {
+    f.host.pullReview = async () => ({ ...passed, ...mismatch });
+    assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
+  }
+  assert.deepEqual(f.comments, []);
+});
+test('默认分支改名或投稿分支前进时，即使 PR 元数据仍旧也不尝试合并', async (t) => {
+  const f = await fixture(t);
+  const pr = await f.host.pull();
+  f.host.pull = async () => structuredClone(pr);
+  f.host.merge = () => assert.fail('未复核通过的分支不能请求合并');
+  g(f.repo, ['branch', 'next', 'main']);
+  g(f.repo, ['symbolic-ref', 'HEAD', 'refs/heads/next']);
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
+  g(f.repo, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  let reads = 0;
+  f.host.pullReview = async () => {
+    if (++reads === 2) {
+      g(f.work, ['commit', '--allow-empty', '-m', '作者继续补充']);
+      g(f.work, ['push', 'origin', f.branch]);
+    }
+    return {};
+  };
+  assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
+});
 test('没有匹配负责人时显示未分派，已有负责人时保留人工分派', async (t) => {
   const f = await fixture(t);
   f.agent.bounty = async (_dir, task) => {
@@ -313,6 +407,46 @@ test('部分回复保持开放，人工关闭与重开仍可跟进', async (t) =
   f.issue.state = 'open';
   assert.equal((await processItem(slug, 'bounty', 6, f.opts)).status, 'assigned');
 });
+test('开放列表漏掉已分派的提问时核验单项，人工关闭后原文重开立即跟进', async (t) => {
+  const f = await fixture(t);
+  const opts = { ...f.opts, once: true };
+  f.host.openBounties = async () => (f.issue.state === 'open' ? [f.issue] : []);
+  const queue = createItemQueue(slug, await ensureState(slug, opts), opts, f.host, () => {});
+  const status = { recent: [] };
+  async function poll() {
+    await queue.scan('bounty', false, false, new AbortController().signal);
+    assert.deepEqual(await queue.drain(status, () => false), []);
+    return status.recent[0].status;
+  }
+  assert.equal(await poll(), 'assigned');
+  f.issue.state = 'closed';
+  assert.equal(await poll(), 'closed');
+  f.issue.state = 'open';
+  assert.equal(await poll(), 'assigned');
+  assert.equal(f.state.bountyCount, 2);
+  // A second closure can occur entirely between polls. Only the event and timestamp changed.
+  f.issue.reopened = 201;
+  f.issue.updated_at = new Date().toISOString();
+  assert.equal(await poll(), 'assigned');
+  assert.equal(f.state.bountyCount, 3);
+});
+
+test('两次扫描之间原文重开后发布本轮结论，重试不重复评论', async (t) => {
+  const f = await fixture(t);
+  let calls = 0;
+  f.agent.bounty = async () => ({ summary: '已核实', resolved: true, answer: '本轮结论' + ++calls });
+  const check = () => processItem(slug, 'bounty', 6, f.opts);
+  assert.equal((await check()).status, 'closed');
+  f.issue.state = 'open';
+  f.issue.reopened = 100;
+  assert.equal((await check()).status, 'closed');
+  assert.equal((await check()).status, 'closed');
+  assert.deepEqual(
+    f.comments.map((c) => c.body.split('\n')[0]),
+    ['本轮结论1', '本轮结论2'],
+  );
+});
+
 test('团队 Curator 可选择不分派、分次发表不同证据，重复调用复用同一评论', async (t) => {
   const f = await fixture(t);
   f.agent.bounty = async (_dir, { number, receipt }) => {
@@ -440,8 +574,13 @@ test('来自另一仓库的项目变更交由人工处理；GitHub 标记 blocke
   assert.equal(f.comments.length, 1);
   f.labels.splice(0);
   f.host.pull = async () => ({ ...(await pull()), mergeable_state: 'blocked' });
-  f.host.pullReview = async () => ({ statusCheckRollup: [{ status: 'IN_PROGRESS' }] });
+  let reads = 0;
+  f.host.pullReview = async () => {
+    reads++;
+    return { statusCheckRollup: [{ status: 'IN_PROGRESS' }] };
+  };
   assert.equal((await processItem(slug, 'submission', 5, f.opts)).status, 'changed');
+  assert.equal(reads, 1);
   assert.ok(!f.labels.includes('needs-human'));
   f.host.pullReview = async () => ({});
   const manual = await processItem(slug, 'submission', 5, f.opts);
@@ -1241,11 +1380,81 @@ test('团队与成员裁决保持独立权限；团队工具按项目和基线�
   });
 });
 
+test('共享知识自动登记已核实的来源，仓库专用目录优先，未确认的来源不登记', async (t) => {
+  const source = 'storefront/members/demo/origin.md';
+  const secondary = 'storefront/members/demo/projects.md';
+  const f = await fixture(t, async (dir) => {
+    await put(dir, source, '# 专用');
+    await put(dir, secondary, '# 共享');
+  });
+  const base = g(f.repo, ['rev-parse', 'main']);
+  const link = (path) => '[原文](https://github.com/' + slug + '/blob/' + base + '/' + path + ')';
+  const tree = await writeGitTree(f.repo, base, [
+    { path: 'storefront/guide/info.md', mode: '100644', body: link(source) + '\n' + link(secondary) },
+    { path: 'storefront/rule/rules.md', mode: '100644', body: link(secondary) },
+    { path: 'storefront/repos/engine/usage.md', mode: '100644', body: link(source) },
+  ]);
+  const indexPath = 'storefront/PROJECT.md';
+  const registered = await bindDreamDirectories(f.repo, base, tree, slug, {
+    project: 'storefront',
+    indexPath,
+    indexPresent: true,
+    directories: new Map(),
+    origins: {
+      [source]: [{ remote: 'github.com/me/fork', project: { id: 100, name: 'demo/engine' } }],
+      [secondary]: [
+        { remote: 'github.com/demo/other', project: { id: 101, name: 'demo/other' } },
+        { remote: 'github.com/demo/third', project: { id: 102, name: 'demo/third' } },
+        { remote: 'github.com/demo/pending', project: null },
+      ],
+    },
+  });
+  const index = g(f.repo, ['show', registered + ':' + indexPath]);
+  assert.deepEqual(
+    repositoryDirectories(index),
+    new Map([
+      [100, 'engine'],
+      [101, '.'],
+      [102, '.'],
+    ]),
+  );
+  assert.match(index, /github\.com\/demo\/engine/);
+  assert.doesNotMatch(index, /pending/);
+});
+
+test('团队提问结案写入前检查待裁决页面和新增知识入口', async (t) => {
+  const f = await fixture(t);
+  const base = g(f.repo, ['rev-parse', 'main']);
+  let page = 'storefront/rule/rules.md';
+  f.agent.bounty = async (dir) => {
+    await writeFile(join(dir, page), '# 已验证的条件\n[讨论](' + f.issue.html_url + ')');
+    f.host.openConflicts = async () => [
+      {
+        issue: { number: 7, user: { login: 'demo' } },
+        dispute: {
+          scope: 'team',
+          id: 'tc-' + 'b'.repeat(24),
+          login: 'team',
+          targets: ['storefront/rule/rules.md'],
+        },
+      },
+    ];
+    return { summary: '已核实', answer: '已根据日志核实。', resolved: true };
+  };
+  await assert.rejects(processItem(slug, 'bounty', 6, f.opts), /等待团队裁决/);
+  page = 'storefront/rule/evidence.md';
+  await assert.rejects(processItem(slug, 'bounty', 6, f.opts), /新增页面需要/);
+  assert.equal(g(f.repo, ['rev-parse', 'main']), base);
+  assert.equal(f.issue.state, 'open');
+  assert.equal(f.comments.length, 0);
+});
+
 test('团队提问先发布可复用知识，关单重试复用已发布的结论', async (t) => {
   const f = await fixture(t);
   let calls = 0;
   f.agent.bounty = async (dir) => {
     calls++;
+    await writeFile(join(dir, 'storefront/PROJECT.md'), '# Wiki\n[验收](rule/evidence.md)');
     await writeFile(
       join(dir, 'storefront/rule/evidence.md'),
       '# 已验证的条件\n[讨论](' + f.issue.html_url + ')',
@@ -1272,6 +1481,7 @@ test('结案判断期间出现新的追问，不发布改动或关闭问题', as
   const f = await fixture(t);
   const base = g(f.repo, ['rev-parse', 'main']);
   f.agent.bounty = async (dir) => {
+    await writeFile(join(dir, 'storefront/PROJECT.md'), '# Wiki\n[验收](rule/evidence.md)');
     await writeFile(join(dir, 'storefront/rule/evidence.md'), '# 旧结论\n[讨论](' + f.issue.html_url + ')');
     await f.host.comment(6, '补充：另一个版本仍复现。');
     return { summary: '已解决', answer: '旧结论。', resolved: true };

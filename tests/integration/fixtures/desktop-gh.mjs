@@ -12,13 +12,20 @@ if (
   appendFileSync(state + '.setup', args.join(' ') + '\n');
 if (args[0] === '--version') {
   console.log('gh version 2.102.0 (test fixture)');
-} else if (command === 'api repos/alice/code' || command === 'api repos/team/upstream') {
+} else if (['api repos/alice/code', 'api repos/team/upstream', 'api repos/example/code'].includes(command)) {
+  const gate = state + '.hold-review-repo';
+  if (existsSync(gate)) {
+    appendFileSync(state + '.review-repo', command);
+    while (existsSync(gate)) await delay(50);
+  }
+  const fork = command.endsWith('alice/code');
   console.log(
-    JSON.stringify(
-      command.endsWith('alice/code')
-        ? { full_name: 'alice/code', fork: true, parent: { full_name: 'example/code' } }
-        : { full_name: 'team/upstream', fork: false },
-    ),
+    JSON.stringify({
+      full_name: args[1].slice('repos/'.length),
+      fork,
+      parent: fork ? { full_name: 'example/code' } : undefined,
+      permissions: { push: true },
+    }),
   );
 } else if (command === 'api --paginate' && args[2] === 'repos/example/code/forks?per_page=100') {
   // The authenticated test account has no personal fork.

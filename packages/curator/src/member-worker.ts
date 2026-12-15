@@ -6,6 +6,7 @@ import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
 import { collectRecentSessions } from '@superwiki/collector';
 import { sharePending, scanAssignments } from './member-tasks.js';
+import { AgentConfigurationError } from './agent.js';
 import { dailySlot } from './config.js';
 import { launchMemberWorker } from './member-process.js';
 import {
@@ -101,7 +102,8 @@ async function runOwnedMember(
   }
   let saved = '';
   let fullScan = config.bountyMode === 'poll';
-  let retryAt = 0;
+  let retryAt = Date.parse(progress.retryAt ?? '') || 0;
+  let retryMinutes = 1;
   try {
     if (!once && task === 'scan') {
       bountyLease = await acquire(p.bountyLock);
@@ -138,34 +140,44 @@ async function runOwnedMember(
             await begin(manual, now, '正在整理项目经验');
             await rm(requestFile, { force: true });
             await verifyBinding();
-            const sessions = await collectRecentSessions(p.project.projectDir, since, controller.signal);
+            const { sessions, failures, blocked, canShare } = await collectRecentSessions(
+              p.project.projectDir,
+              since,
+              controller.signal,
+            );
             const count = new Set(
               sessions
                 .filter((s) => s.status === 'created' || s.status === 'updated')
                 .flatMap((s) => s.changeSets.flatMap((change) => change.files)),
             ).size;
             const result = count ? `已整理 ${count} 份经验草稿` : '没有新的经验草稿';
-            const sharing = await sharePending(p, controller.signal, report);
+            const sharing = canShare ? await sharePending(p, controller.signal, report, blocked) : undefined;
             const pendingDrafts = sharing?.pendingDrafts ?? [];
             const summary =
               [
                 result,
-                sharing?.shared ? `已提交 ${sharing.shared} 份供团队审阅` : '',
+                sharing?.shared.PR ? `已提交 ${sharing.shared.PR} 份供团队审阅` : '',
+                sharing?.shared.Issue ? `已发起 ${sharing.shared.Issue} 个争议 Issue` : '',
                 pendingDrafts.length ? `${pendingDrafts.length} 份草稿留在本机，待核对` : '',
+                failures.length ? `${failures.length} 项整理失败，保留到下次重试` : '',
+                !canShare && (await configAt(p)).autoShare ? '本轮暂停自动提交' : '',
               ]
                 .filter(Boolean)
                 .join('。') + '。';
             progress.reviewResult = { summary, pendingDrafts };
             if (run) {
-              run.message = summary;
-              if (sharing?.failed) run.status = 'partial';
+              run.message = [summary, ...failures].join('\n');
+              if (failures.length)
+                run.status = count || sharing?.shared.PR || sharing?.shared.Issue ? 'partial' : 'failed';
+              else if (sharing?.failed) run.status = 'partial';
             }
-            progress.lastRun = now.toISOString();
-            if (!manual) {
+            if (run?.status !== 'failed') progress.lastRun = now.toISOString();
+            if (failures.length) progress.reviewSince = since;
+            else if (!manual) {
               progress.autoScanStartedAt = now.toISOString();
               delete progress.reviewSince;
             }
-            progress.error = undefined;
+            progress.error = failures.length ? failures.join('\n') : undefined;
           }
         } else {
           const polling =
@@ -182,6 +194,9 @@ async function runOwnedMember(
             if (run) run.message = checked ? '已检查 ' + checked + ' 项分派' : '没有分派给我的 Issue 和 PR';
             progress.lastScan = now.toISOString();
             progress.error = undefined;
+            delete progress.retryAt;
+            retryAt = 0;
+            retryMinutes = 1;
             fullScan = false;
           }
         }
@@ -193,7 +208,16 @@ async function runOwnedMember(
         if (!controller.signal.aborted) {
           progress.error = String(e);
           if (task === 'scan') {
-            retryAt = Date.now() + 60_000;
+            // Invalid credentials and unsupported model selections affect every assignment.
+            // Leave the configured model and its memory intact. Manual scans can retry immediately.
+            if (e instanceof AgentConfigurationError) retryMinutes = Math.max(30, retryMinutes);
+            retryAt = Date.now() + retryMinutes * 60_000;
+            progress.retryAt = new Date(retryAt).toISOString();
+            if (!once && e instanceof AgentConfigurationError) {
+              progress.error += ' 已暂停自动重试 ' + retryMinutes + ' 分钟，修正设置后可立即手动检查。';
+              if (run) run.message = progress.error;
+            }
+            retryMinutes = Math.min(60, retryMinutes * 2);
             if (config.bountyMode !== 'daily') fullScan = true;
           }
         }

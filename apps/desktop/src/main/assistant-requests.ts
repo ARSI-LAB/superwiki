@@ -62,11 +62,14 @@ export function assistantRequests(
     configureCurator: (repo, config) => configureCurator(allowedTeam(repo), config, activeTeam()),
     controlCurator: async (repo, command, kind) => {
       const team = allowedTeam(repo);
-      if (command === 'scan' && kind === 'reviewSkill')
-        await rememberReviewProject(reviewScope(session.settings, team, activeTeam().projectId));
-      if (command === 'scan')
-        await startCurator(team, { projectId: activeTeam().projectId, once: true, kind });
-      else await controlCurator(team, command, activeTeam());
+      const scope = activeTeam();
+      if (command === 'scan' && kind === 'reviewSkill') {
+        const workspace = session.id;
+        await rememberReviewProject(reviewScope(session.settings, team, scope.projectId));
+        session.checkSession(workspace);
+      }
+      if (command === 'scan') await startCurator(team, { projectId: scope.projectId, once: true, kind });
+      else await controlCurator(team, command, scope);
       await refreshTray();
     },
     status: (repo) => curatorStatus(allowedTeam(repo), activeTeam()),

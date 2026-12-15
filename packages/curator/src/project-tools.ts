@@ -54,6 +54,11 @@ export function draftTools(dir: string, changed = new Set<string>()) {
   };
 }
 
+// Offsets are UTF-16 code units. A supplementary code point spans two of them.
+function splitsCodePoint(text: string, offset: number) {
+  return (text.codePointAt(offset - 1) ?? 0) > 0xffff;
+}
+
 export function wikiTools(
   project: Project,
   load: () => Promise<{
@@ -100,15 +105,24 @@ export function wikiTools(
           const { catalog, snapshot } = await getCatalog();
           const entry = catalog.get(path);
           const start = Number(offset);
-          if (!entry || !Number.isSafeInteger(start) || start < 0 || start > entry.body.length)
+          if (
+            !entry ||
+            !Number.isSafeInteger(start) ||
+            start < 0 ||
+            (start !== 0 && start >= entry.body.length) ||
+            splitsCodePoint(entry.body, start)
+          )
             throw Error('路径或读取位置无效。');
+          let end = Math.min(start + 16000, entry.body.length);
+          if (splitsCodePoint(entry.body, end)) end--;
           const source = knowledgeSource(snapshot, entry);
-          checked.set(path, source);
+          // Empty files can be opened at offset zero but supply no text to cite.
+          if (entry.body.length) checked.set(path, source);
           return {
             ...source,
             stale: snapshot.stale,
-            text: entry.body.slice(start, start + 16000),
-            nextOffset: start + 16000 < entry.body.length ? start + 16000 : null,
+            text: entry.body.slice(start, end),
+            nextOffset: end < entry.body.length ? end : null,
           };
         }),
     ),

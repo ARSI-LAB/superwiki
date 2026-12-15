@@ -26,10 +26,10 @@ import {
   type Pull,
   type Meta,
 } from './github.js';
-import { checkout, checkSha, fetchSubmission, memberChanges } from './repository.js';
+import { checkout, checkSha, fetchSubmission, memberChanges, submissionRefsMatch } from './repository.js';
 import { ensureState, readJson, storeJson, digest, type Kind, type Options, type Result } from './state.js';
 
-import { prepareWikiTree } from './dreaming.js';
+import { assertNoPendingDecisions, prepareWikiTree } from './dreaming.js';
 
 export interface ProcessOptions extends Options {
   host?: Host;
@@ -45,6 +45,7 @@ interface Journal {
   bounty?: { completedInput: string; summary: string; owners: string[] };
   result?: Result;
   receiptIds?: number[];
+  round?: number;
 }
 function stamp(
   kind: Kind,
@@ -190,6 +191,12 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     }
     await sendNotice(issue);
     if (issue.state === 'closed') return closed(issue);
+    // A locally observed close also distinguishes rounds if the events feed is lagging.
+    if (journal.result?.status === 'closed') {
+      journal.round = (journal.round ?? 0) + 1;
+      delete journal.result;
+      await save();
+    }
     async function waitForHuman(current: Issue) {
       delete journal.resolution;
       delete journal.bounty;
@@ -209,6 +216,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       c.user.login.toLowerCase() === actor.toLowerCase() ? parseCuratorReceipt(c.body)?.receipt : undefined;
     function discussionVersion(current: Issue, rows: Comment[]) {
       return digest([
+        ...(current.reopened || journal.round ? [current.reopened ?? journal.round] : []),
         current.title,
         current.body,
         rows
@@ -320,6 +328,8 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return changed();
     if (resolved) {
       if (!isDeepStrictEqual(ownersOf(issue), ownersOf(current))) return changed();
+      if (commit !== base)
+        await assertNoPendingDecisions(dirs.checkout, base, commit, repo, options.projectId, host);
       journal.resolution = {
         version,
         base: commit,
@@ -422,6 +432,11 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     }
     const route = workRoute(pr);
     const review = await host.pullReview(number);
+    if (
+      (review.headRefOid !== undefined && review.headRefOid !== pr.head.sha) ||
+      (review.baseRefName !== undefined && review.baseRefName !== pr.base.ref)
+    )
+      return changed();
     const { request, needsChanges, revised } = reviewStatus(review, pr.head.sha);
     const reviewId = digest([pr.head.sha, request?.submittedAt, request?.author?.login]);
     const manual = async (reason: string, owners: string[] = []) => {
@@ -525,8 +540,7 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     const latest = await host.pull(number);
     if (
       latest.head.sha !== pr.head.sha ||
-      latest.base.sha !== pr.base.sha ||
-      (latest.base.sha && latest.base.sha !== base) ||
+      latest.head.ref !== pr.head.ref ||
       latest.state !== 'open' ||
       latest.draft ||
       latest.base.ref !== meta.default_branch ||
@@ -549,6 +563,12 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       return manual('自动检查未通过，请核对失败项。');
     if (['dirty', 'blocked', 'unstable', 'behind'].includes(latest.mergeable_state ?? ''))
       return manual('GitHub 合并状态为 ' + latest.mergeable_state + '，请检查冲突、审批和分支保护。');
+
+    // Checks and reviews can change without advancing the PR's updated_at.
+    if (!isDeepStrictEqual(review, await host.pullReview(number)))
+      return stamp(kind, number, 'changed', '审阅或自动检查已变化，等待重新检查。', pr.html_url);
+    if (!(await submissionRefsMatch(dirs.checkout, meta, pr, base)))
+      return stamp(kind, number, 'changed', '主干或投稿分支已变化，等待重新检查合并结果。', pr.html_url);
 
     journal.archive = { head: pr.head.sha, path, source };
     await save();

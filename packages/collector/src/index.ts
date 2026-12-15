@@ -17,12 +17,14 @@ export {
 } from './personal-drafts.js';
 import {
   checkoutScope,
+  confirmScope,
   pendingCandidates,
   saveMaterials,
   consolidateScope,
   scopeOf,
   outcome,
   sourceFile,
+  threadWithdrawn,
 } from './personal-store.js';
 import { ledgerPath, readLedger } from './personal-catalog.js';
 import { extract } from './model.js';
@@ -122,21 +124,51 @@ async function prepare(
       const now = await binding(project.projectDir);
       if (now.repo !== project.repo || now.projectId !== project.projectId || now.memberLogin !== login)
         throw Error('采集期间项目绑定已改变。');
-      progress.sourceKeys = await saveMaterials(
+      const keys = await saveMaterials(
         project,
         saved.experiences.map((experience) => ({ ...saved.source, ...experience, version: saved.version })),
       );
+      delete progress.pending;
+      if (!keys) {
+        await writeJson(state, progress);
+        return false;
+      }
+      progress.sourceKeys = keys;
       progress.completed[saved.version] = null;
       progress.lastVersion = saved.version;
       progress.ordinal = Math.max(progress.ordinal ?? 0, saved.ordinal);
-      delete progress.pending;
       await writeJson(state, progress);
+      return true;
     };
     if (progress.pending?.experiences) await finish();
+    const ledger = await confirmScope(project, codeRepo ?? null, codeProject);
+    if (threadWithdrawn(ledger, scope, threadId)) {
+      result.status = 'skipped';
+      result.reason = '此会话已撤回，恢复来源后才能继续采集。';
+      return ready;
+    }
     const rendered = await renderSession(file, signal);
-    const version = hash(
-      JSON.stringify(['experience-list-v1', scope, threadId, codeRepo, file.meta.branch, rendered.version]),
-    );
+    const inputVersion = (identity: string) =>
+      hash(
+        JSON.stringify([
+          'experience-list-v1',
+          identity,
+          threadId,
+          codeRepo,
+          file.meta.branch,
+          rendered.version,
+        ]),
+      );
+    const version = inputVersion(scope);
+    if (codeRepo && codeProject) {
+      const offline = inputVersion(scopeOf({ repo: codeRepo }));
+      if (Object.hasOwn(progress.completed, offline)) {
+        progress.completed[version] = progress.completed[offline];
+        delete progress.completed[offline];
+        if (progress.lastVersion === offline) progress.lastVersion = version;
+        await writeJson(state, progress);
+      }
+    }
     if (
       progress.lastVersion === version ||
       Object.hasOwn(progress.completed, version) ||
@@ -146,7 +178,6 @@ async function prepare(
       result.status = 'unchanged';
       return ready;
     }
-    const ledger = await readLedger(await ledgerPath(project));
     const known = new Map(
       Object.values(ledger.runs)
         .map(({ candidate }) => candidate)
@@ -206,8 +237,8 @@ async function prepare(
     };
     await writeJson(state, progress);
 
-    await finish();
-    ready.keys = progress.sourceKeys ?? [];
+    if (await finish()) ready.keys = progress.sourceKeys ?? [];
+    else result.status = 'skipped';
     return ready;
   });
 }
@@ -216,7 +247,7 @@ async function complete(batch: Prepared[], signal?: AbortSignal) {
   const { project, scope } = batch[0];
   const path = await ledgerPath(project);
   const before = await readLedger(path);
-  const threads = new Set(batch.map((item) => item.result.threadId));
+  const threads = new Map(batch.map((item) => [item.result.threadId, new Set(item.keys)]));
   const keys = new Set(
     Object.values(before.runs)
       .map(({ candidate }) => candidate)
@@ -224,9 +255,12 @@ async function complete(batch: Prepared[], signal?: AbortSignal) {
       .map((c) => c.key),
   );
   const processed = await consolidateScope(project, scope, keys, signal);
+  // A retry can integrate older materials missing from the latest extraction.
+  for (const key of processed) threads.get(before.runs[key].candidate.thread)!.add(key);
   const ledger = await readLedger(path);
   return batch.map((item) => {
-    const runs = item.keys.map((key) => ledger.runs[key]).filter(Boolean);
+    const reported = [...threads.get(item.result.threadId)!];
+    const runs = reported.map((key) => ledger.runs[key]).filter(Boolean);
     if (!runs.length) return item.result;
     return {
       ...item.result,
@@ -234,7 +268,7 @@ async function complete(batch: Prepared[], signal?: AbortSignal) {
         .filter(({ candidate }) => !ledger.sources[candidate.key]?.withdrawn)
         .map(({ candidate }) => ({ slug: candidate.slug, sourcePath: sourceFile(path, candidate) })),
       ...outcome(ledger, runs),
-      ...(!item.keys.some((key) => processed.has(key)) ? { status: 'unchanged' as const } : {}),
+      ...(!reported.some((key) => processed.has(key)) ? { status: 'unchanged' as const } : {}),
     };
   });
 }
@@ -249,18 +283,23 @@ async function discoverSessions(projectDir: string, threshold: number, signal?: 
     projects = new SessionProjects(signal, project);
   if (!Number.isFinite(threshold)) throw Error('会话发现起点不是有效时间。');
   const latest = new Map<string, SessionFile>();
+  const failures: string[] = [];
   for await (const path of codexFiles(signal)) {
-    const info = await stat(path).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== 'ENOENT') throw e;
-      return null;
-    });
-    if (!info || info.mtimeMs < threshold) continue;
-    const file = await readSessionFile(path, signal).catch((error: Error) => {
+    let file: SessionFile;
+    try {
+      if ((await stat(path)).mtimeMs < threshold) continue;
+      file = await readSessionFile(path, signal);
+      if (!(await projects.forProject(file.meta))) continue;
+    } catch (error) {
       signal?.throwIfAborted();
-      if (error.message.includes('session_meta')) return null;
-      throw error;
-    });
-    if (!file || !(await projects.forProject(file.meta))) continue;
+      if (
+        (error as NodeJS.ErrnoException).code === 'ENOENT' ||
+        (error as Error).message.includes('session_meta')
+      )
+        continue;
+      failures.push('无法核对会话文件 ' + hash(path).slice(0, 10) + ' 的归属');
+      continue;
+    }
     const old = latest.get(file.meta.threadId);
     if (
       !old ||
@@ -269,13 +308,25 @@ async function discoverSessions(projectDir: string, threshold: number, signal?: 
     )
       latest.set(file.meta.threadId, file);
   }
-  return { project, projects, latest };
+  return { project, projects, latest, failures };
+}
+
+function failureReason(error: unknown) {
+  const detail = String(error).match(
+    /Codex JSONL 第 \d+ 行格式无效|Codex 续写历史的边界无效|缺少 Codex 续写引用的历史分段|\b[45]\d\d\b/,
+  )?.[0];
+  return detail ? '（' + detail + '）' : '';
 }
 
 export async function collectRecentSessions(projectDir: string, since: string, signal?: AbortSignal) {
-  const { project, projects, latest } = await discoverSessions(projectDir, Date.parse(since), signal);
+  const { project, projects, latest, failures } = await discoverSessions(
+    projectDir,
+    Date.parse(since),
+    signal,
+  );
+  let canShare = !failures.length;
+  const failedThreads = new Set<string>();
   const batches = new Map<string, Prepared[]>(),
-    failures: string[] = [],
     results = new Map<string, Collection>();
   for (const file of latest.values()) {
     try {
@@ -287,14 +338,17 @@ export async function collectRecentSessions(projectDir: string, since: string, s
       batches.set(ready.scope, batch);
     } catch (error) {
       signal?.throwIfAborted();
-      failures.push(file.meta.threadId + '：' + (error as Error).message);
+      failedThreads.add(file.meta.threadId);
+      const reason = failureReason(error);
+      if (!reason) canShare = false;
+      failures.push('会话 ' + hash(file.meta.threadId).slice(0, 10) + ' 整理失败' + reason);
     }
   }
   // A successful extraction can outlive the rollout file or the scan window.
   // Resume those sources only on scheduled/bulk runs, never on single-thread requests.
   if (project.memberLogin) {
+    const scope = await checkoutScope(project, true);
     const ledger = await readLedger(await ledgerPath(project));
-    const scope = await checkoutScope(project);
     const pending = new Map<string, Prepared>();
     for (const c of pendingCandidates(ledger, scope)) {
       if (latest.has(c.thread)) continue;
@@ -326,9 +380,17 @@ export async function collectRecentSessions(projectDir: string, since: string, s
       for (const result of await complete(batch, signal)) results.set(result.threadId, result);
     } catch (error) {
       signal?.throwIfAborted();
-      failures.push((error as Error).message);
+      canShare = false;
+      for (const item of batch) results.delete(item.result.threadId);
+      failures.push('本轮经验整合失败' + failureReason(error));
     }
   }
-  if (failures.length) throw Error(failures.join('\n'));
-  return [...results.values()];
+  const blocked = new Set<string>();
+  if (failedThreads.size) {
+    const ledger = await readLedger(await ledgerPath(project));
+    for (const group of Object.values(ledger.groups))
+      if (group.keys.some((key) => failedThreads.has(ledger.runs[key].candidate.thread)))
+        blocked.add(group.id);
+  }
+  return { sessions: [...results.values()], failures, blocked, canShare };
 }

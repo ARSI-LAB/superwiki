@@ -1,11 +1,33 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
+
+test('识别主仓时移除项目会中止旧会话的手动检查', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  await f.git('remote', 'add', 'origin', 'git@github.com:alice/code.git');
+  const { page } = await f.openProfile(f.data);
+  const gate = f.env.GH_STATE + '.hold-review-repo';
+  await writeFile(gate, '1');
+  const check = page
+    .evaluate((repo) => window.superwiki.controlCurator(repo, 'scan', 'reviewSkill'), f.repo)
+    .catch((error) => error.message);
+  try {
+    await t.waitFor(
+      async () => assert.match(await readFile(f.env.GH_STATE + '.review-repo', 'utf8'), /repos\/alice\/code/),
+      { timeout: 10000 },
+    );
+    await page.evaluate(() => window.superwiki.removeProject());
+  } finally {
+    await rm(gate, { force: true });
+  }
+  assert.match(await check, /当前项目已切换/);
+});
 
 test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { timeout: 45000 }, async (t) => {
   const fixture = await desktopFixture(t);
@@ -127,4 +149,9 @@ test('已有检视候选提交失败时，卡片只展示配置和项目主仓',
     /候选已通过评测|Command failed|本轮学习|查看回放指标|PR 正文|重试提交|本机日志|job\.log/,
   );
   assert.equal(await card.getByRole('button', { name: '运行一次' }).isEnabled(), true);
+  const toggle = card.getByRole('switch');
+  await toggle.click();
+  await card.getByRole('switch', { checked: true }).waitFor();
+  await page.getByRole('alert').filter({ hasText: '检视 Skill 提交失败，已保留候选' }).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /Command failed: git push/);
 });

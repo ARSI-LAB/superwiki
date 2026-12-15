@@ -54,14 +54,16 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
   async function update() {
     const rows = await Promise.all(
       settings().teams.map(async (team) => {
-        const state = await curatorStatus(team.repo, team);
+        const state = await curatorStatus(team.repo, team).catch(() => null);
         const members = (
           await Promise.all(
             team.dirs.map(async (dir) => {
               try {
                 const binding = await findBinding(dir);
                 if (!binding?.memberLogin || !matchesSelection(binding, { ...team, dir })) return;
-                return { dir, enabled: (await memberStatus(dir)).config.enabled };
+                const selection = { ...team, dir, memberLogin: binding.memberLogin };
+                const { config } = await withProjectSelection(selection, () => memberStatus(dir));
+                return { dir, memberLogin: binding.memberLogin, enabled: config.enabled };
               } catch {
                 return;
               }
@@ -71,10 +73,10 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
         return {
           team,
           members,
-          running: state.running,
-          stopping: Boolean(state.stopping),
-          once: Boolean(state.scanningOnce),
-          tasks: state.tasks,
+          running: state?.running,
+          stopping: Boolean(state?.stopping),
+          once: Boolean(state?.scanningOnce),
+          tasks: state?.tasks,
         };
       }),
     );
@@ -96,7 +98,7 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
     const menu: MenuItemConstructorOptions[] = [{ label: '打开 SuperWiki', click: () => void open() }];
     for (const { team, members, running, stopping, once, tasks } of rows) {
       menu.push({ type: 'separator' }, { label: team.repo + ' / ' + team.projectId, enabled: false });
-      for (const { dir, enabled } of members) {
+      for (const { dir, memberLogin, enabled } of members) {
         const folder = basename(dir);
         const suffix =
           members.length > 1
@@ -114,9 +116,13 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
                 ?.dirs.includes(dir)
             )
               throw Error('本地目录的绑定已更改');
-            await withProjectSelection({ ...team, dir }, () => configureMember(dir, !enabled));
+            await withProjectSelection({ ...team, dir, memberLogin }, () => configureMember(dir, !enabled));
           }),
         });
+      }
+      if (!tasks) {
+        menu.push({ label: '团队自动化 · 状态不可用', enabled: false });
+        continue;
       }
       menu.push({
         label: '团队自动化 · ' + (stopping ? '正在停止' : running ? '运行中' : '已关闭'),

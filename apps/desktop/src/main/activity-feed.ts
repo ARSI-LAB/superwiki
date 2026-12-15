@@ -126,8 +126,7 @@ export function createActivityFeed(
   async function refreshPersonalActivity() {
     const started = session.id;
     const dir = current();
-    const { repo, projectId } = activeTeam();
-    const result = await core.withProjectSelection({ repo, projectId, dir }, () => core.listActivity(dir));
+    const result = await core.withProjectSelection(session.selection!, () => core.listActivity(dir));
     if (session.id === started) {
       onActivity(result);
     }

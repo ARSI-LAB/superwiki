@@ -15,7 +15,8 @@ import {
   previewForPublish,
   publish,
 } from '../../packages/collector/dist/index.js';
-import { sync, git } from '../../packages/core/dist/index.js';
+import { catalog, ledgerPath, readLedger } from '../../packages/collector/dist/personal-catalog.js';
+import { binding, local, sync, git, writeJson } from '../../packages/core/dist/index.js';
 import {
   collectorService,
   exampleExperience,
@@ -86,7 +87,7 @@ test('工作区按来源增量整理、分批分享，撤回时保留另一个�
   for (const id of ['batch1', 'batch2'])
     await rollout(path.join(dir, 'rollout-' + id + '.jsonl'), project, id);
   const beforeBatch = m.managerRequests.length;
-  const batch = await collectRecentSessions(project, '1970-01-01');
+  const { sessions: batch } = await collectRecentSessions(project, '1970-01-01');
   assert.equal(batch.length, 2);
   assert.equal(m.managerRequests.length, beforeBatch + 1);
   assert.equal(batch[0].changeSets[0].id, batch[1].changeSets[0].id);
@@ -193,6 +194,24 @@ test('手动采集与后台共享一次提取，空提取保留旧来源，无�
   await collectSession(file);
   assert.equal(service.requests.length, attempts);
   assert.equal(service.managerRequests.length, reviews);
+
+  const retry = await rollout(path.join(path.dirname(file), 'rollout-pending.jsonl'), project, 'pending');
+  service.managerResponses.push(503);
+  await assert.rejects(collectSession(retry), /503/);
+  await appendFile(retry, JSON.stringify(message('user', '没有其他补充')) + '\n');
+  service.responses.push(extraction());
+  const { sessions: batch } = await collectRecentSessions(project, '1970-01-01');
+  const saved = batch.find((item) => item.threadId === 'pending');
+  assert.equal(saved.status, 'created');
+  assert.deepEqual(
+    saved.experiences.map((item) => item.slug),
+    [exampleExperience.slug],
+  );
+  assert.deepEqual(saved.changeSets[0].files, [path.basename(saved.draftPath)]);
+  assert.match(await readFile(saved.draftPath, 'utf8'), /恢复前先核对检查点/);
+  assert.equal(batch.find((item) => item.threadId === 'retry-thread').status, 'unchanged');
+  assert.equal((await collectSession(retry)).status, 'unchanged');
+  assert.equal(service.managerRequests.length, reviews + 2);
 });
 
 test('整合失败的旧来源在会话离开扫描窗口后仍可补跑，限制工作区留存', async (t) => {
@@ -223,18 +242,104 @@ test('整合失败的旧来源在会话离开扫描窗口后仍可补跑，限�
   await assert.rejects(collectSession(file), /503/);
   await rm(file);
   const retry = () => collectRecentSessions(project, new Date().toISOString());
-  await assert.rejects(retry(), /503/);
-  await assert.rejects(retry(), /503/);
-  const [saved] = await retry();
+  for (let n = 0; n < 2; n++) {
+    const { failures, canShare, sessions } = await retry();
+    assert.match(failures[0], /503/);
+    assert.equal(canShare, false);
+    assert.deepEqual(sessions, []);
+  }
+  const {
+    sessions: [saved],
+  } = await retry();
   assert.equal(saved.threadId, 'old');
   assert.equal(saved.status, 'created');
   assert.equal(service.requests.length, 1);
-  assert.deepEqual(await retry(), []);
+  assert.deepEqual((await retry()).sessions, []);
   assert.equal(service.managerRequests.length, 4);
   assert.equal(
     (await readdir(path.join(path.dirname(saved.experiences[0].sourcePath), '../runs'))).length,
     3,
   );
+});
+
+test('原稿保留在本地，连续归档后从正式正文续写，手改和未确认的原稿仍可见', async (t) => {
+  const project = await mkdtemp(path.join(tmpdir(), 'personal-original-'));
+  t.after(() => rm(project, { recursive: true, force: true, maxRetries: 5 }));
+  await exec('git', ['init', '-q'], { cwd: project });
+  const config = { projectId: 'storefront', repo: 'example/wiki', memberLogin: 'anna' };
+  await writeJson(path.join(project, '.superwiki/config.json'), config);
+  const p = await binding(project);
+  const ledgerFile = await ledgerPath(p);
+  const original = '# 原稿\n保留原始记录。\n';
+  const raw = [await local(p, 'drafts', 'one.md'), await local(p, 'member-drafts', 'anna', 'two.md')];
+  for (const file of raw) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, original);
+  }
+  const model = await collectorService(t);
+  const previous = Object.fromEntries(Object.keys(model.env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, model.env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous))
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
+  async function append(id) {
+    model.managerResponses.push(({ documents }) => ({
+      files: Object.fromEntries(documents.map((d) => [d.name, d.text + id + '\n'])),
+    }));
+    return collectSession(await rollout(path.join(project, id + '.jsonl'), project, id));
+  }
+  async function archive(result, number) {
+    const ledger = await readLedger(ledgerFile);
+    const group = ledger.groups[result.changeSets[0].id];
+    const commit = String(number).repeat(40);
+    const folder = await local(p, 'cache', commit, 'storefront/members/anna');
+    await mkdir(folder, { recursive: true });
+    for (const change of group.changes) await writeFile(path.join(folder, change.name), change.after);
+    await writeJson(await local(p, 'state/current.json'), { ...config, commit });
+    const receipt = { id: group.id, repo: p.repo, login: p.memberLogin, number };
+    group.published = receipt;
+    // Sync can happen before the next poll records the merged state.
+    const synced = await catalog(p, ledger);
+    for (const change of group.changes) assert.equal(synced.pages.get(change.name).body, change.after);
+    group.closed = true;
+    group.rejected = false;
+    await writeJson(ledgerFile, ledger);
+    return { ledger, group };
+  }
+  const first = await archive(await append('first'), 1);
+  const second = await archive(await append('second'), 2);
+  const archived = original + 'first\nsecond\n';
+  assert.equal(second.group.changes.length, 2);
+  for (const change of second.group.changes) {
+    assert.equal(change.before, original + 'first\n');
+    assert.equal(change.after, archived);
+  }
+  for (const file of raw) assert.equal(await readFile(file, 'utf8'), original);
+  const edited = original + '成员手改\n';
+  await writeFile(raw[1], edited);
+  const pages = async () => (await catalog(p, second.ledger)).pages;
+  assert.equal((await pages()).get('two.md').body, edited);
+  const published = second.group.changes.find((c) => c.name === 'one.md');
+  published.after = '# 与归档不一致的投稿\n';
+  assert.equal((await pages()).get('one.md').body, original);
+  published.after = archived;
+  const owner = second.ledger.groups[first.group.id];
+  owner.rejected = true;
+  assert.equal((await pages()).get('one.md').body, original);
+  owner.rejected = false;
+  delete owner.published;
+  assert.equal((await pages()).get('one.md').body, original);
+  const next = await append('third');
+  const ledger = await readLedger(ledgerFile);
+  const changes = ledger.groups[next.changeSets[0].id].changes;
+  assert.equal(changes.find((c) => c.name === 'one.md').after, archived + 'third\n');
+  const manual = changes.find((c) => c.name === 'two.md');
+  assert.equal(manual.before, archived);
+  assert.equal(manual.localBefore, edited);
+  assert.match(manual.after, /成员手改\nthird/);
+  assert.equal(await readFile(raw[1], 'utf8'), edited);
 });
 
 test('另一设备新增不同文件名的同义经验后，旧预览不能投稿；本地手改进入重新调查', async (t) => {

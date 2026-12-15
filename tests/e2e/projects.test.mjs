@@ -746,6 +746,61 @@ test('已接入的成员先选知识库再选本地目录，离线也能打开�
   await page.getByRole('heading', { name: '待分享', level: 1 }).waitFor();
 });
 
+test('同一目录由外部改绑后，旧会话无法更改新成员的自动分享设置', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const { page } = await f.openProfile(f.data);
+  const config = path.join(f.project, '.superwiki/config.json');
+  const binding = JSON.parse(await readFile(config, 'utf8'));
+  const draft = page.getByRole('textbox', { name: '给 Agent 的消息' });
+  await draft.fill('原成员尚未发送的问题');
+  await writeFile(config, JSON.stringify({ ...binding, memberLogin: 'bob' }));
+  await page.evaluate(() => window.superwiki.setAppearance('light'));
+  const configure = () =>
+    page.evaluate(() => window.superwiki.configureAssistant(undefined, { autoShare: true }));
+  await assert.rejects(configure(), /绑定已变化/);
+  assert.equal((await page.evaluate(() => window.superwiki.home())).project, null);
+  await page.evaluate((dir) => window.superwiki.openDirectory(dir.dir, dir.repo, dir.projectId), {
+    ...binding,
+    dir: f.project,
+  });
+  await assert.rejects(configure(), /当前项目已切换/);
+  await page.reload();
+  assert.equal(await draft.inputValue(), '');
+  const { config: member } = await page.evaluate(() => window.superwiki.assistant());
+  assert.equal(member.login, 'bob');
+  assert.equal(member.autoShare, false);
+});
+
+test('切换 GitHub 账号后可从项目设置确认并重新接入原项目', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const host = JSON.parse(await readFile(f.env.GH_STATE, 'utf8'));
+  await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, login: 'bob' }));
+  const { page } = await f.openProfile(f.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('项目设置').click();
+  await page
+    .locator('[data-login]')
+    .filter({ hasText: /@bob.*本地绑定 @demo/ })
+    .waitFor();
+  await button('配置项目连接').click();
+  const rejoin = button('以 @bob 重新接入');
+  await rejoin.waitFor();
+  const config = path.join(f.project, '.superwiki/config.json');
+  assert.equal(JSON.parse(await readFile(config, 'utf8')).memberLogin, 'demo');
+  await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, login: 'chris' }));
+  await rejoin.click();
+  await page.getByRole('alert').filter({ hasText: 'GitHub 账号已变化' }).waitFor();
+  assert.equal(JSON.parse(await readFile(config, 'utf8')).memberLogin, 'demo');
+  await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, login: 'bob' }));
+  await rejoin.click();
+  await button('进入项目').click();
+  await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();
+  assert.equal((await page.evaluate(() => window.superwiki.home())).project.memberLogin, 'bob');
+  assert.equal(JSON.parse(await readFile(config, 'utf8')).memberLogin, 'bob');
+});
+
 test('已登记项目缺少成员身份时回到连接页，完成接入后才能进入工作台', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);

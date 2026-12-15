@@ -72,13 +72,22 @@ export function Shell() {
   const home = useLoaderData() as Workspace;
   const project = home.project;
   return (
-    <WorkbenchShell key={JSON.stringify([project?.repo, project?.projectId, project?.dir])} home={home} />
+    <WorkbenchShell
+      key={JSON.stringify([project?.repo, project?.projectId, project?.dir, project?.memberLogin])}
+      home={home}
+    />
   );
 }
 
 function WorkbenchShell({ home }: { home: Workspace }) {
   const chat = useChatSession(
-    JSON.stringify(['agent-draft', home.team?.repo, home.team?.projectId, home.project?.dir]),
+    JSON.stringify([
+      'agent-draft',
+      home.team?.repo,
+      home.team?.projectId,
+      home.project?.dir,
+      home.project?.memberLogin,
+    ]),
   );
   const automation = useAutomationStatus(home);
   const navigate = useNavigate();

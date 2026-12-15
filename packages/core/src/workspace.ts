@@ -336,7 +336,7 @@ export async function inspectDirectory(cwd: string) {
     dir,
     repo: binding?.repo ?? null,
     projectId: binding?.projectId ?? null,
-    personal: !!binding?.memberLogin,
+    memberLogin: binding?.memberLogin ?? null,
   };
 }
 
@@ -345,12 +345,15 @@ export async function join(
   input: string,
   id: string,
   keepLocalSkill: boolean | 'skip' = false,
+  expectedLogin?: string,
 ) {
   const root = await projectRoot(projectDir);
   const candidate = repoSlug(input);
   projectId(id);
+  const permissionError = await wikiWriteError(candidate);
+  if (permissionError) throw Error(permissionError);
   const state = await checked(root, '.superwiki/state/join.lock');
-  const result = await locked(state, async () => {
+  return locked(state, async () => {
     const config = await checked(root, '.superwiki/config.json');
     const binding = await readBinding(root);
     const prior =
@@ -367,8 +370,6 @@ export async function join(
     if (keepLocalSkill !== 'skip') await inspectMemberSkill(root, keepLocalSkill);
     // A first-time member needs a GitHub identity before fetching the Wiki.
     const firstLogin = !prior?.memberLogin ? await currentLogin() : undefined;
-    const permissionError = await wikiWriteError(repo);
-    if (permissionError) throw Error(permissionError);
     await excludeLocal(root);
     await mkdir(await local(project, 'drafts'), { recursive: true });
     const snapshot = await syncBound(project);
@@ -381,6 +382,12 @@ export async function join(
       }))
     ).toLowerCase();
 
+    if (expectedLogin && memberLogin !== expectedLogin.toLowerCase())
+      throw Error('GitHub 账号已变化，请重新检查后接入。');
+    if (snapshot.stale && prior?.memberLogin !== memberLogin)
+      throw Error('无法同步目标项目，请恢复连接后再切换。' + (snapshot.syncError ?? ''));
+    // Keep the binding as the last write. Location lookups recheck the live binding.
+    await rememberProjectLocation(root);
     const memberDir = await prepareMember(project, memberLogin, snapshot.commit);
     const preservedSkillFiles =
       keepLocalSkill === 'skip' ? [] : await installMemberSkill(root, keepLocalSkill);
@@ -394,6 +401,4 @@ export async function join(
       snapshot,
     };
   });
-  await rememberProjectLocation(root);
-  return result;
 }

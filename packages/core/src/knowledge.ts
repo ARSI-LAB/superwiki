@@ -1,8 +1,10 @@
+import { isUtf8 } from 'node:buffer';
+import { createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative } from 'node:path';
-import { defaultHead, git, gitBytes, repoSlug, repoURL } from './adapters.js';
-import { readGitBlobs } from './git-blobs.js';
+import { defaultHead, git, gitBytes, writeGitBlob, repoSlug, repoURL } from './adapters.js';
+import { batchLimit, readGitBlobs } from './git-blobs.js';
 import {
   binding,
   checked,
@@ -29,6 +31,8 @@ export interface Snapshot {
   projectId: string;
   repo: string;
   commit: string;
+  // The cache may be shared across commits with identical project files and format.md.
+  cacheCommit?: string;
   root: string;
   syncedAt: string;
   stale: boolean;
@@ -36,17 +40,56 @@ export interface Snapshot {
 }
 export async function snapshotState(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
-  return state?.repo === p.repo && state.projectId === p.projectId && sha(state.commit) ? state : null;
+  return state?.repo === p.repo &&
+    state.projectId === p.projectId &&
+    sha(state.commit) &&
+    (state.cacheCommit === undefined || sha(state.cacheCommit))
+    ? state
+    : null;
+}
+
+async function loadSnapshot(
+  p: WikiLocation,
+  checkout: string,
+  commit: string,
+  previous?: Snapshot | null,
+): Promise<Snapshot> {
+  const cache = await local(p, 'cache');
+  await mkdir(cache, { recursive: true });
+  const files = await readWikiTree(checkout, commit, p.projectId);
+  const prior = previous?.cacheCommit ?? previous?.commit;
+  const key = prior && prior !== commit && (await matchesTree(join(cache, prior), files)) ? prior : commit;
+  if (key === commit) await materialize(checkout, commit, cache, files);
+  const root = join(cache, key, p.projectId);
+  const marker = await readFile(join(root, 'PROJECT.md'));
+  if (!isUtf8(marker) || marker.includes(0)) throw Error('请将 PROJECT.md 保存为 UTF-8 文本。');
+  return {
+    title: markdownTitle(marker.toString(), p.projectId),
+    repo: p.repo,
+    projectId: p.projectId,
+    formatPath: join(cache, key, 'format.md'),
+    commit,
+    ...(key !== commit && { cacheCommit: key }),
+    root,
+    syncedAt: new Date().toISOString(),
+    stale: false,
+  };
 }
 
 async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
   const state = await snapshotState(p);
   if (!state) return null;
-  const cache = await local(p, 'cache');
-  await mkdir(cache, { recursive: true });
   try {
-    const checkout = await local(p, 'wiki-git');
-    await materialize(checkout, state.commit, cache, await readWikiTree(checkout, state.commit, p.projectId));
+    const snapshot = await loadSnapshot(p, await local(p, 'wiki-git'), state.commit, state);
+    const verified = {
+      ...snapshot,
+      syncedAt: state.syncedAt,
+      stale: !!state.stale,
+      ...(state.stale && state.syncError && { syncError: state.syncError }),
+    };
+    if (verified.cacheCommit !== state.cacheCommit)
+      await writeJson(await local(p, 'state/current.json'), verified);
+    return verified;
   } catch (error) {
     throw new Error(
       '无法校验或修复已缓存的 Wiki 提交 ' +
@@ -56,18 +99,6 @@ async function cachedUnderLock(p: WikiLocation): Promise<Snapshot | null> {
       { cause: error },
     );
   }
-  const root = join(cache, state.commit, p.projectId);
-  return {
-    title: markdownTitle(await readFile(join(root, 'PROJECT.md'), 'utf8'), p.projectId),
-    repo: p.repo,
-    projectId: p.projectId,
-    formatPath: join(cache, state.commit, 'format.md'),
-    commit: state.commit,
-    syncedAt: state.syncedAt,
-    root,
-    stale: !!state.stale,
-    ...(state.stale && state.syncError && { syncError: state.syncError }),
-  };
 }
 
 export async function cached(p: WikiLocation) {
@@ -107,14 +138,18 @@ async function matchesTree(destination: string, files: Map<string, WikiBlob>) {
       } else {
         const expected = files.get(name);
         if (!entry.isFile() || !expected) return false;
-        if (process.platform !== 'win32' && Boolean((await lstat(path)).mode & 0o100) !== expected.executable)
+        const stat = await lstat(path);
+        if (
+          stat.size !== expected.size ||
+          (process.platform !== 'win32' && Boolean(stat.mode & 0o100) !== expected.executable)
+        )
           return false;
-        const data = await readFile(path);
-        const actual = createHash(expected.oid.length === 40 ? 'sha1' : 'sha256')
-          .update('blob ' + data.length + '\0')
-          .update(data)
-          .digest('hex');
-        if (actual !== expected.oid) return false;
+        const hash = createHash(expected.oid.length === 40 ? 'sha1' : 'sha256').update(
+          'blob ' + stat.size + '\0',
+        );
+        if (stat.size < batchLimit) hash.update(await readFile(path));
+        else for await (const chunk of createReadStream(path)) hash.update(chunk);
+        if (hash.digest('hex') !== expected.oid) return false;
         found++;
       }
     }
@@ -137,7 +172,16 @@ async function materialize(checkout: string, commit: string, cache: string, file
   let moved = false;
   try {
     const entries = Array.from(files, ([name, blob]) => ({ name, ...blob }));
-    for await (const [blob, contents] of readGitBlobs(checkout, entries)) {
+    for (const blob of entries) {
+      if (blob.size < batchLimit) continue;
+      const file = join(stage, ...blob.name.split('/'));
+      await mkdir(dirname(file), { recursive: true });
+      await writeGitBlob(checkout, blob, file, blob.executable ? 0o755 : 0o644);
+    }
+    for await (const [blob, contents] of readGitBlobs(
+      checkout,
+      entries.filter((b) => b.size < batchLimit),
+    )) {
       const file = join(stage, ...blob.name.split('/'));
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, contents, { flag: 'wx', mode: blob.executable ? 0o755 : 0o644 });
@@ -163,39 +207,31 @@ async function materialize(checkout: string, commit: string, cache: string, file
 
 export async function syncBound(p: WikiLocation) {
   return locked(await local(p, 'state/sync.lock'), async () => {
+    const file = await local(p, 'state/current.json');
+    const previous = await snapshotState(p);
     const checkout = await mirror(p);
-    let branch: string;
+    let fetched = false;
     try {
-      branch = await defaultHead(checkout);
-      const ref = 'refs/heads/' + branch;
-      await git(checkout, ['fetch', '--no-tags', 'origin', '+' + ref + ':refs/remotes/origin/' + branch]);
-    } catch (e) {
-      const previous = await cachedUnderLock(p);
-      if (!previous) throw e;
-      previous.stale = true;
-      previous.syncError = e instanceof Error ? e.message : String(e);
-      await writeJson(await local(p, 'state/current.json'), previous);
-      return previous;
+      const branch = await defaultHead(checkout);
+      const ref = 'refs/remotes/origin/' + branch;
+      await git(checkout, ['fetch', '--no-tags', 'origin', '+refs/heads/' + branch + ':' + ref]);
+      fetched = true;
+      const commit = await git(checkout, ['rev-parse', ref]);
+      if (!sha(commit)) throw new Error('Git 返回了无效提交标识。');
+      const snapshot = await loadSnapshot(p, checkout, commit, previous);
+      await writeJson(file, snapshot);
+      return snapshot;
+    } catch (error) {
+      if (!previous) throw error;
+      const syncError = error instanceof Error ? error.message : String(error);
+      await writeJson(file, { ...previous, stale: true, syncError });
+      // Invalid incoming content must remain visible to the caller. Only network failures use offline mode.
+      if (!fetched) {
+        const fallback = await cachedUnderLock(p);
+        if (fallback) return fallback;
+      }
+      throw error;
     }
-    const ref = 'refs/remotes/origin/' + branch;
-    const commit = await git(checkout, ['rev-parse', ref]);
-    if (!sha(commit)) throw new Error('Git 返回了无效提交标识。');
-    const cache = await local(p, 'cache');
-    await mkdir(cache, { recursive: true });
-    await materialize(checkout, commit, cache, await readWikiTree(checkout, commit, p.projectId));
-    const root = join(cache, commit, p.projectId);
-    const snapshot: Snapshot = {
-      title: markdownTitle(await readFile(join(root, 'PROJECT.md'), 'utf8'), p.projectId),
-      repo: p.repo,
-      projectId: p.projectId,
-      commit,
-      root,
-      formatPath: join(cache, commit, 'format.md'),
-      syncedAt: new Date().toISOString(),
-      stale: false,
-    };
-    await writeJson(await local(p, 'state/current.json'), snapshot);
-    return snapshot;
   });
 }
 
@@ -221,6 +257,7 @@ export async function listKnowledge(projectDir: string, query = '', refresh = fa
 export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = false) {
   const snapshot = refresh ? await syncBound(p) : ((await cached(p)) ?? (await syncBound(p)));
   const entries: { path: string; title: string; body: string }[] = [];
+  const omitted: string[] = [];
   async function walk(dir: string) {
     for (const child of await readdir(dir, { withFileTypes: true })) {
       const full = join(dir, child.name);
@@ -230,7 +267,12 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       }
       if (!child.isFile() || !child.name.toLowerCase().endsWith('.md')) continue;
       const path = relative(snapshot.root, full).split(/[/\\]/).join(posix.sep);
-      const body = await readFile(full, 'utf8');
+      const bytes = await readFile(full);
+      if (!isUtf8(bytes) || bytes.includes(0)) {
+        omitted.push(path);
+        continue;
+      }
+      const body = bytes.toString();
       const author = /^members\/([^/]+)\//i.exec(path)?.[1];
       const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
       const title = markdownTitle(body, child.name);
@@ -245,7 +287,7 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
   entries.sort((a, b) =>
     a.path === 'PROJECT.md' ? -1 : b.path === 'PROJECT.md' ? 1 : a.path.localeCompare(b.path),
   );
-  return { snapshot, entries: searchKnowledge(entries, query) };
+  return { snapshot, entries: searchKnowledge(entries, query), ...(omitted.length && { omitted }) };
 }
 
 export async function snapshotImage(projectDir: string, commit: string, path: string) {

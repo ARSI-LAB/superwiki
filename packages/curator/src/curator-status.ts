@@ -1,3 +1,4 @@
+import { reviewSkillStatus } from './review-skill.js';
 import { stopRequested } from './curator-mailbox.js';
 import { repoSlug } from '@superwiki/core';
 import { kinds, byTask, readConfig, type Config, type Schedule } from './config.js';
@@ -33,6 +34,18 @@ export function scheduleStatus(
 }
 export async function curatorStatus(repoInput: string, opts: Options): Promise<Status> {
   const status = await workerStatus(repoInput, opts);
+  // Review evaluation outlives the scan that started it. Surface the terminal
+  // result through the existing notice without copying process output to the UI.
+  if (!status.lastError && (status.tasks.reviewSkill || status.history?.reviewSkill)) {
+    const review = await reviewSkillStatus({ repo: status.repo, projectId: opts.projectId }).catch(
+      () => null,
+    );
+    if (review?.job?.phase === 'failed' || (review?.job?.phase === 'ready' && review.job.error)) {
+      const message =
+        review.job.phase === 'failed' ? '检视 Skill 评测失败。' : '检视 Skill 提交失败，已保留候选。';
+      status.lastError = message + '可运行 superwiki review-skill status --json 查看详情。';
+    }
+  }
   for (const kind of kinds) {
     const row = status.history?.[kind];
     if (!row) continue;

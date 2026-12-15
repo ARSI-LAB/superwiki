@@ -8,6 +8,7 @@ import {
   experienceDigest,
   findBinding,
   git,
+  gitRemoteId,
   knownProjectLocations,
   local,
   projectRemote,
@@ -92,10 +93,27 @@ export class SessionProjects {
     const dirs = await rules;
     const source = await this.repos.lookup(remote);
     const codeProject = await this.repos.project(source, dirs);
-    if (bound !== remote && !(local && !bound)) {
-      if (!codeProject) return null;
-      const other = await this.repos.project(await this.repos.lookup(bound), dirs);
-      if (other?.id !== codeProject.id) return null;
+    if (bound !== remote) {
+      let candidates = [bound];
+      if (local && !bound) {
+        // A checkout without origin can still have several explicitly configured remotes.
+        const names = (await git(project.projectDir, ['remote'])).split('\n').filter(Boolean);
+        candidates = await Promise.all(
+          names.map(async (name) =>
+            gitRemoteId(await git(project.projectDir, ['config', '--get', 'remote.' + name + '.url'])),
+          ),
+        );
+      }
+      if (candidates.length && !candidates.includes(remote)) {
+        if (!codeProject) return null;
+        const matches = await Promise.all(
+          candidates.map(
+            async (candidate) =>
+              (await this.repos.project(await this.repos.lookup(candidate), dirs))?.id === codeProject.id,
+          ),
+        );
+        if (!matches.some(Boolean)) return null;
+      }
     }
     return { project, remote, codeProject };
   }
@@ -129,12 +147,11 @@ export class SessionProjects {
         '同一代码项目有多个已接入的检出，无法确定成员目录。请在会话原检出接入对应的团队 Wiki。',
       );
     const { route } = choices[0]!;
-    if (!common && !exact.length) await this.confirmMember(route);
+    if (!common) await this.confirmMember(route);
     return route;
   }
   private async confirmMember(route: SessionProject) {
-    // The fork owner is not the session author. Save only a previously confirmed
-    // local membership, scoped to this fork, team Wiki and canonical project.
+    // A matching repository alone cannot identify the author of another checkout.
     const { project, remote, codeProject } = route;
     const timeout = AbortSignal.timeout(5000);
     this.login ??= currentLogin(this.signal ? AbortSignal.any([this.signal, timeout]) : timeout).catch(() => {

@@ -115,8 +115,7 @@ export function removeProject(settings: Settings, selection = settings.active): 
 function wikiNames(repos: string[]) {
   return [...new Map(repos.map((repo) => [repo.toLowerCase(), repo])).values()];
 }
-export function workspace(settings: Settings): Workspace {
-  const active = settings.active;
+export function workspace(settings: Settings, active: ProjectSelection | null): Workspace {
   const team = active && findTeam(settings, active.repo, active.projectId);
   return {
     wikis: wikiNames(settings.teams.map((team) => team.repo)),
@@ -131,7 +130,7 @@ export function workspace(settings: Settings): Workspace {
         }),
       ),
     ),
-    project: active?.dir ? { dir: active.dir, repo: active.repo, projectId: active.projectId } : null,
+    project: active,
     team: team
       ? {
           repo: team.repo,

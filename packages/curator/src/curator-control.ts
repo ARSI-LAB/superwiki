@@ -120,8 +120,11 @@ export async function startCurator(repoInput: string, opts: Options): Promise<St
 export async function configureReviewSkill(
   project: Parameters<typeof rememberReviewProject>[0],
   enabled: boolean,
+  viaFork?: boolean,
 ) {
   const { repo, projectId } = typeof project === 'string' ? await binding(project) : project;
+  if (viaFork !== undefined)
+    await configureCurator(repo, { kind: 'reviewSkill', reviewSkillViaFork: viaFork }, { projectId });
   await setCuratorTask(repo, 'reviewSkill', enabled, {
     projectId,
     projectDir: typeof project === 'string' ? project : project.projectDir,

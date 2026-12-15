@@ -233,6 +233,45 @@ test('并发启动接管旧进程锁时只产生一个有效持有者', async (t
   assert.equal(await owner(file), undefined);
 });
 
+test('在投稿列表返回前停止工作器，不再发起争议查询或记录扫描完成', async (t) => {
+  const { runCurator, controlCurator } = await import('../../packages/curator/dist/index.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'superwiki-stop-'));
+  const repo = 'demo/wiki';
+  const opts = { stateDir: root, projectId: 'storefront' };
+  const calls = path.join(root, 'calls');
+  const resume = path.join(root, 'release');
+  await installGh(
+    root,
+    `import { appendFileSync, existsSync } from 'node:fs';
+     import { setTimeout as delay } from 'node:timers/promises';
+     appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2).join(' ') + '\\n');
+     for (let i = 0; i < 400 && !existsSync(${JSON.stringify(resume)}); i++) await delay(25);
+     console.log('[[]]');`,
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = root + path.delimiter + oldPath;
+  const worker = runCurator(repo, opts);
+  t.after(async () => {
+    process.env.PATH = oldPath;
+    await rm(root, { recursive: true, force: true });
+  });
+  try {
+    for (let i = 0; i < 200; i++) {
+      if ((await readFile(calls, 'utf8').catch(() => '')).includes('/pulls?')) break;
+      await delay(25);
+    }
+    assert.match(await readFile(calls, 'utf8'), /\/pulls\?/);
+  } finally {
+    await controlCurator(repo, 'stop', opts);
+    await writeFile(resume, '');
+  }
+  const status = await worker;
+  assert.equal(status.lastError, undefined);
+  assert.ok(status.history.submission.lastRun);
+  assert.equal(status.history.submission.lastScan, undefined);
+  assert.equal((await readFile(calls, 'utf8')).trim().split('\n').length, 1);
+});
+
 test('工作台恢复漏过的每日任务，保留其他任务的截止时间，并尊重显式停止', async (t) => {
   const { configureCurator, controlCurator, curatorStatus, resumeCurator, runCurator, setCuratorTask } =
     await import('../../packages/curator/dist/index.js');

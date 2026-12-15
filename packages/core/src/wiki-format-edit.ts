@@ -15,6 +15,7 @@ async function formatSnapshot(projectDir: string) {
     repo: project.repo,
     projectId: project.projectId,
     base: snapshot.commit,
+    memberLogin: project.memberLogin,
     dir: await mirror(project),
   };
 }
@@ -51,10 +52,11 @@ export async function publishWikiFormat(
   projectDir: string,
   { revision }: Awaited<ReturnType<typeof previewWikiFormat>>,
 ) {
-  const { repo, projectId, base, dir } = await formatSnapshot(projectDir);
+  const { repo, projectId, base, dir, memberLogin } = await formatSnapshot(projectDir);
   if (revision.projectId !== projectId || revision.repo !== repo || revision.base !== base)
     throw Error('知识库已更新，请重新生成修改。');
   return publishWikiRevision(dir, revision, {
+    memberLogin,
     title: '更新知识库格式规范',
     target: repo,
     description: '通过 SuperWiki Agent 助手更新全库格式规范。',

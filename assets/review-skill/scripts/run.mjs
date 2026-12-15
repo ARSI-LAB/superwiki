@@ -6,7 +6,7 @@ import { parse, stringify } from 'yaml';
 import { createRuntime } from 'arsi';
 import { format } from 'prettier';
 import { collect } from './collect-github.mjs';
-import { command, materializeIncumbent, publishSkill, sourceState } from './hub-git.mjs';
+import { checkUpdateBranch, command, materializeIncumbent, publishSkill, sourceState } from './hub-git.mjs';
 import { reviewBaseline, skillPath } from './review-baseline.mjs';
 import { agentBinding, withExperimentEnv } from './experiment-env.mjs';
 import { collectionRoles, loadRoles, reserve, saveRoles } from './pr-roles.mjs';
@@ -68,9 +68,7 @@ else {
 
 async function evaluate() {
   const source = await sourceState(state, target, headRepository);
-  if (headRepository !== target && source.oldBranch && !source.pr &&
-      !source.api.alreadyClosed(source.oldBranch, source.base))
-    throw Error('个人 fork 中已有同名分支，且找不到对应的更新 PR。请先确认该分支的用途。');
+  checkUpdateBranch(source);
   const { files, trustedEntry, context } = reviewBaseline(source.git, source.trustedSha, source.parent);
   const roles = await loadRoles(state, target);
   const wikiPrs = new Set(prior.wikiPrs);

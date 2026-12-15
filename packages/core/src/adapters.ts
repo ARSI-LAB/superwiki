@@ -1,4 +1,7 @@
-import { execFile } from 'node:child_process';
+import { createWriteStream } from 'node:fs';
+import { once } from 'node:events';
+import { pipeline } from 'node:stream/promises';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { officialInstallGuide, parseWikiAddress } from './onboarding.js';
@@ -83,6 +86,29 @@ const gitOptions = [
   'credential.https://github.com.helper=!gh auth git-credential',
 ];
 
+// Stream large attachments directly into a new file in the private snapshot staging area.
+export async function writeGitBlob(
+  cwd: string,
+  blob: { oid: string; size: number },
+  file: string,
+  mode: number,
+) {
+  const child = spawn('git', [...gitOptions, 'cat-file', 'blob', blob.oid], {
+    cwd,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 45_000,
+  });
+  const output = createWriteStream(file, { flags: 'wx', mode });
+  try {
+    const [[code]] = await Promise.all([once(child, 'close'), pipeline(child.stdout, output)]);
+    if (code !== 0 || output.bytesWritten !== blob.size) throw Error('无法完整读取 Wiki 附件：' + blob.oid);
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+}
+
 export function gitBytes(cwd: string, args: string[], opts: CommandOptions = {}) {
   return command('git', [...gitOptions, ...args], { ...opts, cwd });
 }
@@ -109,6 +135,11 @@ export async function currentLogin(signal?: AbortSignal) {
   const login = (await command('gh', ['api', 'user', '--jq', '.login'], { signal })).toString().trim();
   if (!/^[a-z\d][a-z\d-]*$/i.test(login)) throw new Error('请用 gh auth login 登录 GitHub。');
   return login;
+}
+
+export function checkMemberLogin(memberLogin: string | undefined, login: string) {
+  if (memberLogin && login.toLowerCase() !== memberLogin.toLowerCase())
+    throw Error('当前 GitHub 账号与项目成员不一致，请切回原账号或重新接入项目。');
 }
 
 export function assetsRoot() {

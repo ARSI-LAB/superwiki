@@ -50,6 +50,12 @@ superwiki --help
 
 源码启动与打包步骤见[开发与验证](docs/development.md)。
 
+### 可选的代码检视 Skill 评测
+
+仅在使用 ARSI 检视流程的代码仓启用。请先准备 Node.js 24.19 或更高的 24.x 版本、pnpm 和已登录的 GitHub CLI。代码仓默认分支要有 `AGENTS.md`、`.github/review/skill/SKILL.md` 和 `.github/review/context-routes.json`。评测默认从近 60 天选择 3 个不同的已合并 PR，要求有行内审阅和修复证据，并排除已被 Wiki 引用或用于学习的样本。
+
+在已接入的代码目录运行 `superwiki review-skill enable --via-fork on` 可通过自己的 fork 提 PR，请先创建该 fork。主仓有推送权限时可用 `--via-fork off` 直提。省略选项会沿用当前设置。更换方式前请停止本机团队自动处理。用 `superwiki review-skill status --json` 查看运行结果。已通过评测但发布中断时，运行 `superwiki review-skill publish <候选编号>` 重试。
+
 <a name="quick-start"></a>
 
 ## 🚀 桌面端快速开始

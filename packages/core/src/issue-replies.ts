@@ -49,25 +49,42 @@ export function humanStep(events: IssueTimelineEvent[], login: string) {
   const member = login.toLowerCase();
   const owners = new Set<string>();
   let start: IssueTimelineEvent | undefined;
-  let claimed = false;
+  const claimed = new Set<string>();
   let replied = false;
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     if (event.label?.name.toLowerCase() === 'needs-human' && ['labeled', 'unlabeled'].includes(event.event)) {
       start = event.event === 'labeled' ? event : undefined;
-      claimed = replied = false;
+      claimed.clear();
+      replied = false;
     }
     const owner = event.assignee?.login.toLowerCase();
     if (owner && (event.event === 'assigned' || event.event === 'unassigned')) {
       if (owner === member) replied = false;
-      if (event.event === 'unassigned') owners.delete(owner);
-      else {
+      if (event.event === 'unassigned') {
+        owners.delete(owner);
+        // A transfer replaces the owner in one PATCH. GitHub can report the
+        // removal and addition in either order, with the same actor and time.
+        if (claimed.delete(owner)) {
+          const actor = event.actor?.login.toLowerCase() ?? owner;
+          const recipient = [events[index - 1], events[index + 1]]
+            .find(
+              (other) =>
+                other?.event === 'assigned' &&
+                other.assignee?.login.toLowerCase() !== owner &&
+                other.actor?.login.toLowerCase() === actor &&
+                other.created_at === event.created_at,
+            )
+            ?.assignee?.login.toLowerCase();
+          if (recipient) claimed.add(recipient);
+        }
+      } else {
         if (
           start &&
           !owners.size &&
           event.actor?.login.toLowerCase() === owner &&
           (!start.created_at || start.created_at !== event.created_at)
         )
-          claimed = true;
+          claimed.add(owner);
         owners.add(owner);
       }
     }
@@ -82,5 +99,5 @@ export function humanStep(events: IssueTimelineEvent[], login: string) {
     )
       replied = true;
   }
-  return { transferable: claimed && owners.has(member), replied };
+  return { transferable: claimed.has(member) && owners.has(member), replied };
 }

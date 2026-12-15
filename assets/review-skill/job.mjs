@@ -36,11 +36,17 @@ try {
     await cp(join(runtime, 'runtime-lock.yaml'), join(runtime, 'pnpm-lock.yaml'));
     // The Windows shell only receives this fixed command. All user input travels in files.
     const windows = process.platform === 'win32';
-    execFileSync(
-      windows ? 'cmd.exe' : 'pnpm',
-      windows ? ['/d', '/c', 'pnpm install --frozen-lockfile'] : ['install', '--frozen-lockfile'],
-      { cwd: runtime, stdio: 'inherit', windowsHide: true, timeout: 15 * 60_000 },
-    );
+    try {
+      execFileSync(
+        windows ? 'cmd.exe' : 'pnpm',
+        windows ? ['/d', '/c', 'pnpm install --frozen-lockfile'] : ['install', '--frozen-lockfile'],
+        { cwd: runtime, stdio: 'inherit', windowsHide: true, timeout: 15 * 60_000 },
+      );
+    } catch (error) {
+      if (error.code === 'ENOENT' || (windows && error.status === 9009))
+        throw Error('检视 Skill 首次运行需要 pnpm，请安装并将其加入 PATH 后重试。', { cause: error });
+      throw error;
+    }
     await writeFile(ready, fingerprint);
   }
   process.chdir(runtime);

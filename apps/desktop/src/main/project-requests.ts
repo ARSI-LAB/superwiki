@@ -29,12 +29,13 @@ export async function verifySelection(selection: ProjectSelection) {
   const project = await core.findBinding(selection.dir);
   if (!project?.memberLogin || !core.matchesSelection(project, selection))
     throw Error('本地目录的绑定已更改，请重新添加项目。');
+  return project.memberLogin;
 }
 
 export function projectRequests(session: WorkspaceSession, persist: WorkspaceSession['persist']) {
   return {
     home: async () => {
-      const home = workspace(session.settings);
+      const home = workspace(session.settings, session.selection);
       if (home.project) {
         await ensureGitPath();
         const binding = await core.findBinding(home.project.dir).catch(() => null);
@@ -74,12 +75,19 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
     importDraft: (name, hash) => core.importDraft(session.current(), name, hash),
     projectSkillStatus: () => core.projectSkillStatus(session.current()),
     installProjectSkill: (replace) => core.installProjectSkill(session.current(), replace),
-    join: async (dir, input, projectId) => {
-      const result = await core.join(absoluteDirectory(dir), core.repoSlug(input), projectId, 'skip');
+    join: async (dir, input, projectId, expectedLogin) => {
+      const result = await core.join(
+        absoluteDirectory(dir),
+        core.repoSlug(input),
+        projectId,
+        'skip',
+        expectedLogin,
+      );
       await persist(
         remember(session.settings, result.repo, result.projectId, result.projectDir, {
           title: result.snapshot.title,
         }),
+        result.memberLogin,
       );
       return result;
     },
@@ -101,24 +109,23 @@ export function projectRequests(session: WorkspaceSession, persist: WorkspaceSes
         previousDir && previousDir !== p.projectDir
           ? removeProject(next, { repo, projectId, dir: previousDir })
           : next,
+        p.memberLogin,
       );
     },
     switchProject: async ({ repo, projectId, dir }) => {
       const next = select(session.settings, repo, projectId, dir);
-      await verifySelection({ repo, projectId, dir });
-      await persist(next);
+      const memberLogin = await verifySelection({ repo, projectId, dir });
+      await persist(next, memberLogin);
     },
     removeProject: async (selection) => {
-      const target = selection ?? session.settings.active;
+      const target = !selection || selection.dir === session.selection?.dir ? session.selection : selection;
       const next = removeProject(session.settings, selection);
       if (target?.dir) {
         const binding = await core.findBinding(target.dir).catch(() => null);
-        if (
-          binding?.memberLogin &&
-          core.matchesSelection(binding, target) &&
-          (await memberStatus(target.dir)).config.enabled
-        )
-          await configureMember(target.dir, false);
+        if (binding?.memberLogin && core.matchesSelection(binding, target))
+          await core.withProjectSelection({ ...target, memberLogin: binding.memberLogin }, async () => {
+            if ((await memberStatus(target.dir)).config.enabled) await configureMember(target.dir, false);
+          });
       }
       await persist(next);
     },

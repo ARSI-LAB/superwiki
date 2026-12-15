@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { writeJson } from '@superwiki/core';
+import { findBinding, writeJson } from '@superwiki/core';
+import { ensureGitPath } from './environment.js';
 import { emptySettings, findTeam, readSettings, type Settings } from './settings.js';
 
 export function createWorkspaceSession(storeFile: string, onSwitch: () => void) {
   let settings = emptySettings();
+  let selection: Settings['active'] = null;
   let session = randomUUID();
   let pendingSettings = Promise.resolve();
   function withSettings<T>(action: () => T | Promise<T>): Promise<T> {
@@ -15,13 +17,26 @@ export function createWorkspaceSession(storeFile: string, onSwitch: () => void) 
     );
     return result;
   }
-  async function persist(next: Settings) {
+  // Pin the member when opening a project. Saving appearance or notification
+  // receipts must never adopt a different binding from the filesystem.
+  async function pin(active: Settings['active'], memberLogin?: string) {
+    if (!active) return null;
+    if (!memberLogin) {
+      await ensureGitPath();
+      memberLogin = (await findBinding(active.dir).catch(() => null))?.memberLogin;
+    }
+    return { ...active, memberLogin: memberLogin ?? null };
+  }
+  async function persist(next: Settings, memberLogin?: string) {
+    const selected = next.active === settings.active ? selection : await pin(next.active, memberLogin);
     await writeJson(storeFile, next);
     const switched =
-      settings.active?.repo !== next.active?.repo ||
-      settings.active?.dir !== next.active?.dir ||
-      settings.active?.projectId !== next.active?.projectId;
+      selection?.repo !== selected?.repo ||
+      selection?.dir !== selected?.dir ||
+      selection?.projectId !== selected?.projectId ||
+      selection?.memberLogin !== selected?.memberLogin;
     settings = next;
+    selection = selected;
     if (switched) {
       session = randomUUID();
       onSwitch();
@@ -43,11 +58,15 @@ export function createWorkspaceSession(storeFile: string, onSwitch: () => void) 
     get settings() {
       return settings;
     },
+    get selection() {
+      return selection;
+    },
     get id() {
       return session;
     },
     async load() {
       settings = readSettings(JSON.parse(await readFile(storeFile, 'utf8')));
+      selection = await pin(settings.active);
     },
     current,
     activeTeam,

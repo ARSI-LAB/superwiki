@@ -1129,7 +1129,7 @@ test(
       await session.page.getByRole('button', { name: '知识库', exact: true }).click();
       assert.equal(await session.page.locator('.detail .source').innerText(), 'PROJECT.md');
       const home = await session.page.evaluate(() => window.superwiki.home());
-      assert.deepEqual(home.project, { dir: project, repo, projectId: 'storefront' });
+      assert.deepEqual(home.project, { dir: project, repo, projectId: 'storefront', memberLogin: 'demo' });
       assert.deepEqual(home.team, configured.team);
       assert.equal(await session.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource), 'light');
       assert.equal(await readFile(draft, 'utf8'), last);

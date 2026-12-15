@@ -30,6 +30,20 @@ export async function fetchSubmission(dir: string, meta: Meta, pr: Pull) {
   if ((await git(dir, ['rev-parse', 'FETCH_HEAD'])) !== pr.head.sha)
     throw new Error('分享正在变化，下轮重新读取');
 }
+// GitHub can keep returning the PR's old base.sha after another contribution lands.
+// Check both branches and the default branch name together against the trees we verified.
+export async function submissionRefsMatch(dir: string, meta: Meta, pr: Pull, base: string) {
+  const target = 'refs/heads/' + meta.default_branch;
+  const source = 'refs/heads/' + pr.head.ref;
+  const refs = (
+    await git(dir, ['ls-remote', '--symref', '--', meta.clone_url, 'HEAD', target, source])
+  ).split(/\r?\n/);
+  return (
+    refs.includes('ref: ' + target + '\tHEAD') &&
+    refs.includes(base + '\t' + target) &&
+    refs.includes(pr.head.sha + '\t' + source)
+  );
+}
 export async function wikiAt(dir: string, commit: string, projectId: string, query = '') {
   const tree = await readWikiTree(dir, commit, projectId);
   const entries = Array.from(tree, ([path, blob]) => ({ path, ...blob })).filter((entry) =>

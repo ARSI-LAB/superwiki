@@ -11,6 +11,7 @@ const head = (db) =>
   execFileSync('git', ['--git-dir', join(root, db), 'rev-parse', branch], { encoding: 'utf8' }).trim();
 const row = (number, repo, db) => ({
   number,
+  title: '[docs] Update the team PR review skill',
   html_url: 'https://github.com/team/code/pull/' + number,
   base: { ref: 'main' },
   head: { repo: { full_name: repo }, ref: branch, sha: head(db) },
@@ -18,7 +19,12 @@ const row = (number, repo, db) => ({
 const saved = join(root, 'published.json');
 if (args[0] === 'repos/team/code') console.log(JSON.stringify({ default_branch: 'main' }));
 else if (args[0]?.includes('state=open')) {
-  assert.equal(new URLSearchParams(args[0].split('?')[1]).get('head'), 'alice:' + branch);
+  const head = new URLSearchParams(args[0].split('?')[1]).get('head');
+  if (head === 'team:' + branch) {
+    console.log('[]');
+    process.exit(0);
+  }
+  assert.equal(head, 'alice:' + branch);
   const rows = [row(1, 'team/code', 'main.git')];
   if (existsSync(saved)) rows.push(row(2, 'alice/renamed', 'fork.git'));
   console.log(JSON.stringify(rows));

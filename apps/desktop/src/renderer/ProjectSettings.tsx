@@ -177,6 +177,10 @@ export function Settings() {
             <dd>
               <span data-login aria-live="polite">
                 {login}
+                {project.memberLogin &&
+                  login.startsWith('@') &&
+                  login.toLowerCase() !== '@' + project.memberLogin &&
+                  '（本地绑定 @' + project.memberLogin + '，可通过「配置项目连接」重新接入）'}
               </span>
             </dd>
           </div>

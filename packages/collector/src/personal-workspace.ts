@@ -20,6 +20,11 @@ export interface Material {
   integratedVersion?: string;
   withdrawn?: boolean;
 }
+const references = /(?:codex:\/\/threads\/|Codex 会话\s*`|，线程\s*`)([a-z\d_-]+)/gi;
+export function checkWithdrawn(body: string, withdrawnIds: ReadonlySet<string>) {
+  for (const hit of body.matchAll(references))
+    if (withdrawnIds.has(hit[1])) throw Error('经验仍引用已撤回的会话。');
+}
 export function sourceMarkdown(c: Candidate, body = c.markdown, version = c.version) {
   return (
     '<!-- superwiki-source thread=' +
@@ -213,14 +218,23 @@ export async function integrateWorkspace(
     if (!(await lstat(path)).isFile() || (await readFile(path, 'utf8')) !== sourceMarkdown(m.candidate))
       throw Error('只读来源材料发生变化。');
   }
-  const allowedIds = new Set(materials.flatMap((m) => [m.candidate.thread, m.candidate.session]));
+  const ids = (withdrawn: boolean) =>
+    new Set(
+      materials
+        .filter((m) => !!m.withdrawn === withdrawn)
+        .flatMap((m) => [m.candidate.thread, m.candidate.session]),
+    );
+  const allowedIds = ids(false);
+  const withdrawnIds = ids(true);
   const existing = Array.from(pages.values(), (p) => p.body).join('\n');
   function checkSources(body: string) {
     if (/<!--\s*superwiki-source\b|\]\((?:\.\/|\.\.\/)*raw-experiences\//i.test(body))
       throw Error('分享正文含本地来源路径，请使用真实会话标识。');
-    for (const hit of body.matchAll(/(?:codex:\/\/threads\/|Codex 会话\s*`)([a-z\d_-]+)/gi))
+    checkWithdrawn(body, withdrawnIds);
+    for (const hit of body.matchAll(references)) {
       if (!allowedIds.has(hit[1]) && !existing.includes(hit[0]))
         throw Error('经验引用了本项目材料中不存在的会话：' + hit[1]);
+    }
   }
   const edits = [];
   for (const name of new Set([...pages.keys(), ...outputs.keys()])) {

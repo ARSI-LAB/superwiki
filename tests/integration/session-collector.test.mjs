@@ -81,6 +81,9 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     output('private', 'unlabelled-fixture-secret'),
     command('safe', 'verify-checkpoint'),
     output('safe', 'checkpoint passed; token=fixture-sensitive-content'),
+    output('session', '{"accessToken":"private-fixture-a","refreshToken":"private-fixture-b"}'),
+    output('link', 'https://example.test/?accessToken=private-fixture-c&verbose=1'),
+    output('db', 'postgresql://alice:private-fixture-d@db.test:5432/app'),
     message('user', '可用以下端点做诊断 ' + diagnosticEndpoint),
     { ...output('echo', '服务回显 ' + echoedKey), timestamp: '2026-12-07T11:22:33+08:00' },
   ]);
@@ -116,6 +119,8 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     undefined,
   );
   assert.match(text, /checkpoint passed/);
+  assert.doesNotMatch(text, /private-fixture-/);
+  assert.match(text, /db\.test:5432\/app/);
   assert.ok(text.includes(diagnosticEndpoint));
   assert.ok(!text.includes(echoedKey));
   assert.equal(path.dirname(result.draftPath), path.join(state, 'member-drafts/member'));

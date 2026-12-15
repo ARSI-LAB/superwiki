@@ -87,7 +87,7 @@ export async function listDrafts(dir: string, warnings?: string[]): Promise<Draf
     ...Object.keys(l.projections ?? {}),
     ...groups.flatMap((g) => (g.selected ? [g.selected.file] : [])),
   ]);
-  const list = (await core.listDrafts(dir, warnings)).filter((d) => !owned.has(d.file));
+  const list = await core.listDrafts(dir, warnings, owned);
   for (const g of groups.filter(active)) {
     const item = describe(p, g);
     if (g.selected)
@@ -132,15 +132,17 @@ export async function trashDraft(
   file: string,
   previous: string,
   trash: (path: string) => Promise<void>,
+  previousAttachments?: string,
 ) {
   const p = await core.binding(dir);
   if (!selectGroup(await readLedger(await ledgerPath(p)), file, p.projectDir))
-    return core.trashDraft(dir, file, previous, trash);
+    return core.trashDraft(dir, file, previous, trash, previousAttachments);
   return withLedger(p, async (ledger, path) => {
     const group = selectGroup(ledger, file, p.projectDir);
     if (!group || !active(group) || group.intent) throw Error('这份草稿已变化或正在分享，请刷新待分享列表。');
     if (group.selected) {
       const change = group.changes[0];
+      core.personalPage(p.projectId, p.memberLogin!, change.name);
       const memberDraft = await core.local(p, 'member-drafts', p.memberLogin!, change.name);
       const staged = await stageFile(
         p,
@@ -149,16 +151,20 @@ export async function trashDraft(
       );
       if (file !== group.selected.file || (file !== memberDraft && file !== staged))
         throw Error('草稿路径已变化，请刷新待分享列表。');
-      if (file === memberDraft) await core.trashDraft(dir, file, previous, trash);
+      if (file === memberDraft && core.isDraftId(change.name.slice(0, -3)))
+        await core.trashDraft(dir, file, previous, trash);
       else {
-        if ((await core.maybeRead(staged))?.toString('utf8') !== previous)
+        if ((await core.maybeRead(file))?.toString('utf8') !== previous)
           throw Error('草稿内容已变化，请刷新后再删除。');
-        await trash(staged);
+        await trash(file);
       }
+      delete group.selected;
     } else if (describe(p, group).body !== previous) throw Error('改稿已变化，请刷新后再放弃。');
     group.obsolete = true;
-    for (const [file, entry] of Object.entries(ledger.projections ?? {})) {
-      if (entry.group === group.id && entry.source) delete ledger.projections![file];
+    for (const [projected, entry] of Object.entries(ledger.projections ?? {})) {
+      // Keep superseded generated versions out of the ordinary drafts list.
+      if (entry.group === group.id && (entry.source || projected === file))
+        delete ledger.projections![projected];
     }
     await core.writeJson(path, ledger);
   });
@@ -295,7 +301,7 @@ export async function publish(
     }
     if (!g.intent) {
       for (const change of v.changes ?? []) {
-        const archive = await core.local(p, 'cache', snapshot.commit, change.path);
+        const archive = await core.local(p, 'cache', snapshot.cacheCommit ?? snapshot.commit, change.path);
         if (((await core.maybeRead(archive))?.toString('utf8') ?? null) !== change.before)
           throw Error('成员原文在复核时已变化，请重新预览。');
       }

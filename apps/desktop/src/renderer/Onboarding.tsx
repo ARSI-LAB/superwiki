@@ -61,10 +61,9 @@ export function Welcome() {
   const [adding, setAdding] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const diagnostics = useEnvironmentDiagnostics(true);
+  const login = diagnostics.tools.find((t) => t.tool === 'gh')?.login;
   const canJoin =
-    !diagnostics.pending &&
-    diagnostics.tools.some((t) => t.tool === 'git' && t.version) &&
-    diagnostics.tools.some((t) => t.tool === 'gh' && t.login);
+    !diagnostics.pending && diagnostics.tools.some((t) => t.tool === 'git' && t.version) && !!login;
   const envPanel = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (!diagnostics.pending && !canJoin && envPanel.current) envPanel.current.open = true;
@@ -89,6 +88,7 @@ export function Welcome() {
     wiki,
     projectId,
     list,
+    login,
     pending: diagnostics.pending,
     canJoin,
     connecting,
@@ -109,7 +109,13 @@ export function Welcome() {
       if (next.repo && (!wiki || next.repo.toLowerCase() === wiki.toLowerCase())) {
         setWiki(next.repo);
         setProjectId((id) => (wiki && id ? id : (next.projectId ?? '')));
-        if (!wiki && next.personal) await open(next);
+        if (
+          !wiki &&
+          next.memberLogin &&
+          !diagnostics.pending &&
+          (!login || next.memberLogin === login.toLowerCase())
+        )
+          await open(next);
       }
     });
   }
@@ -139,7 +145,7 @@ export function Welcome() {
       setConnecting(true);
       try {
         if (bound) return await open(project);
-        const joined = await api.join(project.dir, wiki, projectId);
+        const joined = await api.join(project.dir, wiki, projectId, login);
         sessionStorage.setItem(
           'offerProjectSkill',
           JSON.stringify([joined.projectDir, joined.repo, joined.projectId]),

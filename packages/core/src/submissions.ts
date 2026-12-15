@@ -9,29 +9,8 @@ import {
 } from './drafts.js';
 import { binding, locked, readJson, scratch, sha, writeJson } from './local.js';
 
-import { submissionStateFile, type Submission } from './submission-state.js';
-
-interface Pull {
-  number: number;
-  url: string;
-  isCrossRepository: boolean;
-  headRefName: string;
-}
-async function findPull(repo: string, branch: string): Promise<Pull | undefined> {
-  const rows: Pull[] = JSON.parse(
-    await github(repo, [
-      'pr',
-      'list',
-      '--head',
-      branch,
-      '--state',
-      'all',
-      '--json',
-      'number,url,isCrossRepository,headRefName',
-    ]),
-  );
-  return rows.find((p) => !p.isCrossRepository && p.headRefName === branch);
-}
+import { findPull, type Pull, submissionStateFile, type Submission } from './submission-state.js';
+import { readWikiTree } from './wiki-tree.js';
 
 interface Blob {
   suffix: string;
@@ -39,9 +18,9 @@ interface Blob {
   oid: string;
 }
 
-async function verifyOriginal(dir: string, path: string, blobs: Blob[]) {
+async function verifyOriginal(dir: string, path: string, blobs: Blob[], head: string) {
   const changes = (
-    await git(dir, ['diff-tree', '--no-renames', '--no-commit-id', '--name-status', '-r', '-z', 'FETCH_HEAD'])
+    await git(dir, ['diff-tree', '--no-renames', '--no-commit-id', '--name-status', '-r', '-z', head])
   ).split('\0');
   changes.pop();
   const expected = new Map(blobs.map((b) => [path + b.suffix, b.mode + ' blob ' + b.oid]));
@@ -49,7 +28,7 @@ async function verifyOriginal(dir: string, path: string, blobs: Blob[]) {
     changes.length === expected.size * 2 &&
     changes.every((value, i) => (i % 2 === 0 ? value === 'A' : expected.has(value)));
   if (onlyAdditions) {
-    const tree = (await git(dir, ['ls-tree', '-rz', 'FETCH_HEAD', '--', path])).split('\0').filter(Boolean);
+    const tree = (await git(dir, ['ls-tree', '-rz', head, '--', path])).split('\0').filter(Boolean);
     if (
       tree.length === expected.size &&
       tree.every((entry) => {
@@ -80,48 +59,71 @@ async function recoverOrCreate(
       const oid = await git(dir, ['hash-object', '-w', '--stdin'], { input: file.bytes });
       blobs.push({ suffix: file.path ? '/' + file.path : '', mode: file.mode, oid });
     }
+    progress?.('正在查询分享 PR 和分支');
+    const [existing, refs] = await Promise.all([
+      findPull(v.repo, branch),
+      git(dir, ['ls-remote', '--symref', 'origin', 'HEAD', remoteRef]),
+    ]);
+    const base = parseDefaultHead(refs);
+    const target = 'refs/heads/' + base;
+    async function proposedTree(parent: string) {
+      if (!(await git(dir, ['ls-tree', parent, '--', v.projectId + '/PROJECT.md'])))
+        throw Error('目标项目已删除。');
+      if (await git(dir, ['ls-tree', parent, '--', path])) throw new Error('默认分支已使用该草稿标识。');
+      const tree = await writeGitTree(
+        dir,
+        parent,
+        blobs.map((blob) => ({ path: path + blob.suffix, mode: blob.mode, oid: blob.oid })),
+      );
+      await readWikiTree(dir, tree, v.projectId);
+      return tree;
+    }
+
     async function verifyRemote(pr?: Pull) {
       progress?.('正在核对已有分享');
-      let ref = remoteRef;
       if (pr) {
-        ref = await github(v.repo, [
+        if (pr.baseRefName !== base || !['OPEN', 'MERGED'].includes(pr.state))
+          throw Error('已有投稿已关闭或目标不是默认分支，请先在 GitHub 核对。');
+        // Later edits on an existing PR are allowed. Verify the original submission.
+        const ref = await github(v.repo, [
           'api',
           'repos/' + v.repo + '/pulls/' + pr.number + '/commits?per_page=1',
           '--jq',
           '.[0].sha',
         ]);
         if (!sha(ref)) throw new Error('无法核对分享 PR 的首个提交。');
+        await git(dir, ['fetch', '--depth=2', '--no-tags', 'origin', ref]);
+        await verifyOriginal(dir, path, blobs, 'FETCH_HEAD');
+        return pr;
       }
-      await git(dir, ['fetch', '--depth=2', '--no-tags', 'origin', ref]);
-      await verifyOriginal(dir, path, blobs);
+      // Before creating a PR, the whole pending branch must be the one commit we previewed.
+      const shallow = (await git(dir, ['rev-parse', '--is-shallow-repository'])) === 'true';
+      await git(dir, [
+        'fetch',
+        '--no-tags',
+        ...(shallow ? ['--unshallow'] : []),
+        'origin',
+        target + ':refs/heads/current',
+        remoteRef + ':refs/heads/pending',
+      ]);
+      const parents = (await git(dir, ['show', '-s', '--format=%P', 'pending'])).split(' ');
+      if (
+        parents.length !== 1 ||
+        !sha(parents[0]) ||
+        (await git(dir, ['merge-base', 'pending', 'current'])) !== parents[0]
+      )
+        throw Error('待续办分支含有未预览的提交，请先核对远端分支。');
+      await verifyOriginal(dir, path, blobs, 'pending');
+      await proposedTree('current');
     }
-    progress?.('正在查询分享 PR 和分支');
-    const [existing, refs] = await Promise.all([
-      findPull(v.repo, branch),
-      git(dir, ['ls-remote', '--symref', 'origin', 'HEAD', remoteRef]),
-    ]);
-    let pr = existing;
     const remote = refs.split('\n').some((line) => line.endsWith('\t' + remoteRef));
-    if (pr || remote) {
-      await verifyRemote(pr);
+    if (existing || remote) {
+      const pr = await verifyRemote(existing);
       if (pr) return pr;
     } else {
       progress?.('正在读取知识库');
-      const base = parseDefaultHead(refs);
-      await git(dir, ['fetch', '--depth=1', '--no-tags', 'origin', 'refs/heads/' + base]);
-      if (!(await git(dir, ['ls-tree', 'FETCH_HEAD', '--', v.projectId + '/PROJECT.md'])))
-        throw Error('目标项目已删除。');
-      if (await git(dir, ['ls-tree', 'FETCH_HEAD', '--', path]))
-        throw new Error('默认分支已使用该草稿标识。');
-      const tree = await writeGitTree(
-        dir,
-        'FETCH_HEAD',
-        blobs.map((blob) => ({
-          path: path + blob.suffix,
-          mode: blob.mode,
-          oid: blob.oid,
-        })),
-      );
+      await git(dir, ['fetch', '--depth=1', '--no-tags', 'origin', target]);
+      const tree = await proposedTree('FETCH_HEAD');
       const commit = await commitGitTree(dir, {
         tree,
         parent: 'FETCH_HEAD',
@@ -133,12 +135,10 @@ async function recoverOrCreate(
         await git(dir, ['push', '--force-with-lease=' + remoteRef + ':', 'origin', commit + ':' + remoteRef]);
       } catch (e) {
         if (!(await git(dir, ['ls-remote', '--refs', 'origin', remoteRef]))) throw e;
-        pr = await findPull(v.repo, branch);
-        await verifyRemote(pr);
+        const pr = await verifyRemote(await findPull(v.repo, branch));
         if (pr) return pr;
       }
     }
-    const base = parseDefaultHead(refs);
     progress?.('正在创建分享 PR');
     try {
       const url = (
@@ -159,14 +159,23 @@ async function recoverOrCreate(
       ).trim();
       const number = Number(/\/pull\/(\d+)\/?$/.exec(url)?.[1]);
       if (Number.isSafeInteger(number) && number > 0)
-        return { number, url, headRefName: branch, isCrossRepository: false };
+        return {
+          number,
+          url,
+          headRefName: branch,
+          isCrossRepository: false,
+          baseRefName: base,
+          state: 'OPEN',
+        };
     } catch (e) {
-      pr = await findPull(v.repo, branch);
+      const pr = await findPull(v.repo, branch);
       if (!pr) throw e;
+      await verifyRemote(pr);
       return pr;
     }
-    pr = await findPull(v.repo, branch);
+    const pr = await findPull(v.repo, branch);
     if (!pr) throw new Error('无法确认分享 PR。再次发布同一草稿可恢复。');
+    await verifyRemote(pr);
     return pr;
   });
 }

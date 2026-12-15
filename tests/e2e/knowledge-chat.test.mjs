@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 test('首页和 Agent 助手共用当前项目对话，支持追问、引用和切页后继续', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture);
@@ -410,4 +410,23 @@ const call=${callAgentTool};
   await button('Agent 助手').click();
   await page.getByText('今天想做什么？').waitFor();
   assert.equal(await answer.count(), 0);
+  await t.test('离线问答在原回复中提示本地副本，恢复同步后新回答不沿用提示', async () => {
+    const offline = fixture.gitdir + '.offline';
+    await rename(fixture.gitdir, offline);
+    try {
+      await question.fill('离线查阅项目规则');
+      await question.press('Enter');
+      await answer
+        .last()
+        .getByText(/本次同步失败，回答参考的是上次同步的本地副本/)
+        .waitFor();
+      await answer.last().getByRole('link').first().waitFor();
+    } finally {
+      await rename(offline, fixture.gitdir);
+    }
+    await question.fill('恢复后查阅项目规则');
+    await question.press('Enter');
+    await answer.nth(1).getByRole('link').first().waitFor();
+    assert.doesNotMatch(await answer.nth(1).innerText(), /本次同步失败/);
+  });
 });

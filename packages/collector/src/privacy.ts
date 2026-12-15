@@ -19,8 +19,9 @@ const privateText = [
   /(?:file:\/\/|\b[A-Za-z]:[\\/]|\\\\[\w.?-]+\\|~[\\/]|\/(?:Users|home|root|mnt|private|tmp)\/)[^\s"'<>|\x60)\]]*/gi,
   /data:(?:image|audio|application)\/[^\s,]+,[A-Za-z0-9+/=\r\n]+/gi,
 ];
-const credentialName =
-  /(?:[\w.-]*[_-])?(?:api[_-]?key|access[_-]?key|access[_-]?token|token|password|passwd|secret|authorization|cookie)/;
+const credentialField =
+  /(?:api[_-]?key|access[_-]?key|(?:access|refresh|id)[_-]?token|client[_-]?secret|token|password|passwd|secret|authorization|cookie)/;
+const credentialName = new RegExp(/(?:[\w.-]*[_-])?/.source + credentialField.source);
 const assignment = credentialName.source + /["']?\s*[:=]\s*/.source;
 const originalAssignment = new RegExp(assignment + /(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}]+)/.source, 'gi');
 // HTTP headers can hold several credentials in a single quoted shell argument.
@@ -34,9 +35,12 @@ const loggedCredentials = [
   ['\\b' + credentialName.source + '=', shellValue.source],
   [assignment, fieldValue.source],
 ].map(([label, value]) => new RegExp('(' + label + ')(' + value + ')', 'gi'));
-const urlText = /(\b(?:https?|ssh):\/\/(?:\[[\da-f:.]+\]|[^\s"'<>|\x60)\[\]])+)/gi;
-const secretKey =
-  /^(?:.*[_-])?(?:api[_-]?key|access[_-]?key|authorization|password|passwd|secret|token|cookie|credential|private[_-]?key|signature|sig)$/i;
+const urlText =
+  /(\b(?:https?|ssh|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/(?:\[[\da-f:.]+\]|[^\s"'<>|\x60)\[\]])+)/gi;
+const secretKey = new RegExp(
+  '^(?:.*[_-])?(?:' + credentialField.source + '|credential|private[_-]?key|signature|sig)$',
+  'i',
+);
 const urlSecretKey = /^(?:key|auth)$/i;
 export const maskedSecret = '[REDACTED_SECRET]';
 const encodedMask = encodeURIComponent(maskedSecret);
@@ -66,7 +70,8 @@ function redactUrlCredentials(value: string, knownKey: string) {
   }
   const escapedAmpersand = safe.includes('&amp;');
   const url = URL.parse(escapedAmpersand ? safe.replaceAll('&amp;', '&') : safe);
-  if (!url) return safe;
+  // Multi-host database URIs can have valid user info but fail WHATWG URL parsing.
+  if (!url) return redactFields(safe.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#\s]*@/i, '$1'), knownKey);
   const query = redactParameters(url.searchParams);
   const fragment = redactParameters(new URLSearchParams(url.hash.slice(1)));
   if (!url.username && !url.password && query === undefined && fragment === undefined) return safe;

@@ -32,8 +32,8 @@ const { current, checkSession, withSettings } = session;
 const workbench = createWorkbenchWindow();
 const tray = assistantTray(() => session.settings, workbench.open);
 const refreshTray = () => tray.refresh().catch((error) => console.warn('菜单栏状态未更新', String(error)));
-async function persist(next: typeof session.settings) {
-  await session.persist(next);
+async function persist(next: typeof session.settings, memberLogin?: string) {
+  await session.persist(next, memberLogin);
   await refreshTray();
 }
 const feed = createActivityFeed(path.dirname(storeFile), session, (activity) => {
@@ -42,7 +42,7 @@ const feed = createActivityFeed(path.dirname(storeFile), session, (activity) => 
     window.webContents.send('superwiki:personal-activity', session.id, activity);
 });
 const shares = new DraftShares(
-  () => session.settings.active,
+  () => session.selection,
   () => {
     const window = workbench.current();
     if (window && !window.webContents.isDestroyed())
@@ -57,7 +57,7 @@ function register() {
       window: workbench.current,
       pageUrl,
       session: () => session.id,
-      selection: () => session.settings.active,
+      selection: () => session.selection,
       checkSession,
       withSettings,
     },
@@ -92,8 +92,8 @@ function register() {
         if (typeof previous !== 'string') throw Error('缺少草稿的原始版本，请重新载入草稿。');
         await personal.saveDraft(current(), file, body, previous);
       },
-      trashDraft: (file, previous) =>
-        personal.trashDraft(current(), file, previous, (target) => shell.trashItem(target)),
+      trashDraft: (file, previous, attachments) =>
+        personal.trashDraft(current(), file, previous, (target) => shell.trashItem(target), attachments),
       draftDiff: async (file) => draftFileDiffs(await personal.localDraftPreview(current(), file)),
       preview: async (file) => {
         const started = session.id;

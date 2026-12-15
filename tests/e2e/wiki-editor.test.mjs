@@ -140,6 +140,55 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   await button('刷新知识').click();
   await page.getByText('查看同步失败原因').waitFor({ state: 'detached' });
 });
+test('工作区并发更新时可复制未保存的文字并退出编辑，保留最新文件', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { page, app } = await fixture.openProfile(fixture.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('知识库').click();
+  await button('编辑知识库').click();
+  const surface = page.locator('.monaco-editor .view-lines');
+  await surface.waitFor();
+  const file = await page.locator('.ide-tab.current button').first().getAttribute('title');
+  const parallel = '# 其他写入者的新版本';
+  await page.evaluate(
+    async ({ file, parallel }) => {
+      const workspace = await window.superwiki.wikiEditor();
+      await window.superwiki.changeWikiFile(workspace.revision, { kind: 'save', path: file, text: parallel });
+    },
+    { file, parallel },
+  );
+  await surface.click({ position: { x: 8, y: 8 } });
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
+  const text = '# 我的未保存版本';
+  await page.keyboard.insertText(text);
+  const recovery = button('复制我的修改并退出编辑');
+  await recovery.waitFor();
+  await button('返回正式知识').click();
+  await page.locator('#notice').filter({ hasText: '工作区已更新' }).waitFor();
+  await app.evaluate(({ clipboard }) => {
+    clipboard.writeText = () => {
+      throw Error('剪贴板暂时不可用');
+    };
+  });
+  await recovery.click();
+  await page.locator('#notice').filter({ hasText: '剪贴板暂时不可用' }).waitFor();
+  await surface.waitFor();
+  await app.evaluate(({ clipboard }) => {
+    clipboard.writeText = (value) => {
+      globalThis.copiedWikiText = value;
+    };
+  });
+  await recovery.click();
+  await button('编辑知识库').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.copiedWikiText), text);
+  const current = await page.evaluate(async (file) => {
+    const { revision } = await window.superwiki.wikiEditor();
+    return window.superwiki.wikiFile(revision, file);
+  }, file);
+  assert.equal(current.text, parallel);
+});
+
 test('从文章直接编辑两份文件，保存、预览差异并创建普通 PR', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture);

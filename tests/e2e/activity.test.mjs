@@ -69,6 +69,9 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     issue(14, '团队其他问题', 'worker', 'another'),
   ];
   host.issues[1].labels.push(label('needs-human'));
+  const ambiguous = issue(15, '含多个项目标签的问题', 'demo', 'demo');
+  ambiguous.labels.push(label('needs-human'), label('project:other'));
+  host.issues.push(ambiguous);
   host.pulls.mine = pull(21, '我的分享收到修改请求', 'demo', ['needs-human'], 'CHANGES_REQUESTED');
   host.pulls.mine.assignees = [{ login: 'demo' }];
   host.pulls.review = pull(22, '团队规则待审', 'worker', ['needs-human'], 'REVIEW_REQUIRED');
@@ -125,6 +128,12 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
       };
     });
     await writeFile(env.GH_STATE, JSON.stringify(host));
+    const questions = await page.evaluate(() => window.superwiki.refreshActivity('bounties'));
+    assert.ok(!questions.items.some((item) => item.number === 15));
+    await assert.rejects(
+      page.evaluate(() => window.superwiki.getBounty(15)),
+      /项目标签不唯一/,
+    );
     await go('我的待办');
     await item('分派给我的验证').waitFor();
     assert.equal(await items.count(), 2);
@@ -222,7 +231,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await receiptDialog.waitFor();
     await receiptDialog.getByRole('heading', { name: '如何验证 #42？' }).waitFor();
     const { issues } = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
-    assert.equal(issues.length, 5);
+    assert.equal(issues.length, host.issues.length + 1);
     const created = issues.at(-1);
     assert.deepEqual(created.labels, [label('bounty'), label('project:storefront')]);
     assert.equal(created.title, '[团队提问] 如何验证 #42？');

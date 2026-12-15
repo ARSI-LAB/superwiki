@@ -45,13 +45,14 @@ export interface ProjectSelection {
   projectId: string;
   repo: string;
   dir: string;
+  memberLogin?: string | null;
 }
 export interface Workspace {
   wikis: string[];
   unavailableProject?: { dir: string; repo: string; projectId: string; title: string };
   parentLabels: Record<string, string>;
   teams: { repo: string; projectId: string; title: string; dirs: string[] }[];
-  project: { dir: string; repo: string; projectId: string } | null;
+  project: ProjectSelection | null;
   team: { repo: string; projectId: string; title: string } | null;
 }
 export interface ToolDiagnostic {
@@ -121,7 +122,12 @@ export interface DesktopApi {
   initialize(repo: string): Promise<{ repo: string }>;
   inspectWikiRepository(repo: string): ReturnType<typeof core.inspectWikiConnection>;
   addWikiProject(repo: string, title: string): ReturnType<typeof core.addWikiProject>;
-  join(projectDir: string, repo: string, projectId: string): ReturnType<typeof core.join>;
+  join(
+    projectDir: string,
+    repo: string,
+    projectId: string,
+    expectedLogin?: string,
+  ): ReturnType<typeof core.join>;
   projectSkillStatus(): ReturnType<typeof core.projectSkillStatus>;
   installProjectSkill(
     replacements?: { name: string; hash: string }[],
@@ -141,7 +147,7 @@ export interface DesktopApi {
   publishAgentEdit(token: string): Promise<{ url: string }>;
   draft(file: string): ReturnType<typeof core.readDraft>;
   save(file: string, body: string, previous: string): Promise<void>;
-  trashDraft(file: string, previous: string): Promise<void>;
+  trashDraft(file: string, previous: string, attachments?: string): Promise<void>;
   draftDiff(file: string): Promise<DraftFileDiff[]>;
   preview(file: string): Promise<PublishedPreview & { token: string; diff: DraftFileDiff[] }>;
   startShare(token: string): Promise<void>;

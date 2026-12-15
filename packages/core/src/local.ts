@@ -36,15 +36,17 @@ export async function renameLocal(from: string, to: string) {
   }
 }
 
+type FileContents = string | Buffer | ((stage: string) => Promise<void>);
 async function stagedWrite<T>(
   file: string,
-  body: string | Buffer,
+  body: FileContents,
   mode: number,
   install: (stage: string) => Promise<T>,
 ) {
   await mkdir(dirname(file), { recursive: true });
   const stage = join(dirname(file), '.' + basename(file) + '.' + randomUUID());
-  await writeFile(stage, body, { flag: 'wx', mode }).catch(async (error) => {
+  const write = typeof body === 'function' ? body(stage) : writeFile(stage, body, { flag: 'wx', mode });
+  await write.catch(async (error) => {
     if (error.code !== 'EEXIST') await rm(stage, { force: true });
     throw error;
   });
@@ -60,7 +62,7 @@ export function atomicWrite(file: string, body: string | Buffer) {
 }
 
 /** Publish the complete contents only if the destination is still absent. */
-export function writeNewFile(file: string, body: string | Buffer, mode = 0o600) {
+export function writeNewFile(file: string, body: FileContents, mode = 0o600) {
   return stagedWrite(file, body, mode, async (stage) => {
     try {
       await link(stage, file);
@@ -172,11 +174,13 @@ export async function readBinding(projectDir: string): Promise<Project | null> {
   }
 }
 
-type BoundSelection = { repo: string; projectId: string; dir: string };
+type BoundSelection = { repo: string; projectId: string; dir: string; memberLogin?: string | null };
 export function matchesSelection(project: Project, expected: BoundSelection) {
   return (
     project.projectDir === expected.dir &&
     project.projectId === expected.projectId &&
+    (expected.memberLogin === undefined ||
+      (!!expected.memberLogin && project.memberLogin === expected.memberLogin.toLowerCase())) &&
     project.repo.toLowerCase() === expected.repo.toLowerCase()
   );
 }

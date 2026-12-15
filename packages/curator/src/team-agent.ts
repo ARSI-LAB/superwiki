@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assetsRoot, codexCommand, command, git } from '@superwiki/core';
-import { agentFailure } from './agent.js';
+import { agentError } from './agent.js';
 
 export interface TeamTask {
   projectId: string;
@@ -107,7 +107,7 @@ async function runTask(skill: string, dir: string, task: TeamTask, schema: strin
     },
   ).catch((error: Error) => {
     const cause = error.cause as ExecFileException | undefined;
-    throw Error('团队 Agent 执行失败，' + agentFailure(cause ?? error, error.message));
+    throw agentError(cause ?? error, error.message, '团队 Agent 执行失败，');
   });
   const result = JSON.parse(await readFile(output, 'utf8'));
   const summary = typeof result?.summary === 'string' ? result.summary.trim() : '';

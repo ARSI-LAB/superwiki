@@ -38,6 +38,12 @@ interface Finding {
   question: string;
   edits: { path: string; body: string }[];
 }
+interface Investigation {
+  version: string;
+  head: string;
+  status: Finding['status'];
+  at: number;
+}
 const text = { type: 'string' };
 async function investigate(input: unknown) {
   return runCodex<Finding>(
@@ -266,17 +272,30 @@ async function reconcileConflict(context: Context, entry: ConflictEntry) {
   const targets = dispute.targets.length
     ? dispute.targets
     : [personalPage(projectId, login, 'decision-' + id + '.md')];
-  const inspectedTree = await git(dir, ['ls-tree', base, '--', projectId, 'format.md']);
+  // A repository-wide tree id changes even when another member publishes an unrelated note.
+  const inspectedTree = await git(dir, [
+    '--literal-pathspecs',
+    'ls-tree',
+    '-z',
+    base,
+    '--',
+    ...targets,
+    'format.md',
+  ]);
   const discussions = trustedTeamCase ? await dreamDiscussions(host) : [];
   const revisionRequests = (pr?.reviews ?? [])
     .filter((r) => r.state === 'CHANGES_REQUESTED')
     .map((r) => ({ commit: r.commit?.oid, at: r.submittedAt, text: redactExperienceText(r.body ?? '') }));
-  const version = experienceDigest(
-    trustedTeamCase
-      ? ['team-decision-v2', dispute, inspectedTree, feedback, discussions, revisionRequests]
-      : ['decision-note-v2', dispute, inspectedTree, feedback, revisionRequests],
-  );
+  const version = experienceDigest([dispute, inspectedTree, feedback, discussions, revisionRequests]);
   const source = issue.html_url;
+  const record = join(context.root, 'decision-investigation-' + issue.number + '.json');
+  const prior = await readJson<Investigation>(record);
+  const remember = (status: Finding['status']) =>
+    storeJson(record, { version, head, status, at: Date.now() });
+  if (prior?.version === version && prior.head === head) {
+    if (prior.status === 'resolved' && head) priorVersion = version;
+    else if (Date.now() - prior.at < 24 * 60 * 60_000) return { id, url: source, status: prior.status };
+  }
   let expectedHead = head;
   if (priorVersion !== version) {
     const f = await investigateConflict(context, {
@@ -309,27 +328,39 @@ async function reconcileConflict(context: Context, entry: ConflictEntry) {
         if (pr?.state === 'OPEN') await github(repo, ['pr', 'close', String(pr.number)]);
         await github(repo, ['issue', 'close', String(issue.number), '--reason', 'completed']);
       }
-      if (status !== 'resolved') await routeDecision(status !== 'defer');
+      if (status !== 'resolved') {
+        await routeDecision(status !== 'defer');
+        await remember(status);
+      }
       await clearReceipt();
       return { id, url: issue.html_url, status: status === 'resolved' ? 'CLOSED' : status };
     }
-    const commit = await prepareDecision(
-      context,
-      { dispute, feedback, trustedTeamCase, targets, source, version },
-      f,
-    );
+    const tree = await prepareDecision(context, { dispute, feedback, trustedTeamCase, targets, source }, f);
     await verifyContext();
-    // Record the expected post-push review before the remote write. A new owner or
-    // review supersedes this handoff, even if the commit itself is unchanged.
-    if (pr) await storeJson(receipt, { review: reviewVersion({ ...pr, headRefOid: commit }) });
-    await git(dir, [
-      'push',
-      '--force-with-lease=' + ref + ':' + head,
-      '--',
-      meta.clone_url,
-      commit + ':' + ref,
-    ]);
-    expectedHead = commit;
+    const samePages =
+      head && !(await git(dir, ['--literal-pathspecs', 'diff', '--name-only', head, tree, '--', ...targets]));
+    if (samePages) {
+      // Keep the reviewed head and its owner when the evidence changed but the proposal did not.
+      await remember('resolved');
+    } else {
+      const commit = await commitGitTree(dir, {
+        tree,
+        parent: base,
+        title: 'SuperWiki conflict ' + id + ' ' + version + ' resolved',
+        login: await host.login(),
+      });
+      // Record the expected post-push review before the remote write. A new owner or
+      // review supersedes this handoff, even if the commit itself is unchanged.
+      if (pr) await storeJson(receipt, { review: reviewVersion({ ...pr, headRefOid: commit }) });
+      await git(dir, [
+        'push',
+        '--force-with-lease=' + ref + ':' + head,
+        '--',
+        meta.clone_url,
+        commit + ':' + ref,
+      ]);
+      expectedHead = commit;
+    }
   }
   await verifyContext(true, pr && { ...pr, headRefOid: expectedHead });
   if (!pr && (await git(dir, ['ls-remote', '--refs', meta.clone_url, ref])).split('\t')[0] !== expectedHead)
@@ -342,12 +373,18 @@ async function reconcileConflict(context: Context, entry: ConflictEntry) {
   return { id, url, status: 'resolved' };
 }
 
-export async function reviewExperienceConflicts(repo: string, opts: Options, decide = investigate) {
+export async function reviewExperienceConflicts(
+  repo: string,
+  opts: Options & { signal?: AbortSignal },
+  decide = investigate,
+) {
   const { projectId } = opts;
   const paths = await ensureState(repo, opts);
   return locked(join(paths.root, 'conflicts.lock'), async () => {
+    if (opts.signal?.aborted) return [];
     const host = makeHost(repo, projectId);
     const entries = await host.openConflicts();
+    if (opts.signal?.aborted) return [];
     const results: { id: string; url: string; status: string; error?: string }[] = [];
     if (entries.length) {
       const meta = await host.meta();
@@ -355,6 +392,8 @@ export async function reviewExperienceConflicts(repo: string, opts: Options, dec
       const base = await checkout(dir, meta, projectId);
       const context = { repo, projectId, root: paths.root, dir, base, meta, host, decide };
       for (const entry of entries) {
+        // Keep the previous snapshot when the scan only covered part of the queue.
+        if (opts.signal?.aborted) return results;
         try {
           const result = await reconcileConflict(context, entry);
           if (result) results.push(result);
@@ -439,25 +478,23 @@ async function investigateConflict(
 }
 
 async function prepareDecision(
-  { dir, base, projectId, repo, host }: Context,
+  { dir, base, projectId, repo }: Context,
   {
     dispute,
     feedback,
     trustedTeamCase,
     targets,
     source,
-    version,
   }: {
     dispute: ExperienceConflict;
     feedback: Opinion[];
     trustedTeamCase: boolean;
     targets: string[];
     source: string;
-    version: string;
   },
   f: Finding,
 ) {
-  const { id, login } = dispute;
+  const { login } = dispute;
   const edits: TreeEdit[] = [];
   for (const edit of f.edits) {
     if (
@@ -494,12 +531,7 @@ async function prepareDecision(
     );
     tree = official;
   } else tree = await writeGitTree(dir, base, edits);
-  return commitGitTree(dir, {
-    tree,
-    parent: base,
-    title: 'SuperWiki conflict ' + id + ' ' + version + ' resolved',
-    login: await host.login(),
-  });
+  return tree;
 }
 
 async function publishDecision(

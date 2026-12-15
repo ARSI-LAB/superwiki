@@ -308,7 +308,9 @@ export async function collect(v) {
   if (chosen.length > 3)
     throw new Error('At most three replay PRs may be pinned.');
   const excluded = new Set(v.wikiPrs ?? []);
+  // Reuse one listing when the training window is contained in the replay window.
   const preferred = await candidates(github, chosen, lower, before);
+  let history = chosen.length ? undefined : preferred;
   const cases = [],
     held = [],
     merges = new Set();
@@ -381,23 +383,22 @@ export async function collect(v) {
   };
   for (const pr of preferred) await prepare(pr, chosen.includes(pr.number));
   if (cases.length < 3 && chosen.length) {
-    for (const pr of await candidates(github, [], lower, before))
+    history = await candidates(github, [], lower, before);
+    for (const pr of history)
       await prepare(pr, false);
   }
   if (cases.length !== 3)
     throw new Error(
-      'Three distinct eligible merged PRs with actionable inline review comments are required; found ' +
+      '检视评测需要 3 个有可执行行内审阅和修复证据的不同合并 PR，当前找到 ' +
         cases.length +
-        '.',
+        ' 个。请核对采集时间窗口、团队 Wiki 已引用的 PR 和既有评测样本。',
     );
   const learn = [],
     shards = [];
-  for (const pr of await candidates(
-    train,
-    trainPins,
-    v.since ?? lower,
-    cutoff,
-  )) {
+  const sameWindow = train === github && !trainPins.length &&
+    Date.parse(v.since ?? lower) >= Date.parse(lower) && Date.parse(cutoff) <= Date.parse(before);
+  const trainingPrs = sameWindow && history ? history : await candidates(train, trainPins, v.since ?? lower, cutoff);
+  for (const pr of trainingPrs) {
     if (!pr.merged_at || !isDateInRange(pr.merged_at, v.since ?? lower, cutoff))
       continue;
     const training = {

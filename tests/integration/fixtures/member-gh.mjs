@@ -140,18 +140,24 @@ switch (command) {
   case 'pr list':
     emit(
       matching(Object.values(state.pulls)).filter(
-        (p) => !args.includes('--head') || p.headRefName === value('--head'),
+        (p) =>
+          (!args.includes('--head') || p.headRefName === value('--head')) &&
+          (!args.includes('--base') || p.baseRefName === value('--base')),
       ),
     );
     break;
   case 'pr view': {
+    if (state.failPrView) {
+      console.error('测试中断：无法获取 PR 详情');
+      process.exit(1);
+    }
     const pr = Object.values(state.pulls).find(
       (row) => row.number === Number(args[2]) || row.url === args[2],
     );
     if (!pr) process.exit(1);
     if (!pr.headRefOid && value('--json')?.includes('headRefOid') && pr.state === 'OPEN') {
       pr.headRefOid = execFileSync('git', ['rev-parse', 'refs/heads/' + pr.headRefName], {
-        cwd: process.env.GH_BARE,
+        cwd: pr.isCrossRepository ? state.forkDir : process.env.GH_BARE,
         encoding: 'utf8',
       }).trim();
     }
@@ -160,6 +166,10 @@ switch (command) {
   }
   case 'api --paginate': {
     if (/\/issues\?per_page=100&state=(all|open)(?:&creator=[^&]+)?$/.test(args[3] ?? '')) {
+      if (state.omitAssignments && args[3].includes('state=open')) {
+        emit([[]]);
+        break;
+      }
       emit([
         (state.issues ?? []).filter(
           (i) =>
@@ -302,15 +312,21 @@ switch (command) {
       console.error('测试中断：PR 暂时无法创建');
       process.exit(1);
     }
-    const head = value('--head');
+    const source = value('--head');
+    const head = source.split(':').at(-1);
+    const fork = source !== head;
+    const [owner, name] = (fork ? state.fork : process.env.SUPERWIKI_TEST_REPO).split('/');
     if (state.pulls[head]) process.exit(1);
     const number = Object.keys(state.pulls).length + 1;
     const url = 'https://github.com/' + process.env.SUPERWIKI_TEST_REPO + '/pull/' + number;
     state.pulls[head] = {
       number,
       url,
+      baseRefName: value('--base'),
       headRefName: head,
-      isCrossRepository: false,
+      headRepositoryOwner: { login: owner },
+      headRepository: { name },
+      isCrossRepository: fork,
       title: value('--title'),
       body: value('--body'),
       updatedAt: new Date().toISOString(),
@@ -327,11 +343,24 @@ switch (command) {
         cwd: process.env.GH_BARE,
         encoding: 'utf8',
       }).trim();
+    if (state.loseCreateResponse) {
+      delete state.loseCreateResponse;
+      writeFileSync(store, JSON.stringify(state));
+      process.exit(1);
+    }
     writeFileSync(store, JSON.stringify(state));
     emit(url);
     break;
   }
   default: {
+    if (
+      state.fork &&
+      args[0] === 'api' &&
+      [state.fork, process.env.SUPERWIKI_TEST_REPO].some((slug) => args[1] === 'repos/' + slug)
+    ) {
+      emit({ full_name: args[1].slice(6), source: { full_name: process.env.SUPERWIKI_TEST_REPO } });
+      break;
+    }
     const commits = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/commits\?per_page=1$/.exec(args[1]);
     if (args[0] === 'api' && commits && value('--jq') === '.[0].sha') {
       emit(Object.values(state.pulls).find((pr) => pr.number === Number(commits[1])).firstCommit);

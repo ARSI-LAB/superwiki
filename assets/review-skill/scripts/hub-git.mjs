@@ -15,6 +15,7 @@ import { reviewBaseline, skillPath } from './review-baseline.mjs';
 export { skillPath } from './review-baseline.mjs';
 
 export const updateBranch = 'arsi/update-pr-review-skill';
+const updateTitle = '[docs] Update the team PR review skill';
 
 export function command(program, args, opts = {}) {
   return execFileSync(program, args, {
@@ -46,6 +47,8 @@ export function github(repo, headRepository = repo) {
       );
       if (matches.length > 1) throw Error('Ambiguous automation PR');
       const pr = matches[0];
+      if (pr && pr.title !== updateTitle)
+        throw Error('同名分支有其他用途的 PR，请先核对后再发布检视 Skill。');
       return (
         pr && {
           number: pr.number,
@@ -66,14 +69,14 @@ export function github(repo, headRepository = repo) {
           '&per_page=100',
       ).some(
         (p) =>
-          p.head.sha === sha &&
+          p.title === updateTitle && p.head.ref === updateBranch && p.head.sha === sha &&
           p.head.repo?.full_name.toLowerCase() === headRepository.toLowerCase(),
       );
     },
     writePr: (prior, base, body) => {
       const endpoint =
         'repos/' + repo + '/pulls' + (prior ? '/' + prior.number : '');
-      const payload = { title: '[docs] Update the team PR review skill', body };
+      const payload = { title: updateTitle, body };
       if (!prior) Object.assign(payload, { head: fork ? qualifiedHead : updateBranch, base });
       command(
         process.env.GH_PATH || 'gh',
@@ -145,6 +148,12 @@ export async function sourceState(stateDir, repo, headRepository = repo) {
   };
 }
 
+// A lease only proves that the branch has not moved. It cannot prove that we own it.
+export function checkUpdateBranch(source) {
+  if (source.oldBranch && !source.pr && !source.api.alreadyClosed(source.oldBranch, source.base))
+    throw Error('已有同名分支，且找不到对应的检视更新 PR。请先确认该分支的用途。');
+}
+
 export async function materializeIncumbent(git, files, dest) {
   await mkdir(dest, { recursive: true });
   for (const file of files) {
@@ -163,7 +172,8 @@ export async function publishSkill(source, files, id, body, stateDir, plan) {
     throw Error(
       'Publication requires a measurement with the current review Skill protocol.',
     );
-  const { parent, oldBranch, prNumber: originalPr, trustedSha } = plan;
+  const { oldBranch, prNumber: originalPr, trustedSha } = plan;
+  if (!originalPr && oldBranch && source.oldBranch === oldBranch) checkUpdateBranch(source);
   if ((plan.headRepository ?? plan.target) !== source.headRepository || plan.target !== repo)
     throw Error('Candidate belongs to a different publication repository');
   if (plan.base !== base)
@@ -173,7 +183,7 @@ export async function publishSkill(source, files, id, body, stateDir, plan) {
     new Set(files.map((f) => skillPath(f.path))).size !== files.length
   )
     throw Error('Invalid promoted skill tree');
-  const baseline = reviewBaseline(git, trustedSha, parent);
+  const baseline = reviewBaseline(git, trustedSha, plan.parent);
   const index = Buffer.from(
     files.find((file) => file.path === 'SKILL.md').base64,
     'base64',
@@ -214,6 +224,21 @@ export async function publishSkill(source, files, id, body, stateDir, plan) {
     )
       throw Error('Trusted review inputs changed during evaluation');
   }
+  const ref = 'refs/heads/' + updateBranch;
+  const current = source.get(updateBranch);
+  const recovered = current !== oldBranch;
+  // Reuse the actual parent after an interrupted push. A new candidate starts
+  // from the latest verified default branch, or extends its existing PR.
+  let parent = originalPr ? plan.parent : liveBase;
+  if (recovered) {
+    if (!current) throw Error('Automation branch removed during evaluation');
+    git(['fetch', '--no-tags', remote, ref]);
+    if (!originalPr) {
+      parent = git(['rev-parse', 'FETCH_HEAD^']).trim();
+      git(['merge-base', '--is-ancestor', trustedSha, parent]);
+      git(['merge-base', '--is-ancestor', parent, liveBase]);
+    }
+  }
   const dir = await mkdtemp(join(stateDir, 'publish-'));
   try {
     const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') };
@@ -246,14 +271,8 @@ export async function publishSkill(source, files, id, body, stateDir, plan) {
     if (tree === git(['rev-parse', parent + '^{tree}']).trim())
       throw Error('Selected skill has the same tree as the incumbent');
     const title = '[docs] Update team review skill from ' + id;
-    const ref = 'refs/heads/' + updateBranch;
-    // A completed push can precede a lost response or an interrupted PR creation.
-    const current = source.get(updateBranch);
     const open = api.open();
-    const recovered = current !== oldBranch;
     if (recovered) {
-      if (!current) throw Error('Automation branch removed during evaluation');
-      git(['fetch', '--no-tags', remote, ref]);
       const identity = git([
         'show',
         '-s',
@@ -276,7 +295,7 @@ export async function publishSkill(source, files, id, body, stateDir, plan) {
         ((!originalPr && !recovered) ||
           open.headRefOid !== current ||
           (open.baseRefName && open.baseRefName !== base))) ||
-      (!open && source.get(base) !== parent)
+      source.get(base) !== liveBase
     )
       throw Error('Incumbent or automation PR changed during evaluation');
     if (recovered && !open && api.alreadyClosed?.(current, base))

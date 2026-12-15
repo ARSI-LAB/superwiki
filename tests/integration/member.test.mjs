@@ -225,6 +225,7 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
         await setRole(role);
         await assert.rejects(join(repo), /连接知识库需要 GitHub 仓库的 Write 权限/);
         await assert.rejects(access(config), { code: 'ENOENT' });
+        assert.equal(await git(client, 'status', '--porcelain'), '');
       }
       await setRole('WRITE');
       assert.equal((await join(repo)).memberLogin, 'demo');
@@ -548,21 +549,34 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     const { wikiEditor, wikiFile, changeWikiFile, publishWikiEdit } =
       await import('../../packages/core/dist/index.js');
     const original = await wikiEditor(a);
+    const file = 'storefront/PROJECT.md';
     for (const change of [
       { kind: 'save', path: 'storefront/CON.md', text: 'reserved' },
-      { kind: 'move', path: 'storefront/PROJECT.md', destination: 'storefront/aux.md' },
+      { kind: 'move', path: file, destination: 'storefront/aux.md' },
       { kind: 'save', path: 'storefront/RULE/guide.md', text: 'collision' },
     ]) {
       await assert.rejects(changeWikiFile(a, original.revision, change), /无效路径|规范化冲突/);
     }
     assert.equal((await wikiEditor(a)).revision, original.revision);
-    const home = await wikiFile(a, original.revision, 'storefront/PROJECT.md');
-    let state = await changeWikiFile(a, original.revision, { kind: 'remove', path: 'storefront/PROJECT.md' });
+    const home = await wikiFile(a, original.revision, file);
+    for (const change of [
+      { kind: 'rename', path: file, destination: 'storefront/moved.md' },
+      { path: file },
+      { kind: 'save', path: file },
+      { kind: 'save', path: file, text: null },
+      { kind: 'move', path: file },
+      { kind: 'remove' },
+    ]) {
+      await assert.rejects(changeWikiFile(a, original.revision, change), /无效的 Wiki 编辑操作|仓库相对路径/);
+    }
+    assert.equal((await wikiEditor(a)).revision, original.revision);
+    assert.deepEqual(await wikiFile(a, original.revision, file), home);
+    let state = await changeWikiFile(a, original.revision, { kind: 'remove', path: file });
     await assert.rejects(publishWikiEdit(a, state.revision, '调整索引', repo), /找不到项目.*PROJECT.md/);
     assert.equal((await wikiEditor(a)).revision, state.revision);
     state = await changeWikiFile(a, state.revision, {
       kind: 'save',
-      path: 'storefront/PROJECT.md',
+      path: file,
       text: home.text,
     });
     assert.equal(state.revision, original.revision);
@@ -793,10 +807,13 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     );
     assert.equal(preview.files.find((f) => f.path === 'SKILL.md').text, entry);
     assert.equal(preview.files.find((f) => f.path === 'assets/sample.bin').text, undefined);
-    const { listDrafts, saveDraft } = await import('../../packages/core/dist/index.js');
+    const { listDrafts, saveDraft, readDraft, trashDraft } =
+      await import('../../packages/core/dist/index.js');
     assert.ok((await listDrafts(a)).some((d) => d.file === skill));
     await saveDraft(a, skill, entry);
+    const opened = await readDraft(a, skill);
     await writeFile(path.join(skill, 'assets/sample.bin'), Buffer.from([1]));
+    await assert.rejects(trashDraft(a, skill, entry, assert.fail, opened.attachmentHash), /附件已变化/);
     await assert.rejects(publish(preview), /重新预览/);
     await assert.rejects(call(a, 'draft', 'publish', skill), /重新预览/);
     await writeFile(path.join(skill, 'assets/sample.bin'), attachment);
@@ -865,11 +882,25 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.equal(await git(bare, 'rev-parse', branch), originalHead);
   });
   await t.test('个人首页确认发布后单独进入 PR；新检出沿用正式资料且不复制分享', async () => {
+    const profile = path.join(aJoin.memberDir, 'index.md');
+    const original = await readFile(profile);
+    for (const invalid of [Buffer.from([0xff, 0xfe, 0x41]), Buffer.from('# Demo\0')]) {
+      await writeFile(profile, invalid);
+      await assert.rejects(call(a, 'member', 'share-profile'), /UTF-8/);
+      assert.deepEqual(await readFile(profile), invalid);
+    }
+    await writeFile(profile, original);
     await writeFile(
       path.join(aJoin.memberDir, '../../member-drafts/demo', 'private-note.md'),
       '等待确认的经验',
     );
+    const closed = await call(a, 'member', 'share-profile');
+    const closedState = JSON.parse(await readFile(env.GH_STATE, 'utf8'));
+    closedState.pulls[closed.branch].state = 'CLOSED';
+    await writeFile(env.GH_STATE, JSON.stringify(closedState));
     const pr = await call(a, 'member', 'share-profile');
+    assert.notEqual(pr.branch, closed.branch);
+    assert.notEqual(pr.url, closed.url);
     const expected = ['storefront/members/demo/index.md'];
     assert.deepEqual((await git(bare, 'diff', '--name-only', pr.base, pr.branch)).split('\n'), expected);
     assert.equal(
@@ -910,6 +941,13 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
       'Local test of member profiles',
     );
     await git(maint, 'push', '-q', 'origin', 'main');
+    // Rejoining refreshes an untouched seed and preserves any local edit.
+    const existing = path.join(bJoin.memberDir, 'index.md');
+    await call(b, 'project', 'join', repo, '--project-id', 'storefront');
+    assert.equal(await readFile(existing, 'utf8'), await readFile(homepage, 'utf8'));
+    await writeFile(existing, '# 未分享的手改');
+    await call(b, 'project', 'join', repo, '--project-id', 'storefront');
+    assert.equal(await readFile(existing, 'utf8'), '# 未分享的手改');
     const fresh = path.join(work, 'member-fresh');
     await git(work, 'init', '-q', fresh);
     const joined = await call(fresh, 'project', 'join', repo, '--project-id', 'storefront');
@@ -1137,6 +1175,24 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     assert.match(changed, /^storefront\/members\/demo\/[^/]+\.md$/);
     assert.match(await git(bare, 'show', second.branch + ':' + changed), /回读/);
   });
+  await t.test('普通草稿不会推送无法同步的保留路径或大小写冲突', async () => {
+    const branches = () => git(bare, 'branch', '--list', 'submissions/*');
+    const before = await branches();
+    await assert.rejects(call(a, 'draft', 'preview', 'con'), /草稿名无法在 Wiki 中保存/);
+    const file = path.join(aJoin.draftDir, 'Environment.md');
+    await writeFile(file, '# 不同大小写');
+    await call(a, 'draft', 'preview', file);
+    await assert.rejects(call(a, 'draft', 'publish', file), /大小写或 Unicode 规范化冲突/);
+    assert.equal(await readFile(file, 'utf8'), '# 不同大小写');
+    assert.equal(await branches(), before);
+  });
+  await t.test('普通草稿名与对象原型属性同名时仍能按标识预览和分享', async () => {
+    await writeFile(path.join(aJoin.draftDir, 'constructor.md'), '# 构造函数\n检查初始化顺序。');
+    const preview = await call(a, 'draft', 'preview', 'constructor');
+    assert.equal(preview.pr.path, 'storefront/members/demo/constructor.md');
+    const receipt = await call(a, 'draft', 'publish', 'constructor');
+    assert.equal(await git(bare, 'show', receipt.branch + ':' + preview.pr.path), preview.body);
+  });
   await rm(path.join(maint, 'storefront/PROJECT.md'));
   await git(
     maint,
@@ -1149,19 +1205,225 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     '测试缺少知识首页的提交',
   );
   await git(maint, 'push', '-q', 'origin', 'main');
+  const beforeInvalid = (await call(b, 'project', 'status')).snapshot;
   await assert.rejects(call(b, 'wiki', 'sync'), /找不到项目.*PROJECT.md/);
-  assert.equal(
-    JSON.parse(
-      await readFile(
-        path.join(b, '.superwiki/projects/example/team-wiki/storefront/state/current.json'),
-        'utf8',
-      ),
-    ).commit,
-    second.commit,
-  );
+  const retained = (await call(b, 'project', 'status')).snapshot;
+  assert.equal(retained.commit, beforeInvalid.commit);
+  assert.equal(retained.stale, true);
+  assert.match(retained.syncError, /PROJECT.md/);
   await rename(bare, bare + '.offline');
   const fresh = path.join(work, 'new-member');
   await git(work, 'init', '--quiet', fresh);
   await assert.rejects(call(fresh, 'project', 'join', repo, '--project-id', 'storefront'));
   await assert.rejects(readFile(path.join(fresh, '.superwiki/config.json')), { code: 'ENOENT' });
+});
+
+test('Wiki 编辑器只在核对 PR 来源、状态和实际文件后清空本地改动', async (t) => {
+  const { git, sync, commitGitTree, wikiEditor, changeWikiFile, wikiFile, publishWikiEdit } =
+    await import('../../packages/core/dist/index.js');
+  const work = await realpath(await mkdtemp(path.join(tmpdir(), 'superwiki-wiki-receipt-')));
+  t.after(() => rm(work, { recursive: true, force: true, maxRetries: 5 }));
+  const project = path.join(work, 'project');
+  const bin = path.join(work, 'bin');
+  const bare = path.join(work, 'wiki.git');
+  const forkDir = path.join(work, 'fork.git');
+  const repo = 'team/wiki';
+  const fork = 'demo/fork';
+  const env = {
+    PATH: bin + path.delimiter + process.env.PATH,
+    GIT_CONFIG_GLOBAL: path.join(work, 'gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_ALLOW_PROTOCOL: 'file',
+    GH_STATE: path.join(work, 'host.json'),
+    GH_BARE: bare,
+    SUPERWIKI_TEST_REPO: repo,
+  };
+  const previous = Object.keys(env).map((key) => [key, process.env[key]]);
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, prior] of previous) {
+      if (prior === undefined) delete process.env[key];
+      else process.env[key] = prior;
+    }
+  });
+  await mkdir(bin);
+  await installGh(bin, new URL('./fixtures/member-gh.mjs', import.meta.url));
+  const save = (host) => writeFile(env.GH_STATE, JSON.stringify(host));
+  const load = async () => JSON.parse(await readFile(env.GH_STATE, 'utf8'));
+  await save({ pulls: {}, labels: [], fork, forkDir, failPrView: true });
+  for (const [slug, remote] of [
+    [repo, bare],
+    [fork, forkDir],
+  ]) {
+    await git(work, ['init', '-q', '--bare', '-b', 'main', remote]);
+    await git(work, [
+      'config',
+      '--file',
+      env.GIT_CONFIG_GLOBAL,
+      'url.' + remote + '.insteadOf',
+      'https://github.com/' + slug + '.git',
+    ]);
+  }
+  await git(work, ['init', '-q', '-b', 'main', project]);
+  await mkdir(path.join(project, 'shop'));
+  await writeFile(path.join(project, 'format.md'), '# 格式');
+  await writeFile(path.join(project, 'shop/PROJECT.md'), '# 商城');
+  await git(project, ['add', 'format.md', 'shop']);
+  await git(project, [
+    '-c',
+    'user.name=Demo',
+    '-c',
+    'user.email=demo@example.invalid',
+    'commit',
+    '-qm',
+    '初始版本',
+  ]);
+  await git(project, ['push', bare, 'main']);
+  await mkdir(path.join(project, '.superwiki'));
+  await writeFile(
+    path.join(project, '.superwiki/config.json'),
+    JSON.stringify({ repo, projectId: 'shop', memberLogin: 'demo' }),
+  );
+  const base = (await sync(project)).commit;
+  const file = 'shop/unpublished.md';
+  const edit = async (text) =>
+    changeWikiFile(project, (await wikiEditor(project)).revision, { kind: 'save', path: file, text });
+  const publish = (state, target = repo) => publishWikiEdit(project, state.revision, '发布首页', target);
+  const draft = await edit('# 尚未发布');
+  const preserved = async () => {
+    assert.equal((await wikiEditor(project)).revision, draft.revision);
+    assert.equal((await wikiFile(project, draft.revision, file)).text, '# 尚未发布');
+  };
+  const firstAccount = await load();
+  await save({ ...firstAccount, login: 'wrong-account' });
+  await assert.rejects(publish(draft), /账号与项目成员/);
+  await preserved();
+  await save(firstAccount);
+  await assert.rejects(publish(draft), /无法获取 PR 详情/);
+  await preserved();
+  const host = await load();
+  host.failPrView = false;
+  const [branch, pr] = Object.entries(host.pulls)[0];
+  const ref = 'refs/heads/' + branch;
+  const oid = await git(bare, ['rev-parse', ref]);
+  for (const [patch, reason] of [
+    [{ state: 'CLOSED' }, /已关闭且未合并/],
+    [{ baseRefName: 'other' }, /无法核对/],
+    [{ headRepositoryOwner: { login: 'other' } }, /无法核对/],
+    [{ url: 'https://github.com/other/wiki/pull/1' }, /未能确认 PR 地址/],
+    [{ headRefOid: base }, /来源分支已变化/],
+  ]) {
+    await save({ ...host, pulls: { [branch]: { ...pr, ...patch } } });
+    await assert.rejects(publish(draft), reason);
+    await preserved();
+  }
+  await save(host);
+  const replacement = await commitGitTree(bare, {
+    tree: await git(bare, ['rev-parse', base + '^{tree}']),
+    parent: base,
+    title: '另一个编辑者移除了新稿',
+    login: 'other',
+  });
+  await git(bare, ['update-ref', ref, replacement, oid]);
+  await assert.rejects(publish(draft), /文件差异与预览不一致/);
+  await preserved();
+  await git(bare, ['update-ref', ref, oid, replacement]);
+  const confirmed = await publish(draft);
+  assert.equal(confirmed.url, pr.url);
+  assert.equal((await wikiEditor(project)).changes, 0);
+  assert.equal((await publish(draft)).url, pr.url);
+  const forkDraft = await edit('# Fork 改动');
+  await assert.rejects(publish(draft, fork), /无法核对/);
+  await save({ ...host, pulls: { [branch]: { ...pr, state: 'CLOSED' } } });
+  await assert.rejects(publish(draft), /已关闭且未合并/);
+  assert.equal((await wikiEditor(project)).revision, forkDraft.revision);
+  await save({ ...host, loseCreateResponse: true });
+  const fromFork = await publish(forkDraft, fork);
+  assert.equal(await git(forkDir, ['show', fromFork.branch + ':' + file]), '# Fork 改动');
+  assert.equal((await publish(forkDraft, fork)).url, fromFork.url);
+  await assert.rejects(publish(forkDraft), /无法核对/);
+
+  await save({ ...(await load()), failPrView: true });
+  const mergedDraft = await edit('# 已合并的版本');
+  await assert.rejects(publish(mergedDraft), /无法获取 PR 详情/);
+  const mergedHost = await load();
+  const merged = Object.values(mergedHost.pulls).at(-1);
+  merged.headRefOid = await git(bare, ['rev-parse', merged.headRefName]);
+  merged.state = 'MERGED';
+  await git(bare, ['update-ref', 'refs/heads/main', merged.headRefOid, base]);
+  await git(bare, ['update-ref', '-d', 'refs/heads/' + merged.headRefName, merged.headRefOid]);
+  await save({ ...mergedHost, failPrView: false });
+  assert.equal((await publish(mergedDraft)).url, merged.url);
+  assert.equal((await wikiEditor(project)).changes, 0);
+  assert.equal(Object.keys((await load()).pulls).length, 3);
+
+  await t.test('中断分享保护分支和原稿，只续办完整匹配且目标未变的投稿', async () => {
+    const { saveDraft, preview, publish, trashDraft, writeGitTree } =
+      await import('../../packages/core/dist/index.js');
+    const entry = await saveDraft(project, 'fixture-note', '# 稿件');
+    const v = await preview(project, entry.file);
+    await save({ ...(await load()), failNextCreate: true });
+    await assert.rejects(publish(v), /PR 暂时无法创建/);
+    await assert.rejects(trashDraft(project, entry.file, entry.body, assert.fail), /已有远端投稿/);
+    const branch = 'submissions/demo/shop/fixture-note';
+    const ref = 'refs/heads/' + branch;
+    const original = await git(bare, ['rev-parse', branch]);
+    const commit = async (parent, path, body) =>
+      commitGitTree(bare, {
+        parent,
+        tree: await writeGitTree(bare, parent, [{ path, body, mode: '100644' }]),
+        title: 'fixture',
+        login: 'demo',
+      });
+    const extra = await commit('main', 'other/unexpected.md', 'other');
+    const head = await commit(extra, v.pr.path, entry.body);
+    await git(bare, ['update-ref', ref, head, original]);
+    await assert.rejects(publish(v), /未预览的提交/);
+    assert.equal(await git(bare, ['rev-parse', branch]), head);
+    await git(bare, ['update-ref', ref, original, head]);
+    const main = await git(bare, ['rev-parse', 'main']);
+    await git(bare, ['update-ref', 'refs/heads/main', await commit(main, 'other/note.md', 'advance'), main]);
+    await save({ ...(await load()), loseCreateResponse: true });
+    const recovered = await publish(v);
+    assert.equal(recovered.branch, branch);
+    assert.equal(await git(bare, ['rev-parse', branch]), original);
+    const host = await load();
+    host.pulls[branch].baseRefName = 'release';
+    await save(host);
+    await rm(path.join(project, '.superwiki/projects/team/wiki/shop/state/submissions/fixture-note.json'));
+    await assert.rejects(publish(v), /目标不是默认分支/);
+    assert.equal(await readFile(entry.file, 'utf8'), entry.body);
+  });
+
+  await t.test('跨项目提交复用同一份已校验缓存，附件按原字节保存，非法文本不作为知识返回', async () => {
+    const { listKnowledge, writeGitTree } = await import('../../packages/core/dist/index.js');
+    async function push(edits) {
+      const parent = await git(bare, ['rev-parse', 'main']);
+      const tree = await writeGitTree(bare, parent, edits);
+      const head = await commitGitTree(bare, { parent, tree, title: '更新测试知识', login: 'demo' });
+      await git(bare, ['update-ref', 'refs/heads/main', head, parent]);
+      return head;
+    }
+    const data = Buffer.alloc(4 * 1024 * 1024 + 1, 123);
+    await push([
+      { path: 'shop/data.bin', mode: '100644', body: data },
+      { path: 'shop/invalid.md', mode: '100644', body: Buffer.from([0xff, 0x41]) },
+    ]);
+    const first = await sync(project);
+    assert.deepEqual(await readFile(path.join(first.root, 'data.bin')), data);
+    const next = await push([{ path: 'other/new.md', mode: '100644', body: '# Other' }]);
+    const { snapshot, entries, omitted } = await listKnowledge(project, '', true);
+    assert.equal(snapshot.commit, next);
+    assert.equal(snapshot.root, first.root);
+    assert.equal(
+      entries.some((entry) => entry.path === 'invalid.md'),
+      false,
+    );
+    assert.deepEqual(omitted, ['invalid.md']);
+    await writeFile(path.join(first.root, 'data.bin'), '损坏');
+    const repaired = await listKnowledge(project);
+    assert.deepEqual(await readFile(path.join(repaired.snapshot.root, 'data.bin')), data);
+    assert.equal(repaired.snapshot.commit, next);
+    assert.equal((await listKnowledge(project)).snapshot.root, repaired.snapshot.root);
+  });
 });

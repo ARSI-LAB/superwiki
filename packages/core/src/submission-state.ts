@@ -1,3 +1,4 @@
+import { git, github, repoURL } from './adapters.js';
 import { readdir } from 'node:fs/promises';
 import { local, readJson, type Project } from './local.js';
 
@@ -45,4 +46,40 @@ export async function readSubmissions(p: Project): Promise<Submission[]> {
     if (record?.repo === p.repo) records.push(record);
   }
   return records;
+}
+
+export interface Pull {
+  baseRefName: string;
+  state: string;
+  number: number;
+  url: string;
+  isCrossRepository: boolean;
+  headRefName: string;
+}
+export async function findPull(repo: string, branch: string): Promise<Pull | undefined> {
+  const rows: Pull[] = JSON.parse(
+    await github(repo, [
+      'pr',
+      'list',
+      '--head',
+      branch,
+      '--state',
+      'all',
+      '--json',
+      'number,url,isCrossRepository,headRefName,baseRefName,state',
+    ]),
+  );
+  return rows.find((p) => !p.isCrossRepository && p.headRefName === branch);
+}
+
+// A failed publish may have left a branch even when no PR was created.
+export async function checkPendingSubmission(project: Project, draft: { id: string; draftLogin?: string }) {
+  const pending = await readJson<{ repo: string; branch: string }>(
+    await submissionStateFile(project, draft, 'intent'),
+  );
+  if (pending?.repo !== project.repo) return;
+  const ref = 'refs/heads/' + pending.branch;
+  const remote = await git(project.projectDir, ['ls-remote', '--refs', repoURL(project.repo) + '.git', ref]);
+  if (remote || (await findPull(project.repo, pending.branch)))
+    throw Error('已有远端投稿或分支，请先核对并续办分享，再处理本地草稿。');
 }
