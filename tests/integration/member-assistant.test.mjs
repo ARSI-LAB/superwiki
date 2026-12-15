@@ -112,7 +112,9 @@ test('分钟间隔从开启时间起算，跳过休眠期间错过的重复触�
   assert.equal(reviewSlot(interval, afterSleep), new Date(now.getTime() + 28 * 60_000).toISOString());
 });
 
-test('后台助手整理、分享预览、定时和手动检查、版本检查及确认回复', { timeout: 150_000 }, async (t) => {
+// 这条流程会反复启动 CLI 和 Git 子进程。Windows 上预留启动时间，单步仍由 until 限时。
+const flowTimeout = process.platform === 'win32' ? 300_000 : 150_000;
+test('后台助手整理、分享预览、定时和手动检查、版本检查及确认回复', { timeout: flowTimeout }, async (t) => {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'superwiki-assistant-')));
   const project = path.join(temp, 'project');
   const bin = path.join(temp, 'bin');
