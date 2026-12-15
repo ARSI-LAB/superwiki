@@ -1,8 +1,16 @@
-import { Assistant, AssistantLoadError } from './Assistant';
+import { Assistant } from './Assistant';
 import { activityLoader, curatorLoader, settingsLoader, draftsLoader } from './loaders';
 import { createRoot } from 'react-dom/client';
-import { createMemoryRouter, redirect, RouterProvider, useNavigate, useRouteError } from 'react-router-dom';
-import { api, errorText } from './model';
+import {
+  createMemoryRouter,
+  redirect,
+  RouterProvider,
+  useNavigate,
+  useNavigation,
+  useRouteError,
+} from 'react-router-dom';
+import { api, errorText, labels } from './model';
+import { Button, Heading } from './ui';
 import { Icon } from './Icon';
 import { KnowledgeChat } from './KnowledgeChat';
 import { ProjectHome } from './ProjectHome';
@@ -16,9 +24,33 @@ import { Knowledge } from './Knowledge';
 import { ActivityList } from './Activity';
 import { Drafts } from './Drafts';
 import './workbench.css';
+import './settings.css';
+import './drafts.css';
 import './motion.css';
 
 document.documentElement.classList.toggle('windows', navigator.platform.startsWith('Win'));
+
+function AutomationLoadError({ title }: { title: string }) {
+  const message = errorText(useRouteError());
+  const navigate = useNavigate();
+  const { state } = useNavigation();
+  return (
+    <section className="assistant-page">
+      <Heading title={title} />
+      <div className="panel">
+        <h2>{title}暂时无法打开</h2>
+        <p role="alert" className="error">
+          {message}
+        </p>
+        <div className="actions">
+          <Button disabled={state !== 'idle'} action={() => void navigate('.', { replace: true })}>
+            重试
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function LoadError() {
   const error = useRouteError();
@@ -92,7 +124,7 @@ const router = createMemoryRouter([
         path: 'assistant',
         Component: Assistant,
         loader: () => api.assistant(),
-        ErrorBoundary: AssistantLoadError,
+        errorElement: <AutomationLoadError title={labels.assistant} />,
       },
       { path: 'ask', Component: KnowledgeChat },
       { path: 'home', Component: ProjectHome },
@@ -102,8 +134,13 @@ const router = createMemoryRouter([
       { path: 'editor', Component: WikiEditor, loader: editorLoader },
       { path: 'knowledge', Component: Knowledge, loader: () => api.knowledge() },
       { path: 'settings', Component: Settings, loader: settingsLoader },
-      { path: 'curator', Component: Curator, loader: curatorLoader },
-      { path: 'drafts', Component: Drafts, loader: draftsLoader },
+      {
+        path: 'curator',
+        Component: Curator,
+        loader: curatorLoader,
+        errorElement: <AutomationLoadError title={labels.curator} />,
+      },
+      { id: 'drafts', path: 'drafts', Component: Drafts, loader: draftsLoader },
       ...['tasks', 'submissions', 'bounties', 'teamTasks'].map((path) => ({
         path,
         Component: ActivityList,

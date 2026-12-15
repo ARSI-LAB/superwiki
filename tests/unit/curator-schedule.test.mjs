@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planScans, nextWake, startSchedule, finishSchedule } from '../../packages/curator/dist/schedule.js';
+import {
+  planScans,
+  finishScans,
+  nextWake,
+  startSchedule,
+  finishSchedule,
+} from '../../packages/curator/dist/schedule.js';
 import { byTask, updateConfig, readConfig } from '../../packages/curator/dist/config.js';
 
 test('每日任务恢复原定时间，提前手动执行不推迟日程，到期失败一分钟后重试', () => {
@@ -71,12 +77,11 @@ test('首次启动只立即轮询，手动请求不重复执行，禁用后不�
   t.after(() => rm(root, { recursive: true, force: true }));
   const config = await readConfig(join(root, 'config.json'));
   const tasks = byTask((kind) => kind === 'submission' || kind === 'dreaming');
-  const status = { config, tasks, intervals: { submission: 180000 } };
   const history = {};
+  const status = { config, tasks, history, intervals: { submission: 180000 } };
   const now = +new Date(2030, 1, 1, 12);
   const plan = planScans(
     status,
-    history,
     byTask(() => false),
     new Set(['submission']),
     now,
@@ -84,18 +89,78 @@ test('首次启动只立即轮询，手动请求不重复执行，禁用后不�
   );
   assert.deepEqual(plan.due, ['submission']);
   assert.equal(nextWake(tasks, history), now + 180000);
-  assert.deepEqual(planScans(status, history, tasks, new Set(), now + 180000, 'resident').due, [
-    'submission',
-  ]);
+  assert.deepEqual(planScans(status, tasks, new Set(), now + 180000, 'resident').due, ['submission']);
   const disabled = byTask(() => false);
   assert.deepEqual(
-    planScans({ ...status, tasks: disabled }, history, tasks, new Set(), now + 180001, 'resident').due,
+    planScans({ ...status, tasks: disabled }, tasks, new Set(), now + 180001, 'resident').due,
     [],
   );
   assert.equal(nextWake(disabled, history), Infinity);
   assert.equal(history.submission.nextScan, undefined);
   assert.deepEqual(
-    planScans({ ...status, tasks: disabled }, history, disabled, new Set(['dreaming']), now, 'once').due,
+    planScans({ ...status, tasks: disabled }, disabled, new Set(['dreaming']), now, 'once').due,
     ['dreaming'],
   );
+});
+
+test('停止时保留未完成的队列和冲突复核日程，只更新已完成的扫描记录', (t) => {
+  const now = +new Date(2030, 1, 1, 12);
+  const finished = now + 5000;
+  t.mock.timers.enable({ apis: ['Date'], now: finished });
+  const schedule = { mode: 'poll', intervalMinutes: 1 };
+  for (const [pending, completed] of [
+    [true, []],
+    [false, ['bounty', 'reviewSkill']],
+  ]) {
+    const status = {
+      config: { tasks: byTask(() => ({ schedule })) },
+      tasks: byTask(() => true),
+      intervals: byTask(() => 60000),
+    };
+    const plan = planScans(
+      status,
+      byTask(() => false),
+      new Set(),
+      now,
+      'resident',
+    );
+    finishScans(status, plan, { attempted: plan.due, failed: new Set(), stopped: true, pending });
+    for (const kind of plan.due) {
+      const done = completed.includes(kind);
+      const row = status.history[kind];
+      assert.equal(row.lastScan, done ? new Date(finished).toISOString() : undefined);
+      assert.equal(Date.parse(row.nextScan), (done ? finished : now) + 60000);
+    }
+    assert.equal(status.lastPollAt, pending ? undefined : new Date(finished).toISOString());
+  }
+});
+
+test('恢复后只有到期失败的每日任务重试，单次执行保留原定重试时间', (t) => {
+  const now = +new Date(2030, 1, 1, 12);
+  const finished = now + 5000;
+  t.mock.timers.enable({ apis: ['Date'], now: finished });
+  const schedule = { mode: 'daily', time: '12:00' };
+  const status = {
+    config: { tasks: byTask(() => ({ schedule })) },
+    tasks: byTask((kind) => kind === 'submission' || kind === 'bounty'),
+    intervals: {},
+    history: byTask(() => ({ dailyTime: schedule.time, nextScan: new Date(now).toISOString() })),
+  };
+  const plan = planScans(
+    status,
+    byTask(() => false),
+    new Set(),
+    now,
+    'resume',
+  );
+  assert.deepEqual(plan.due, ['submission', 'bounty']);
+  const result = { attempted: plan.due, failed: new Set(['submission']), stopped: false, pending: false };
+  finishScans(status, plan, result);
+  assert.equal(status.history.submission.lastScan, undefined);
+  assert.equal(Date.parse(status.history.submission.nextScan), finished + 60000);
+  assert.equal(Date.parse(status.history.bounty.nextScan), +new Date(2030, 1, 2, 12));
+  const once = planScans(status, status.tasks, new Set(['submission']), finished, 'once');
+  finishScans(status, once, { ...result, attempted: once.due, failed: new Set() });
+  assert.equal(status.history.submission.lastScan, new Date(finished).toISOString());
+  assert.equal(Date.parse(status.history.submission.nextScan), finished + 60000);
 });

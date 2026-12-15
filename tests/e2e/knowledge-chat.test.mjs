@@ -13,13 +13,19 @@ test('首页和 Agent 助手共用当前项目对话，支持追问、引用和�
   await mkdir(qaBin);
   const codexScript = `#!/usr/bin/env node
 const fs = require('node:fs');
+for (const [flag, name] of [['--disable','hooks'],['--disable','plugins'],['--enable','skip_host_skill_discovery']]) {
+  if (process.argv[process.argv.indexOf(name)-1] !== flag) throw Error('缺少隔离参数 ' + name);
+}
 const input = fs.readFileSync(0, 'utf8');
-const {question,conversation}=JSON.parse(input.trim().split('\\n').at(-1));
+const {question,conversation,repo,projectId}=JSON.parse(input.trim().split('\\n').at(-1));
 const output=process.argv[process.argv.indexOf('--output-last-message')+1];
 const call=${callAgentTool};
 (async()=>{
   let answer='',sources=[];
-  if(question==='等待停止测试'){await new Promise(resolve=>setTimeout(resolve,60000));}
+  if(question==='核对当前项目') {
+    answer=repo+'/'+projectId;
+    await call('propose_question',{title:'核对项目',body:answer});
+  } else if(question==='等待停止测试'){await new Promise(resolve=>setTimeout(resolve,60000));}
   else if(question==='接着刚才的讨论') {
     if(!conversation.some(turn=>turn.question==='无依据的问题')) throw Error('首页提问缺少之前的对话');
     fs.writeFileSync(process.env.QA_RELEASE+'.started','1',{flag:'wx'});
@@ -251,6 +257,10 @@ const call=${callAgentTool};
   assert.equal(await answer.count(), 0);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
   await page.waitForFunction(() => innerWidth === 760);
+  assert.ok(
+    await page.locator('.sidebar-navigation').evaluate((el) => el.scrollWidth === el.clientWidth),
+    '窄屏选中 Agent 助手时，侧栏不应出现横向滚动条',
+  );
   assert.deepEqual(await scenarios.getByRole('button').allTextContents(), shortcuts);
   await scenarios.getByRole('button', { name: '查知识库' }).click();
   assert.equal(await question.inputValue(), '帮我查查知识库，提交代码前要做哪些检查？');
@@ -270,12 +280,12 @@ const call=${callAgentTool};
   assert.equal(await question.evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
   const archive = path.join(temp, 'archived');
-  const relativePath = 'storefront/members/mei/memory/rollout_summaries/session.md';
+  const relativePath = 'storefront/members/mei/nimbus-quorum.md';
   await fixture.git('clone', '-q', fixture.gitdir, archive);
   await mkdir(path.dirname(path.join(archive, relativePath)), { recursive: true });
   await writeFile(
     path.join(archive, relativePath),
-    'thread_id: demo\nupdated_at: 2026-12-01T00:00:00Z\n\n# NimbusQuorum\nNimbusQuorum 的验收记录。',
+    '# NimbusQuorum\nNimbusQuorum 的验收记录。\n\n来源：Codex 会话 `demo`，会话证据更新时间 `2026-12-01T00:00:00.000Z`。\n',
   );
   await fixture.git('-C', archive, 'add', relativePath);
   await fixture.git(
@@ -481,5 +491,39 @@ const call=${callAgentTool};
     await question.press('Enter');
     await answer.nth(1).getByRole('link').first().waitFor();
     assert.doesNotMatch(await answer.nth(1).innerText(), /本次同步失败/);
+  });
+  await t.test('同一 Wiki 切换项目和检出后重新读取上下文，不能提交旧提案', async () => {
+    const inspect = () => page.evaluate(() => window.superwiki.agentTurn('context', '核对当前项目', []));
+    let previous = await inspect();
+    assert.equal(previous.answer, fixture.repo + '/storefront');
+    assert.deepEqual(await inspect(), previous);
+    await assert.rejects(
+      page.evaluate(() => window.superwiki.agentTurn('context', '另一个问题', [])),
+      /消息标识已用于另一个问题/,
+    );
+    await fixture.callCli('wiki', 'add-project', fixture.repo, '--project-id', 'inventory');
+    const dirs = ['inventory-a', 'inventory-b'].map((name) => path.join(temp, name));
+    for (const dir of dirs) {
+      await fixture.git('init', '-q', dir);
+      await page.evaluate(({ dir, repo }) => window.superwiki.join(dir, repo, 'inventory'), {
+        dir,
+        repo: fixture.repo,
+      });
+      await page.reload();
+      await homeHeading.waitFor();
+      await assert.rejects(
+        page.evaluate((token) => window.superwiki.publishAgentEdit(token), previous.proposals[0].token),
+        /预览已过期/,
+      );
+      previous = await inspect();
+      assert.equal(previous.answer, fixture.repo + '/inventory');
+      assert.equal(previous.proposals[0].projectId, 'inventory');
+    }
+    await page.evaluate(() => window.superwiki.removeProject());
+    await page.reload();
+    await homeHeading.waitFor();
+    const active = (await page.evaluate(() => window.superwiki.home())).project;
+    assert.equal(active.projectId, 'inventory');
+    assert.equal(active.dir, dirs[0]);
   });
 });

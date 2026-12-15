@@ -1,7 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { activityLoader } from './loaders';
 import { useLoaderData, useLocation } from 'react-router-dom';
-import { activityRefreshMs, type ActivitySnapshot } from '../shared';
+import {
+  activityItems,
+  bountyFilters,
+  githubListPath,
+  searchActivities,
+  selectedActivity,
+  taskKinds,
+  type ActivityItem as Activity,
+  type ActivityView,
+  type TaskKind,
+} from './activity-list';
+import { useActivity } from './useActivity';
 import { api, errorText, labels, states, when } from './model';
 import { Button, CopyPrompt, Empty, External, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
@@ -10,9 +21,7 @@ import { AskTeam } from './AskTeam';
 import { Icon } from './Icon';
 import { useSelectionMarker } from './useSelectionMarker';
 
-type Activity = ActivitySnapshot['items'][number];
 const activityKinds = { submission: '分享 PR', bounty: '团队提问', conflict: '争议 Issue' };
-const filters = { all: '全部', authored: '我发起的', assigned: '分派给我' };
 const pages = {
   tasks: ['当前需要你回复、修改或验证的事项', '目前没有待办', '需要你处理的问题或分享会出现在这里。'],
   submissions: [
@@ -110,6 +119,7 @@ function ActivityDetail({
   return (
     <Modal
       title={item.title}
+      focusBody
       close={close}
       actions={
         <>
@@ -220,10 +230,69 @@ function ActivityDetail({
     </Modal>
   );
 }
+
+function ActivityRows({ items, select }: { items: Activity[]; select(number: number): void }) {
+  return (
+    <div className="item-list">
+      {items.map((a) => (
+        <button
+          type="button"
+          key={a.url}
+          className="row-action"
+          data-act="activity-item"
+          onClick={() => select(a.number)}
+        >
+          <span>
+            <strong>{a.title}</strong>
+            <small>
+              {activityKinds[a.kind]} #{a.number}
+              {a.author && '　@' + a.author}　{a.next}
+            </small>
+          </span>
+          <span className="row-end">
+            <ActivityStatus state={a.state} /> <Icon name="right" />
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function emptyMessage(view: ActivityView, unavailable: boolean, searching: boolean, kind: TaskKind) {
+  if (unavailable) return { icon: 'refresh', title: '暂时无法加载列表', hint: '请检查 GitHub 连接后刷新。' };
+  if (searching)
+    return {
+      icon: 'bounty',
+      title: '当前列表没有匹配的问题',
+      hint: '可以换个关键词，或点「向团队提问」，请做过这件事的同事帮忙确认。',
+    };
+  const [, title, hint] = pages[view];
+  return {
+    icon: view === 'bounties' ? 'bounty' : view === 'teamTasks' ? 'reviews' : view,
+    title: kind === '全部' ? title : '暂无' + kind + '待办',
+    hint,
+  };
+}
+
 export function ActivityList() {
   const { pathname, search } = useLocation();
-  const view = pathname.slice(1) as keyof typeof pages;
-  const selectedFilter = useSelectionMarker('horizontal');
+  const view = pathname.slice(1) as ActivityView;
+  const mark = useSelectionMarker('horizontal');
+  const restoreFocus = useRef(false);
+  // Changing the route replaces the list and its buttons. Only restore focus
+  // when it was inside the filter group, never on entry from another page.
+  const selectedFilter = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button) return;
+      const unmark = mark(button);
+      if (restoreFocus.current) button.focus({ preventScroll: true });
+      return () => {
+        restoreFocus.current = !!button.parentElement?.matches(':focus-within');
+        unmark?.();
+      };
+    },
+    [mark],
+  );
   return <ActivityPage key={pathname + search} view={view} selectedFilter={selectedFilter} />;
 }
 
@@ -231,87 +300,30 @@ function ActivityPage({
   view,
   selectedFilter,
 }: {
-  view: keyof typeof pages;
-  selectedFilter: ReturnType<typeof useSelectionMarker>;
+  view: ActivityView;
+  selectedFilter: React.RefCallback<HTMLButtonElement>;
 }) {
   const { go, home } = useWorkbench();
   const { filter, source, linkedItem, linkedQuestion, cached } = useLoaderData<typeof activityLoader>();
   const [openAssigned, setOpenAssigned] = useState(false);
   const [selected, setSelected] = useState(linkedItem);
   const [query, setQuery] = useState('');
-  const term = query.trim().toLocaleLowerCase();
-  const [activity, setActivity] = useState<ActivitySnapshot | null>(cached);
-  const [refreshError, setRefreshError] = useState('');
-  const [refreshing, setRefreshing] = useState(true);
-
-  const refresh = useCallback(
-    async (afterPending = false) => {
-      setRefreshing(true);
-      try {
-        setActivity(await api.refreshActivity(source, afterPending));
-        setRefreshError('');
-      } catch (err) {
-        setRefreshError(errorText(err));
-      } finally {
-        setRefreshing(false);
-      }
-    },
-    [source],
-  );
-
-  useEffect(() => {
-    const unsubscribe =
-      source === 'personal'
-        ? api.onPersonalActivity((result) => {
-            setActivity(result);
-            setRefreshError('');
-          })
-        : undefined;
-    void refresh(!!linkedItem);
-    const timer = source === 'personal' ? undefined : setInterval(() => void refresh(), activityRefreshMs);
-    return () => {
-      unsubscribe?.();
-      clearInterval(timer);
-    };
-  }, [source, refresh, linkedItem]);
-
-  const [kind, setKind] = useState('全部');
+  const search = useRef<HTMLInputElement>(null);
+  const [kind, setKind] = useState<TaskKind>('全部');
+  const { activity, refresh, refreshing, error, stale } = useActivity(source, cached, !!linkedItem);
   const taskPage = view === 'tasks' || view === 'teamTasks';
-  const items = ((view === 'teamTasks' ? activity?.teamTasks : activity?.items) ?? []).filter((item) => {
-    if (taskPage && kind !== '全部' && (item.kind === 'submission') !== (kind === 'PR')) return false;
-    if (view === 'teamTasks') return true;
-    if (view === 'tasks') return !!item.myAction;
-    if (view === 'submissions')
-      return (item.kind === 'submission' || item.kind === 'conflict') && item.authoredByMe !== false;
-    if (source !== 'personal') return true;
-    return (
-      item.kind === 'bounty' &&
-      (filter === 'authored'
-        ? item.authoredByMe
-        : item.assignedToMe && (!openAssigned || item.state !== 'closed'))
-    );
-  });
-  const matches = term
-    ? items.filter((item) =>
-        [item.title, item.body, item.recentReply, item.curatorReply, '#' + item.number].some((text) =>
-          text?.toLocaleLowerCase().includes(term),
-        ),
-      )
-    : items;
-  const error = refreshError || activity?.error;
-  const stale = activity?.stale || !!refreshError;
+  const items = activityItems(activity, view, kind, filter, openAssigned);
+  const term = query.trim();
+  const matches = searchActivities(items, term);
+  const selectedItem = selectedActivity(items, selected, linkedQuestion?.item);
   const meta = activity?.refreshedAt
     ? (stale ? 'GitHub 暂时不可读 · 上次刷新 ' : '最近刷新 ') + when(activity.refreshedAt)
     : '';
   const unavailable = !!error && !activity?.refreshedAt;
-  const fromList = items.find((i) => i.number === selected);
-  const direct = linkedQuestion?.item?.number === selected ? linkedQuestion.item : undefined;
-  const selectedItem =
-    direct && (!fromList || (direct.updatedAt ?? '') > (fromList.updatedAt ?? '')) ? direct : fromList;
   const repo = 'https://github.com/' + home.team?.repo;
-  const [desc, title, hint] = pages[view];
-  const filterName = filters[filter as keyof typeof filters] ?? '全部';
-  const checked = term ? '已在「' + filterName + '」团队问题中搜索「' + query.trim() + '」。' : '';
+  const [desc] = pages[view];
+  const filterName = bountyFilters[filter];
+  const checked = term ? '已在「' + filterName + '」团队问题中搜索「' + term + '」。' : '';
   const refreshButton = (
     <Button icon="refresh" pending={refreshing} action={() => void refresh()}>
       刷新
@@ -329,7 +341,7 @@ function ActivityPage({
       {taskPage && (
         <div className="activity-toolbar flex flex-wrap items-center">
           <div className="filters" role="group" aria-label="待办类型">
-            {['全部', 'Issue', 'PR'].map((key) => (
+            {taskKinds.map((key) => (
               <button
                 type="button"
                 key={key}
@@ -346,7 +358,7 @@ function ActivityPage({
       {view === 'bounties' && (
         <div className="activity-toolbar flex flex-wrap items-center">
           <div className="filters" role="group" aria-label="团队问题筛选">
-            {Object.entries(filters).map(([key, label]) => (
+            {Object.entries(bountyFilters).map(([key, label]) => (
               <button
                 key={key}
                 ref={filter === key ? selectedFilter : undefined}
@@ -358,6 +370,7 @@ function ActivityPage({
             ))}
           </div>
           <input
+            ref={search}
             type="search"
             aria-label="搜索团队问题"
             placeholder="搜当前列表的标题、内容或编号"
@@ -392,88 +405,37 @@ function ActivityPage({
         </p>
       )}
       {matches.length ? (
-        <div className="item-list">
-          {matches.map((a) => (
-            <button
-              type="button"
-              key={a.url}
-              className="row-action"
-              data-act="activity-item"
-              onClick={() => setSelected(a.number)}
-            >
-              <span>
-                <strong>{a.title}</strong>
-                <small>
-                  {activityKinds[a.kind]} #{a.number}
-                  {a.author && '　@' + a.author}　{a.next}
-                </small>
-              </span>
-              <span className="row-end">
-                <ActivityStatus state={a.state} /> <Icon name="right" />
-              </span>
-            </button>
-          ))}
-        </div>
+        <ActivityRows items={matches} select={setSelected} />
       ) : activity || !refreshing ? (
-        <Empty
-          icon={
-            unavailable ? 'refresh' : view === 'bounties' ? 'bounty' : view === 'teamTasks' ? 'reviews' : view
-          }
-          title={
-            unavailable
-              ? '暂时无法加载列表'
-              : term
-                ? '当前列表没有匹配的问题'
-                : taskPage && kind !== '全部'
-                  ? '暂无' + kind + '待办'
-                  : title
-          }
-          hint={
-            unavailable
-              ? '请检查 GitHub 连接后刷新。'
-              : term
-                ? '可以换个关键词，或点「向团队提问」，请做过这件事的同事帮忙确认。'
-                : hint
-          }
-        >
-          {term && <Button action={() => setQuery('')}>清除搜索</Button>}
+        <Empty {...emptyMessage(view, unavailable, !!term, kind)}>
+          {term && (
+            <Button
+              action={() => {
+                setQuery('');
+                search.current?.focus();
+              }}
+            >
+              清除搜索
+            </Button>
+          )}
           {!unavailable && view === 'submissions' && (
             <Button action={() => go('/drafts')}>去待分享查看草稿</Button>
           )}
         </Empty>
       ) : null}
-      {!taskPage && activity?.limited && (
+      {!taskPage && home.team && activity?.limited && (
         <footer className="list-footer actions">
           <p className="meta">历史记录最多显示 100 条，另含开放的人工待办</p>
-          {view === 'bounties' && /^#?[1-9]\d*$/.test(query.trim()) && (
+          {view === 'bounties' && /^#?[1-9]\d*$/.test(term) && (
             <Button
               action={() =>
-                go(
-                  '/bounties?filter=' + encodeURIComponent(filter) + '&item=' + query.trim().replace('#', ''),
-                )
+                go('/bounties?filter=' + encodeURIComponent(filter) + '&item=' + term.replace('#', ''))
               }
             >
               按编号打开团队问题
             </Button>
           )}
-          <External
-            url={
-              repo +
-              (view === 'submissions' ? '/pulls?q=' : '/issues?q=') +
-              encodeURIComponent(
-                [
-                  view === 'submissions' ? 'is:pr' : 'is:issue',
-                  'label:project:' + home.team?.projectId,
-                  view === 'submissions' ? 'author:@me' : 'label:bounty',
-                  filter === 'assigned' ? 'assignee:@me' : filter === 'authored' ? 'author:@me' : '',
-                  filter === 'assigned' && openAssigned ? 'is:open' : '',
-                  query.trim(),
-                ]
-                  .filter(Boolean)
-                  .join(' '),
-              )
-            }
-          >
+          <External url={repo + githubListPath(home.team.projectId, view, filter, openAssigned, term)}>
             在 GitHub 查看列表
           </External>
         </footer>

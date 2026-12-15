@@ -35,7 +35,6 @@
   max-height: 36vh;
 }
 .ask-team-form :is(input, textarea)::placeholder {
-  color: var(--muted);
   font-size: 14px;
 }
 .ask-team-receipt .app-icon {

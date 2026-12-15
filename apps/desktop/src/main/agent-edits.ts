@@ -11,8 +11,9 @@ export function agentEdits(session: WorkspaceSession) {
   const turns = new Map<string, Promise<ChatResult>>();
   const controllers = new Map<string, AbortController>();
   const attempts = new Map<string, ReturnType<typeof turnState>>();
-  function turnState(dir: string, repo: string, projectId: string, id: string) {
+  function turnState(dir: string, repo: string, projectId: string, id: string, question: string) {
     return {
+      question,
       writes: new Map<string, unknown>(),
       prepared: new Map<string, AgentEditProposal>(),
       submitted: new Set<string>(),
@@ -24,19 +25,22 @@ export function agentEdits(session: WorkspaceSession) {
     const item = proposals.get(token);
     if (!item) throw Error('预览已过期，请重新生成。');
     const project = await core.binding(session.current());
-    if (project.repo !== item.view.repo || project.projectId !== item.view.projectId)
-      throw Error('项目绑定已变更，请重新打开。');
+    if (!core.sameWikiProject(project, item.view)) throw Error('项目绑定已变更，请重新打开。');
     return item.publish();
   }
   const requests: Pick<DesktopHandlers, 'agentTurn' | 'stopAgentTurn' | 'publishAgentEdit'> = {
     agentTurn(id, question, conversation) {
       if (!/^[\w-]{1,80}$/.test(id)) throw Error('无效的消息标识。');
+      // 重试会复用原提案和已完成操作，不能把它们用于另一个问题。
+      const prior = attempts.get(id);
+      if (prior && prior.question !== question) throw Error('该消息标识已用于另一个问题。');
       const previous = turns.get(id);
       if (previous) return previous;
       const started = session.id;
       const dir = session.current();
-      const { repo, projectId } = session.activeTeam();
-      const attempt = attempts.get(id) ?? turnState(dir, repo, projectId, id);
+      const team = session.activeTeam();
+      const { repo, projectId } = team;
+      const attempt = prior ?? turnState(dir, repo, projectId, id, question);
       attempts.set(id, attempt);
       const controller = new AbortController();
       controllers.set(id, controller);
@@ -67,7 +71,7 @@ export function agentEdits(session: WorkspaceSession) {
           { file: '草稿文件或标识', hash: 'inspect_draft 的版本' },
           async ({ file, hash }) => {
             const selection = await personal.preview(dir, file);
-            if (selection.repo !== repo || selection.hash !== hash)
+            if (!core.sameWikiProject(selection, team) || selection.hash !== hash)
               throw Error('待分享内容已变化，请重新查看。');
             const { url, kind } = await personal.publish(selection);
             operations.push({ title: kind === 'issue' ? '已创建争议 Issue' : '已提交分享 PR', url });
@@ -83,7 +87,8 @@ export function agentEdits(session: WorkspaceSession) {
               const draftId = 'experience-' + token;
               await core.createAssistantDraft(dir, draftId, body);
               const selection = await core.preview(dir, draftId);
-              if (selection.repo !== repo || selection.body !== body) throw Error('草稿内容或目标已变化。');
+              if (!core.sameWikiProject(selection, team) || selection.body !== body)
+                throw Error('草稿内容或目标已变化。');
               return { url: (await core.publish(selection)).url };
             }),
           false,
@@ -233,8 +238,7 @@ export function agentEdits(session: WorkspaceSession) {
           return session.withSettings(async () => {
             session.checkSession(started);
             const bound = await core.binding(dir);
-            if (bound.projectId !== projectId || bound.repo !== repo)
-              throw Error('项目绑定已变更，请重新打开。');
+            if (!core.sameWikiProject(bound, team)) throw Error('项目绑定已变更，请重新打开。');
             controller.signal.throwIfAborted();
             const key =
               id +

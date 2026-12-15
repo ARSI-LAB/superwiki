@@ -1,6 +1,6 @@
 import { git, github, repoURL } from './adapters.js';
 import { readdir } from 'node:fs/promises';
-import { local, readJson, type Project } from './local.js';
+import { local, readJson, sameRepository, type Project } from './local.js';
 
 export interface Submission {
   kind?: 'issue';
@@ -43,7 +43,7 @@ export async function readSubmissions(p: Project): Promise<Submission[]> {
   const records: Submission[] = [];
   for (const name of names.filter((n) => /^(?:member\.[a-z\d-]+\.)?[a-z\d][a-z\d_-]*\.json$/i.test(n))) {
     const record = await readJson<Submission>(await local(p, 'state/submissions', name));
-    if (record?.repo === p.repo) records.push(record);
+    if (record && sameRepository(record.repo, p.repo)) records.push(record);
   }
   return records;
 }
@@ -72,12 +72,16 @@ export async function findPull(repo: string, branch: string): Promise<Pull | und
   return rows.find((p) => !p.isCrossRepository && p.headRefName === branch);
 }
 
-// A failed publish may have left a branch even when no PR was created.
-export async function checkPendingSubmission(project: Project, draft: { id: string; draftLogin?: string }) {
+// Check inside the submission lock. A delayed save is as destructive to a
+// recoverable submission as deleting its source file.
+export async function checkDraftWritable(project: Project, draft: { id: string; draftLogin?: string }) {
+  const record = await readJson<Submission>(await submissionStateFile(project, draft, 'receipt'));
+  if (record && sameRepository(record.repo, project.repo) && record.number > 0)
+    throw Error('这份草稿已分享，请保留你的编辑，使用新标识创建草稿。');
   const pending = await readJson<{ repo: string; branch: string }>(
     await submissionStateFile(project, draft, 'intent'),
   );
-  if (pending?.repo !== project.repo) return;
+  if (!pending || !sameRepository(pending.repo, project.repo)) return;
   const ref = 'refs/heads/' + pending.branch;
   const remote = await git(project.projectDir, ['ls-remote', '--refs', repoURL(project.repo) + '.git', ref]);
   if (remote || (await findPull(project.repo, pending.branch)))

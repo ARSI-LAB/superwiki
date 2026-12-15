@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { recheckPull } from './pull-recheck.js';
+import { checksPending, mergeReadiness, submissionRoute, type RevisionTask } from './submission-review.js';
 import { runIssueAgent, withTeamCheckout } from './team-agent.js';
 import {
   workRoute,
@@ -37,7 +38,7 @@ export interface ProcessOptions extends Options {
 }
 const recheckMs = 24 * 60 * 60 * 1000;
 interface Journal {
-  revision?: { head: string; at: number; owners: string[]; amend: boolean; evidence: string };
+  revision?: RevisionTask & { at: number; evidence: string };
   pendingNotice?: { reason: string; input: string; owners: string[]; head?: string };
   escalatedReview?: string;
   resolution?: { version: string; base: string; summary: string; owners: string[]; input: string };
@@ -432,7 +433,6 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       await host.handoff(current, { human, owners });
       return true;
     }
-    const route = workRoute(pr);
     const review = await host.pullReview(number);
     if (
       (review.headRefOid !== undefined && review.headRefOid !== pr.head.sha) ||
@@ -461,54 +461,38 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       await sendNotice(current, current.head.sha);
       return journal.result?.status === 'review' ? journal.result : changed();
     };
-    const author = pr.user?.login?.toLowerCase();
-    const decision = pr.head.ref.startsWith('decisions/' + options.projectId + '/');
-    const newVersion = revised || (journal.revision?.amend && journal.revision.head !== pr.head.sha);
-    if (newVersion && (!route.human || (route.owners.length === 1 && route.owners[0] === author)))
-      return manual('改稿已提交，请重新审阅当前版本。');
-    const amend = !!(
-      needsChanges &&
-      author &&
-      !decision &&
-      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(pr.author_association)
-    );
+    const route = submissionRoute(pr, repo, options.projectId, {
+      needsChanges,
+      revised,
+      escalated: journal.escalatedReview === reviewId,
+      revision: journal.revision,
+    });
+    if (route.next === 'manual') return manual(route.reason);
+    if (route.next === 'human') return recordTerminal('review', '等待人工处理。');
     const evidence = digest([pr.comments, pr.body, review.reviews, review.reviewDecision]);
-    if (amend && author) {
-      if (route.human && (route.owners.includes(author) || journal.escalatedReview === reviewId))
-        return recordTerminal('review', '等待人工处理。');
-      const alreadyInvestigating =
-        journal.revision?.amend &&
-        journal.revision.head === pr.head.sha &&
-        isDeepStrictEqual(journal.revision.owners, route.owners);
-      if (route.human || !route.owners.length || (!route.owners.includes(author) && !alreadyInvestigating)) {
-        if (!(await transition(false, [author]))) return changed();
-        journal.revision = { head: pr.head.sha, at: Date.now(), owners: [author], amend: true, evidence };
-        delete journal.escalatedReview;
-        await save();
-        return recordTerminal('review', '已交作者的个人助手核对审阅意见。');
-      }
+    if (route.next === 'assign-author') {
+      const owners = [route.author];
+      if (!(await transition(false, owners))) return changed();
+      journal.revision = { head: pr.head.sha, at: Date.now(), owners, amend: true, evidence };
+      delete journal.escalatedReview;
+      await save();
+      return recordTerminal('review', '已交作者的个人助手核对审阅意见。');
     }
-    if (route.human) return recordTerminal('review', '等待人工处理。');
-    const waiting = review.statusCheckRollup?.some((check) =>
-      check.status ? check.status !== 'COMPLETED' : ['PENDING', 'EXPECTED'].includes(check.state ?? ''),
-    );
-    if (route.queue === 'assistant') {
-      if (
-        !journal.revision ||
-        journal.revision.head !== pr.head.sha ||
-        journal.revision.amend !== amend ||
-        !isDeepStrictEqual(journal.revision.owners, route.owners)
-      ) {
+    if (route.next === 'assistant') {
+      if (!journal.revision || !route.sameTask) {
         journal.revision = {
           head: pr.head.sha,
           at: await assignmentTime(route.owners),
           owners: route.owners,
-          amend,
+          amend: route.amend,
           evidence,
         };
         await save();
       }
-      if ((Date.now() - journal.revision.at < recheckMs && journal.revision.evidence === evidence) || waiting)
+      if (
+        (Date.now() - journal.revision.at < recheckMs && journal.revision.evidence === evidence) ||
+        checksPending(review)
+      )
         return recordTerminal('review', '等待已分派的个人助手或自动检查。');
       const comments = await host.comments(number);
       const result = await (options.agent?.recheckPull ?? recheckPull)(pr, review, comments);
@@ -533,7 +517,6 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
       await save();
       return recordTerminal('review', result.reason);
     }
-    if (decision || !memberPull(pr, repo)) return manual('请审阅并手动合并此知识变更，或关闭 PR。');
     const base = await checkout(dirs.checkout, meta, options.projectId);
     await fetchSubmission(dirs.checkout, meta, pr);
     const changes = await memberChanges(dirs.checkout, pr, base, options.projectId);
@@ -551,20 +534,10 @@ async function perform(repo: string, kind: Kind, number: number, options: Proces
     )
       return stamp(kind, number, 'changed', '投稿已更新，等待重新检查。', pr.html_url);
     if (workChanged(pr, latest)) return changed();
-    if (review.reviewDecision === 'REVIEW_REQUIRED' || needsChanges)
-      return manual('请完成 GitHub 要求的审阅。');
-    if (waiting) return stamp(kind, number, 'changed', '等待 GitHub 自动检查完成。', pr.html_url);
-
-    if (
-      review.statusCheckRollup?.some((c) =>
-        ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(
-          c.conclusion ?? c.state ?? '',
-        ),
-      )
-    )
-      return manual('自动检查未通过，请核对失败项。');
-    if (['dirty', 'blocked', 'unstable', 'behind'].includes(latest.mergeable_state ?? ''))
-      return manual('GitHub 合并状态为 ' + latest.mergeable_state + '，请检查冲突、审批和分支保护。');
+    const readiness = mergeReadiness(review, needsChanges, latest.mergeable_state);
+    if (readiness.next === 'manual') return manual(readiness.reason);
+    if (readiness.next === 'wait')
+      return stamp(kind, number, 'changed', '等待 GitHub 自动检查完成。', pr.html_url);
 
     // Checks and reviews can change without advancing the PR's updated_at.
     if (!isDeepStrictEqual(review, await host.pullReview(number)))

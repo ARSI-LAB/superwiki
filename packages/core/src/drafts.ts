@@ -8,11 +8,12 @@ import {
   local,
   locked,
   readJson,
+  sameRepository,
   writeJson,
   writeNewFile,
   type Project,
 } from './local.js';
-import { checkPendingSubmission, submissionStateFile, type Submission } from './submission-state.js';
+import { checkDraftWritable, submissionStateFile, type Submission } from './submission-state.js';
 import { checkMemberLogin, currentLogin, gitBytes } from './adapters.js';
 import { markdownTitle, memberDirectory, validWikiSegment } from './wiki-format.js';
 
@@ -154,9 +155,10 @@ export async function saveDraft(projectDir: string, file: string, body: string, 
   return locked(await submissionStateFile(project, target, 'lock'), async () => {
     if (previous !== undefined) {
       const current = decode(await readFile(target.entry));
-      if (current !== previous && current !== body)
-        throw Error('草稿已在其他位置更改。请保留你的编辑，重新载入草稿后再保存。');
+      if (current === body) return describe(target.id, target.file, body);
+      if (current !== previous) throw Error('草稿已在其他位置更改。请保留你的编辑，重新载入草稿后再保存。');
     }
+    await checkDraftWritable(project, target);
     await atomicWrite(target.entry, body);
     return describe(target.id, target.file, body);
   });
@@ -173,9 +175,7 @@ export async function trashDraft(
   await locked(await submissionStateFile(project, target, 'lock'), async () => {
     const current = await draftPath(project, file);
     if (current.file !== file) throw Error('草稿路径已变化，请刷新待分享列表。');
-    const record = await readJson<Submission>(await submissionStateFile(project, current, 'receipt'));
-    if (record?.repo === project.repo && record.number > 0) throw Error('这份草稿已分享，请刷新待分享列表。');
-    await checkPendingSubmission(project, current);
+    await checkDraftWritable(project, current);
     if (decode(await readFile(current.entry)) !== previous) throw Error('草稿内容已变化，请刷新后再删除。');
     if (current.skill && previousAttachments !== (await attachmentHash(current.file)))
       throw Error('Skill 附件已变化，请刷新后再删除。');
@@ -242,7 +242,7 @@ export async function listDrafts(
   for await (const draft of draftSources(p, undefined, warnings, managedFiles)) {
     try {
       const record = await readJson<Submission>(await submissionStateFile(p, draft, 'receipt'));
-      if (record?.repo === p.repo && record.number > 0) continue;
+      if (record && sameRepository(record.repo, p.repo) && record.number > 0) continue;
       const { entry } = await draftPath(p, draft.file);
       const bytes = await readFile(entry);
       const item = describe(draft.id, draft.file, decode(bytes));
@@ -351,8 +351,8 @@ export async function checkDraftIdentity(p: Project, draft: Preview, login: stri
     );
     const record = await readJson<Submission>(await submissionStateFile(p, other, 'receipt'));
     if (
-      (intent?.repo === p.repo && intent.login.toLowerCase() === account) ||
-      (record?.repo === p.repo && record.login.toLowerCase() === account)
+      (intent && sameRepository(intent.repo, p.repo) && intent.login.toLowerCase() === account) ||
+      (record && sameRepository(record.repo, p.repo) && record.login.toLowerCase() === account)
     )
       throw Error('另一来源的草稿已使用投稿标识 ' + draft.id + '，请先为当前草稿改名。');
   }

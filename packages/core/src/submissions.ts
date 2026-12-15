@@ -7,7 +7,16 @@ import {
   submissionDescription,
   type Preview,
 } from './drafts.js';
-import { binding, locked, readJson, scratch, sha, writeJson } from './local.js';
+import {
+  binding,
+  locked,
+  readJson,
+  sameRepository,
+  sameWikiProject,
+  scratch,
+  sha,
+  writeJson,
+} from './local.js';
 
 import { findPull, type Pull, submissionStateFile, type Submission } from './submission-state.js';
 import { readWikiTree } from './wiki-tree.js';
@@ -46,9 +55,11 @@ async function recoverOrCreate(
   selection: Awaited<ReturnType<typeof readSelection>>,
   branch: string,
   login: string,
+  intentFile: string,
   progress?: Progress,
 ): Promise<Pull> {
   const v = selection.preview;
+  const markPending = () => writeJson(intentFile, { repo: v.repo, login, branch });
   const { path, title, body } = submissionDescription(v, login);
   const remoteRef = 'refs/heads/' + branch;
   return scratch(async (dir) => {
@@ -118,6 +129,7 @@ async function recoverOrCreate(
     }
     const remote = refs.split('\n').some((line) => line.endsWith('\t' + remoteRef));
     if (existing || remote) {
+      await markPending();
       const pr = await verifyRemote(existing);
       if (pr) return pr;
     } else {
@@ -131,6 +143,8 @@ async function recoverOrCreate(
         login,
       });
       progress?.('正在推送草稿');
+      // Preflight failures must not make a purely local draft depend on network access.
+      await markPending();
       try {
         await git(dir, ['push', '--force-with-lease=' + remoteRef + ':', 'origin', commit + ':' + remoteRef]);
       } catch (e) {
@@ -203,8 +217,7 @@ export async function publish(
     const v = selection.preview;
     if (
       expected &&
-      (expected.repo !== v.repo ||
-        expected.projectId !== v.projectId ||
+      (!sameWikiProject(expected, v) ||
         expected.hash !== v.hash ||
         expected.id !== v.id ||
         expected.projectDir !== v.projectDir ||
@@ -214,7 +227,7 @@ export async function publish(
     }
     const recordFile = await submissionStateFile(project, path, 'receipt');
     const saved = await readJson<Submission>(recordFile);
-    if (saved && saved.repo === v.repo) {
+    if (saved && sameRepository(saved.repo, v.repo)) {
       const login = await currentLogin();
       checkMemberLogin(project.memberLogin, login);
       if (saved.login.toLowerCase() !== login.toLowerCase())
@@ -223,7 +236,7 @@ export async function publish(
       return saved;
     }
     if (!receipt) throw new Error('请先运行 superwiki draft preview 预览待分享的内容，再执行 publish。');
-    if (receipt.repo !== v.repo || receipt.file !== v.file || receipt.hash !== v.hash)
+    if (!sameRepository(receipt.repo, v.repo) || receipt.file !== v.file || receipt.hash !== v.hash)
       throw new Error('草稿、Skill 或目标仓库已发生变化，请重新预览并确认。');
     const intentFile = await submissionStateFile(project, path, 'intent');
     const intent = await readJson<{ branch: string; login: string; repo: string }>(intentFile);
@@ -234,12 +247,14 @@ export async function publish(
       throw new Error('当前 GitHub 账号与预览目录不符，请重新预览。');
     if (path.draftLogin && login.toLowerCase() !== path.draftLogin)
       throw new Error('请使用此个人目录对应的 GitHub 账号分享。');
-    if (intent && (intent.repo !== project.repo || intent.login.toLowerCase() !== login.toLowerCase()))
+    if (
+      intent &&
+      (!sameRepository(intent.repo, project.repo) || intent.login.toLowerCase() !== login.toLowerCase())
+    )
       throw new Error('请使用最初发布草稿的 GitHub 账号续办。');
     await checkDraftIdentity(project, v, login);
     const branch = intent?.branch ?? 'submissions/' + login + '/' + v.projectId + '/' + v.id;
-    await writeJson(intentFile, { repo: project.repo, login, branch });
-    const pr = await recoverOrCreate(selection, branch, login, progress);
+    const pr = await recoverOrCreate(selection, branch, login, intentFile, progress);
     const result = {
       login,
       repo: v.repo,

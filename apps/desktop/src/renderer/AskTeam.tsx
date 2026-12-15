@@ -148,12 +148,14 @@ export function AskTeam({
               }}
             >
               {storageKey !== defaultKey && (
-                <Button action={() => setActiveKey(defaultKey)}>返回本次提问</Button>
+                <Button disabled={busy} action={() => setActiveKey(defaultKey)}>
+                  返回本次提问
+                </Button>
               )}
               {otherDrafts.length > 0 && (
                 <label>
                   继续其他未提交的问题
-                  <select value="" onChange={(event) => setActiveKey(event.target.value)}>
+                  <select value="" disabled={busy} onChange={(event) => setActiveKey(event.target.value)}>
                     <option value="" disabled>
                       选择已保留的草稿
                     </option>
@@ -176,6 +178,7 @@ export function AskTeam({
                 问题标题
                 <input
                   name="title"
+                  readOnly={busy}
                   defaultValue={saved?.title ?? question.slice(0, 247)}
                   required
                   maxLength={247}
@@ -186,6 +189,7 @@ export function AskTeam({
                 问题正文
                 <textarea
                   name="body"
+                  readOnly={busy}
                   defaultValue={saved?.body ?? [question, checked].filter(Boolean).join('\n\n')}
                   required
                   rows={7}

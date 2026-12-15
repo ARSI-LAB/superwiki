@@ -207,6 +207,16 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     ]);
     const text = await cmd(reader, process.execPath, [cli, 'wiki', 'search', '# 项目规则']);
     assert.equal(text, `知识快照 · ${repo} @ ${first}\n项目规则\n  ${hits.entries[0].url}`);
+    const all = await call(reader, 'wiki', 'search', '项目');
+    const top = await call(reader, 'wiki', 'search', '项目', '--limit', '1');
+    assert.ok(all.entries.length > 1);
+    assert.equal(top.total, all.entries.length);
+    assert.deepEqual(top.entries, all.entries.slice(0, 1));
+    assert.match(
+      await cmd(reader, process.execPath, [cli, 'wiki', 'search', '项目', '--limit', '1']),
+      /显示前 1 条/,
+    );
+    await assert.rejects(call(reader, 'wiki', 'search', '项目', '--limit', '0'), /正整数/);
     assert.deepEqual((await call(reader, 'wiki', 'search', 'missing-fixture-term')).entries, []);
     assert.deepEqual((await call(reader, 'draft', 'list')).drafts, [
       { id: 'reader-note', title: '接入时的本地笔记', file: draft },
@@ -464,6 +474,19 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     const task = (...args) => call(a, 'task', ...args);
     try {
       await save();
+      const cache = path.join(bJoin.draftDir, '../state/activity-v4.json');
+      // A directory blocks atomic cache replacement even on Windows and in privileged CI.
+      await mkdir(cache);
+      try {
+        const fresh = await call(b, 'task', 'list');
+        assert.equal(fresh.stale, false);
+        assert.deepEqual(
+          fresh.team.map((i) => i.number),
+          [901],
+        );
+      } finally {
+        await rm(cache, { recursive: true, maxRetries: 5 });
+      }
       assert.deepEqual(
         (await task('list')).team.map((i) => i.number),
         [901],
@@ -500,6 +523,24 @@ test('CLI 与 core 在独立检出中完成入库、离线读取、确认版本�
     } finally {
       await writeFile(env.GH_STATE, before);
     }
+  });
+  await t.test('团队提问列表在历史记录上限之外仍显示开放的人工待办', async (t) => {
+    const saved = await readFile(env.GH_STATE, 'utf8');
+    t.after(() => writeFile(env.GH_STATE, saved));
+    const labels = [{ name: 'project:storefront' }, { name: 'bounty' }];
+    const issues = Array.from({ length: 101 }, (_, i) => ({
+      number: 101 - i,
+      title: '团队提问',
+      state: i === 100 ? 'OPEN' : 'CLOSED',
+      labels: i === 100 ? [...labels, { name: 'needs-human' }] : labels,
+      assignees: [],
+      comments: [],
+    }));
+    await writeFile(env.GH_STATE, JSON.stringify({ ...JSON.parse(saved), issues }));
+    const output = await cmd(a, process.execPath, [cli, 'question', 'list']);
+    assert.equal(output.match(/^#/gm)?.length, 101);
+    assert.match(output, /^#1 +团队提问 +\[unclaimed\]/m);
+    assert.match(output, /历史记录最多显示 100 条，另含开放的人工待办/);
   });
   await t.test('团队提问可从创建跟踪到详情', async () => {
     const saved = await readFile(env.GH_STATE, 'utf8');
@@ -1309,6 +1350,28 @@ test('Wiki 编辑器只在核对 PR 来源、状态和实际文件后清空本�
     assert.equal((await wikiEditor(project)).revision, draft.revision);
     assert.equal((await wikiFile(project, draft.revision, file)).text, '# 尚未发布');
   };
+  await t.test('同一轮 Agent 创建和回复按发送的文本去重，项目不匹配时拒绝写入', async (t) => {
+    const { agentIssues } = await import('../../packages/core/dist/index.js');
+    const before = await load();
+    t.after(() => save(before));
+    const turn = agentIssues(project, repo, 'shop', 'order-query');
+    await save({ ...before, loseIssueResponse: true, loseCommentResponse: true });
+    const url = await turn.create(' 订单如何核对？ ', '请说明核对步骤。\n');
+    const retry = agentIssues(project, repo, 'shop', 'order-query');
+    assert.equal(await retry.create('订单如何核对？', '请说明核对步骤。'), url);
+    const [issue] = (await load()).issues;
+    const comments = await Promise.all([
+      turn.comment(issue.number, '请检查地址。\n'),
+      retry.comment(issue.number, '请检查地址。'),
+    ]);
+    assert.equal(comments[0], comments[1]);
+    assert.equal(comments[0], issue.url);
+    const other = agentIssues(project, repo, 'other', 'order-query');
+    await assert.rejects(other.create('另一个项目', '不应发布'), /项目绑定已变更/);
+    const { issues } = await load();
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].comments.length, 1);
+  });
   const firstAccount = await load();
   await save({ ...firstAccount, login: 'wrong-account' });
   await assert.rejects(publish(draft), /账号与项目成员/);
@@ -1372,14 +1435,29 @@ test('Wiki 编辑器只在核对 PR 来源、状态和实际文件后清空本�
   assert.equal((await wikiEditor(project)).changes, 0);
   assert.equal(Object.keys((await load()).pulls).length, 3);
 
+  await t.test('分享在远端查询阶段中断时，纯本地稿件仍可离线编辑', async () => {
+    const { saveDraft, preview, publish } = await import('../../packages/core/dist/index.js');
+    const entry = await saveDraft(project, 'offline-note', '# 原稿');
+    const v = await preview(project, entry.file);
+    await rename(bare, bare + '.offline');
+    try {
+      await assert.rejects(publish(v), /ls-remote|repository|仓库|Git/i);
+      assert.equal((await saveDraft(project, entry.file, '# 新稿', entry.body)).body, '# 新稿');
+    } finally {
+      await rename(bare + '.offline', bare);
+    }
+  });
+
   await t.test('中断分享保护分支和原稿，只续办完整匹配且目标未变的投稿', async () => {
-    const { saveDraft, preview, publish, trashDraft, writeGitTree } =
+    const { saveDraft, preview, publish, trashDraft, writeGitTree, listDrafts, snapshotState, binding } =
       await import('../../packages/core/dist/index.js');
     const entry = await saveDraft(project, 'fixture-note', '# 稿件');
     const v = await preview(project, entry.file);
     await save({ ...(await load()), failNextCreate: true });
     await assert.rejects(publish(v), /PR 暂时无法创建/);
     await assert.rejects(trashDraft(project, entry.file, entry.body, assert.fail), /已有远端投稿/);
+    await assert.rejects(saveDraft(project, entry.file, '延迟保存', entry.body), /已有远端投稿/);
+    assert.equal(await readFile(entry.file, 'utf8'), entry.body);
     const branch = 'submissions/demo/shop/fixture-note';
     const ref = 'refs/heads/' + branch;
     const original = await git(bare, ['rev-parse', branch]);
@@ -1402,6 +1480,23 @@ test('Wiki 编辑器只在核对 PR 来源、状态和实际文件后清空本�
     const recovered = await publish(v);
     assert.equal(recovered.branch, branch);
     assert.equal(await git(bare, ['rev-parse', branch]), original);
+    await assert.rejects(saveDraft(project, entry.file, '延迟保存', entry.body), /已分享/);
+    const config = path.join(project, '.superwiki/config.json');
+    const previous = await readFile(config, 'utf8');
+    const revision = (await wikiEditor(project)).revision;
+    try {
+      await writeFile(config, JSON.stringify({ ...JSON.parse(previous), repo: 'Team/Wiki' }));
+      assert.equal((await snapshotState(await binding(project))).commit, base);
+      assert.equal((await wikiEditor(project)).revision, revision);
+      assert.equal(
+        (await listDrafts(project)).some((d) => d.file === entry.file),
+        false,
+      );
+      assert.equal((await publish(v)).url, recovered.url);
+      await assert.rejects(saveDraft(project, entry.file, '延迟保存', entry.body), /已分享/);
+    } finally {
+      await writeFile(config, previous);
+    }
     const host = await load();
     host.pulls[branch].baseRefName = 'release';
     await save(host);

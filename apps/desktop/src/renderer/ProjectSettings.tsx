@@ -1,5 +1,5 @@
 import { desktopPrompt } from '@superwiki/core/onboarding';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLoaderData, useNavigate } from 'react-router-dom';
 import { ProjectSkill } from './ProjectSkill';
 import { CollectorModelSettings } from './CollectorModelSettings';
@@ -8,14 +8,13 @@ import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { Icon } from './Icon';
 import type { settingsLoader } from './loaders';
 import { api, base, errorText, when } from './model';
-import { Button, CopyPrompt, Heading, Modal, Status, SyncKnowledgeButton } from './ui';
+import { Button, CopyPrompt, Heading, Modal, Status, SyncKnowledgeButton, useTabs } from './ui';
 import { useWorkbench } from './workbench';
 
 const onboardingModes = ['桌面客户端 + CLI', '仅 CLI'] as const;
 
 function OnboardingSnippet({ cliPrompt }: { cliPrompt: string }) {
-  const [active, setActive] = useState(0);
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const { active, tabProps } = useTabs(onboardingModes.length);
   const text = active === 0 ? desktopPrompt(cliPrompt) : cliPrompt;
   return (
     <div className="onboarding-snippet">
@@ -26,34 +25,8 @@ function OnboardingSnippet({ cliPrompt }: { cliPrompt: string }) {
               key={label}
               id={'onboarding-tab-' + index}
               type="button"
-              role="tab"
-              aria-selected={active === index}
+              {...tabProps(index)}
               aria-controls="onboarding-content"
-              tabIndex={active === index ? 0 : -1}
-              ref={(node) => {
-                tabs.current[index] = node;
-              }}
-              onClick={() => setActive(index)}
-              onKeyDown={(event) => {
-                let next;
-                switch (event.key) {
-                  case 'ArrowLeft':
-                  case 'ArrowRight':
-                    next = 1 - index;
-                    break;
-                  case 'Home':
-                    next = 0;
-                    break;
-                  case 'End':
-                    next = 1;
-                    break;
-                  default:
-                    return;
-                }
-                event.preventDefault();
-                setActive(next);
-                tabs.current[next]?.focus();
-              }}
             >
               {label}
             </button>

@@ -80,6 +80,7 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
           <code>{unavailable.dir}</code>
           <div className="actions">
             <Button
+              disabled={busy}
               action={() =>
                 run(async () => {
                   const dir = await api.chooseDirectory();
@@ -92,7 +93,7 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
             >
               重新选择代码文件夹
             </Button>
-            <Button kind="link" action={() => setConfirm(true)}>
+            <Button kind="link" disabled={busy} action={() => setConfirm(true)}>
               从工作台移除该记录
             </Button>
           </div>
@@ -101,11 +102,16 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
               container={choices.current}
               title="从工作台移除此项目？"
               close={() => setConfirm(false)}
+              preventCancel={busy}
               actions={
                 <>
-                  <Button action={() => setConfirm(false)}>取消</Button>
+                  <Button disabled={busy} action={() => setConfirm(false)}>
+                    取消
+                  </Button>
                   <Button
                     kind="destructive"
+                    pending={busy}
+                    pendingLabel="正在移除…"
                     action={() =>
                       run(async () => {
                         await api.removeProject(unavailable);

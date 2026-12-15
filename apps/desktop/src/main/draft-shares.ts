@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { publish } from '@superwiki/collector';
+import { sameWikiProject } from '@superwiki/core';
 import type { ProjectSelection, PublishedPreview, ShareStatus } from '../shared.js';
 
 const successNoticeMs = 5000;
@@ -26,10 +27,7 @@ export class DraftShares {
     const active = this.selection();
     return [...this.jobs.values()].filter(
       (job) =>
-        job.dir === active?.dir &&
-        job.repo === active.repo &&
-        job.projectId === active.projectId &&
-        job.memberLogin === active.memberLogin,
+        job.dir === active?.dir && sameWikiProject(job, active) && job.memberLogin === active.memberLogin,
     );
   }
 
@@ -43,11 +41,12 @@ export class DraftShares {
 
   start(token: string) {
     const preview = this.preview;
+    const active = this.selection();
     if (
       !preview ||
       preview.token !== token ||
-      preview.projectDir !== this.selection()?.dir ||
-      preview.projectId !== this.selection()?.projectId
+      preview.projectDir !== active?.dir ||
+      !sameWikiProject(preview, active)
     )
       throw Error('预览已过期，请重新预览草稿。');
     const previous = this.list().find((job) => job.file === preview.file);
@@ -60,7 +59,7 @@ export class DraftShares {
       dir: preview.projectDir,
       repo: preview.repo,
       projectId: preview.projectId,
-      memberLogin: this.selection()?.memberLogin,
+      memberLogin: active.memberLogin,
       progress: '正在核对草稿',
     };
     this.jobs.set(token, job);

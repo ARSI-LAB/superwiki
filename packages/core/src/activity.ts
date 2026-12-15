@@ -5,7 +5,7 @@ import { repositoryFileUrl } from './wiki-links.js';
 import { hasLabel, openRepositoryIssues } from './github-items.js';
 import { issueTimeline, assignmentReplies, humanStep } from './issue-replies.js';
 import { checkMemberLogin, currentLogin, github, repoSlug } from './adapters.js';
-import { binding, local, locked, readJson, writeJson } from './local.js';
+import { binding, local, locked, readJson, sameRepository, sameWikiProject, writeJson } from './local.js';
 import { memberDirectory, validWikiSegment } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
 import { readSubmissions, type Submission } from './submission-state.js';
@@ -282,18 +282,26 @@ export interface TeamQuestion {
   body: string;
 }
 
-export async function createBounty(projectDir: string, draft: TeamQuestion, turnId?: string) {
+export async function createBounty(
+  projectDir: string,
+  draft: TeamQuestion,
+  turn?: { repo: string; projectId: string; turnId: string },
+) {
   const started = Date.now();
   const project = await binding(projectDir);
+  if (turn && !sameWikiProject(project, turn)) throw Error('项目绑定已变更，请重新打开。');
   const { repo, projectId } = project;
   if (typeof draft?.title !== 'string' || !draft.title.trim()) throw Error('请填写问题标题。');
   if (typeof draft.body !== 'string' || !draft.body.trim()) throw Error('请填写问题正文。');
+  const turnId = turn?.turnId;
+  const title = draft.title.trim();
+  const body = turnId ? draft.body.trimEnd() : draft.body;
   const actor = await currentLogin().catch((error) => {
     throw new Error('GitHub 暂时无法连接或登录已失效，请核对 gh auth status 后重试。', { cause: error });
   });
   checkMemberLogin(project.memberLogin, actor);
   const key = createHash('sha256')
-    .update(JSON.stringify([actor, turnId, draft.title.trim(), draft.body]))
+    .update(JSON.stringify([actor.toLowerCase(), turnId, title, body]))
     .digest('hex');
   const file = await local(project, 'state', 'question-' + key + '.json');
   const lock = await local(project, 'state', 'question-' + key + '.lock');
@@ -305,7 +313,7 @@ export async function createBounty(projectDir: string, draft: TeamQuestion, turn
     const marker = turnId
       ? '<!-- superwiki:chat ' +
         createHash('sha256')
-          .update(JSON.stringify([projectId, turnId, 'issue', draft.title, draft.body]))
+          .update(JSON.stringify([projectId, turnId, 'issue', title, body]))
           .digest('hex') +
         ' -->'
       : '<!-- superwiki:question ' + id + ' -->';
@@ -346,11 +354,11 @@ export async function createBounty(projectDir: string, draft: TeamQuestion, turn
         '--label',
         'project:' + projectId,
         '--title',
-        '[团队提问] ' + draft.title.trim(),
+        '[团队提问] ' + title,
         '--body-file',
         '-',
       ],
-      { input: turnId ? draft.body.trimEnd() + '\n\n' + marker : marker + '\n\n' + draft.body },
+      { input: turnId ? body + '\n\n' + marker : marker + '\n\n' + body },
     ).catch(async (error) => {
       if (turnId) {
         const existing = await findPostedQuestion().catch(() => undefined);
@@ -518,7 +526,7 @@ async function readActivityFile(file: string) {
 export async function readCachedActivity(projectDir: string): Promise<Activity | null> {
   const p = await binding(projectDir);
   const saved = await readActivityFile(await local(p, 'state/activity-v4.json'));
-  if (!saved || saved.repo !== p.repo || !isUser(saved.login, p.memberLogin)) return null;
+  if (!saved || !sameRepository(saved.repo, p.repo) || !isUser(saved.login, p.memberLogin)) return null;
   return {
     login: saved.login,
     limited: saved.limited,
@@ -668,12 +676,15 @@ export async function listActivity(projectDir: string): Promise<Activity> {
       stale: false,
       refreshedAt: new Date().toISOString(),
     };
-    await writeJson(cache, { ...result, repo: p.repo, login });
+    await writeJson(cache, { ...result, repo: p.repo, login }).catch(() => {
+      // A failed cache write must not replace fresh GitHub results with older tasks.
+    });
     return result;
   } catch (e) {
     const prev = await readActivityFile(cache);
     const account = login ?? p.memberLogin;
-    const valid = prev?.repo === p.repo && account && isUser(prev.login, account) ? prev : null;
+    const valid =
+      prev && sameRepository(prev.repo, p.repo) && account && isUser(prev.login, account) ? prev : null;
     const items: ActivityItem[] = [...(valid?.items || [])];
     for (const r of memberRecords(account)) {
       const kind = r.kind === 'issue' ? 'conflict' : 'submission';

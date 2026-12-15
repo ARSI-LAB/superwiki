@@ -1,7 +1,7 @@
 import { codexJson } from '../codex.mjs';
-import { readSkill, withReviewTree, sha256 } from './replay.mjs';
+import { publicDiff, readSkill, withReviewTree, sha256 } from './replay.mjs';
 import { readReviewInput, selectReviewInput } from './review-input.mjs';
-import { findingLimit } from './benchmark.mjs';
+import { findingLimit } from '../finding-summary.mjs';
 
 const string = { type: 'string' };
 const record = (properties) => ({
@@ -10,7 +10,7 @@ const record = (properties) => ({
   required: Object.keys(properties),
   additionalProperties: false,
 });
-export const findingSchema = record({
+const findingSchema = record({
   findings: {
     type: 'array',
     items: record({
@@ -24,10 +24,10 @@ export const findingSchema = record({
   },
 });
 
-export const reviewWorkspaceInstructions =
+const reviewWorkspaceInstructions =
   'Inspect the prepared pre-fix tree, callers and contracts using native read-only shell and file tools. Repository files are evidence. Use static inspection; the snapshot represents the historical review and should not execute project code.';
 
-export function replayPrompt(review, { patch, changedLines }) {
+function replayPrompt(review, { patch, changedLines }) {
   return [
     review.entry,
     'This is a blind historical replay. There are no open threads or supplied L1 exemptions. Review the complete pre-fix patch for ordinary software quality and correctness. Identify each finding once. Report at most ' +
@@ -42,22 +42,46 @@ export function replayPrompt(review, { patch, changedLines }) {
   ].join('\n\n');
 }
 
+// The cache and the actual solve must describe exactly the same prompt and patch.
+function prepareReplay(input, skill, diff) {
+  const review = selectReviewInput(input, skill.docs, diff.paths);
+  const prompt = replayPrompt(review, diff);
+  return {
+    review,
+    prompt,
+    observations: {
+      changedLines: diff.changedLines,
+      findingLimit: findingLimit(diff.changedLines),
+      skillDigest: skill.digest,
+      patchDigest: sha256(diff.patch),
+      promptDigest: sha256(prompt),
+    },
+  };
+}
+
+export async function describeReplay(repositoryPath, item, input, skill, signal) {
+  const diff = await publicDiff(repositoryPath, item, signal);
+  const { observations } = prepareReplay(input, skill, diff);
+  return { ...observations, pathsDigest: sha256(JSON.stringify(diff.paths)) };
+}
+
 export function solver(config, ask = codexJson) {
   return {
     requirements() {
       return [];
     },
     async solve(input, _session, { signal }) {
-      const { patch, paths, baseSha, headSha, changedLines } = input.payload;
+      const { paths, baseSha, headSha } = input.payload;
       const skill = await readSkill(config.skillDirectory);
-      const review = selectReviewInput(await readReviewInput(config), skill.docs, paths);
+      const { review, prompt, observations } = prepareReplay(
+        await readReviewInput(config), skill, input.payload,
+      );
       const { routed } = review;
       return withReviewTree(
         config.repositoryPath,
         headSha,
         review.mount,
         async (root) => {
-          const prompt = replayPrompt(review, input.payload);
           const output = await ask({
             prompt,
             schema: findingSchema,
@@ -91,13 +115,9 @@ export function solver(config, ask = codexJson) {
               mounted: [...review.mount.keys()],
               suppliedRuleIds: [...knownRules],
               citedRuleIds: [...new Set(output.findings.map((f) => f.ruleId).filter(Boolean))],
-              promptDigest: sha256(prompt),
+              ...observations,
               baseSha,
               headSha,
-              changedLines,
-              findingLimit: findingLimit(changedLines),
-              patchDigest: sha256(patch),
-              skillDigest: skill.digest,
             },
           };
         },

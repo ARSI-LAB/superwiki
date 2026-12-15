@@ -126,6 +126,29 @@ async function session(dir, cwd, name, source) {
   return file;
 }
 
+test('多远端批量采集按代码项目区分同名会话，同项目副本只提取一次', async (t) => {
+  const { root, model, state, save } = await setup(t);
+  state.repositories['other/project'] = { id: 999, full_name: 'Other/Project', fork: false };
+  await save();
+  const dir = await checkout(root, 'client', 'Other/Project', 'anna');
+  await git(dir, 'remote', 'rename', 'origin', 'second');
+  await git(dir, 'remote', 'add', 'primary', 'git@github.com:Team/Main.git');
+  const folder = path.join(root, 'codex/sessions');
+  await session(folder, dir, 'common', 'Team/Main');
+  await session(path.join(folder, 'copy'), dir, 'common', 'Team/Main');
+  await session(path.join(folder, 'other'), dir, 'common', 'Other/Project');
+  const collect = () => collectRecentSessions(dir, '1970-01-01');
+  const { failures, sessions } = await collect();
+  assert.deepEqual(failures, []);
+  assert.equal(sessions.length, 2);
+  const paths = (items) => items.map((item) => item.experiences[0].sourcePath).sort();
+  const sources = paths(sessions);
+  assert.notEqual(sources[0], sources[1]);
+  assert.deepEqual(paths((await collect()).sessions), sources);
+  assert.equal(model.requests.length, 2);
+  assert.equal(model.managerRequests.length, 2);
+});
+
 test('唯一非 origin 远端定位本地草稿，跨项目重名保留原件和引用', async (t) => {
   const { root, model, state, save } = await setup(t);
   state.repositories['other/project'] = { id: 999, full_name: 'Other/Project', fork: false };

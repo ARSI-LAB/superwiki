@@ -20,10 +20,14 @@ export async function launchMemberWorker(member: MemberPaths, task: Task, once =
   const logFile = join(member.root, 'assistant.log');
   const child = await spawnWorker(
     [
+      '--repo',
+      member.project.repo,
       '--project-id',
       member.project.projectId,
       '--member-project',
       member.project.projectDir,
+      '--member-login',
+      member.project.memberLogin,
       '--member-task',
       task,
       ...(once ? ['--once'] : []),

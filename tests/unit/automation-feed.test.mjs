@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { createAutomationFeed } from '../../apps/desktop/src/renderer/automation-feed.ts';
+
+test('侧栏和设置页共享一个串行轮询，保存后晚到的旧状态和错误都不能覆盖结果', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const feed = createAutomationFeed();
+  const pending = [];
+  const seen = [];
+  const off = feed.subscribe(() => seen.push(feed.snapshot().value));
+  const stop = feed.start(() => {
+    const item = Promise.withResolvers();
+    pending.push(item);
+    return item.promise;
+  });
+  t.mock.timers.tick(12000);
+  assert.equal(pending.length, 1);
+  feed.update('已保存');
+  pending[0].resolve('保存前');
+  await setImmediate();
+  assert.deepEqual(feed.snapshot(), { value: '已保存' });
+  t.mock.timers.tick(2000);
+  feed.update('再次保存');
+  pending[1].reject(Error('旧读取失败'));
+  await setImmediate();
+  assert.deepEqual(feed.snapshot(), { value: '再次保存' });
+  t.mock.timers.tick(2000);
+  pending[2].reject(Error('暂时离线'));
+  await setImmediate();
+  assert.equal(feed.snapshot().value, '再次保存');
+  assert.match(feed.snapshot().error.message, /暂时离线/);
+  off();
+  t.mock.timers.tick(2000);
+  pending[3].resolve('恢复');
+  await setImmediate();
+  assert.deepEqual(feed.snapshot(), { value: '恢复' });
+  assert.deepEqual(seen, ['已保存', '再次保存', '再次保存']);
+  t.mock.timers.tick(2000);
+  stop();
+  pending[4].resolve('切换前的项目');
+  await setImmediate();
+  t.mock.timers.tick(2000);
+  assert.equal(pending.length, 5);
+  assert.equal(feed.snapshot().value, '恢复');
+});

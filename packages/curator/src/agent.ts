@@ -81,9 +81,12 @@ export async function runIsolatedCodex<T>(
       'web_search="disabled"',
       '-c',
       'project_doc_max_bytes=0',
-      ...(options
-        ? ['--disable', 'hooks', '--disable', 'plugins', '--enable', 'skip_host_skill_discovery']
-        : []),
+      '--disable',
+      'hooks',
+      '--disable',
+      'plugins',
+      '--enable',
+      'skip_host_skill_discovery',
       ...(endpoint?.args ?? []),
       '--output-schema',
       schema,

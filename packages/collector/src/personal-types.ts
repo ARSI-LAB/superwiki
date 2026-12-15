@@ -64,5 +64,4 @@ export interface Ledger {
 export interface View {
   pages: Map<string, Page>;
   base: string | null;
-  fingerprint: string;
 }

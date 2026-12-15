@@ -372,7 +372,9 @@ export async function prepareReply(
           const latest = await check();
 
           if (
-            !latest.comments.some((c) => c.author?.login?.toLowerCase() === login && c.body.endsWith(marker))
+            !latest.comments.some(
+              (c) => c.author?.login?.toLowerCase() === login && c.body.trimEnd().endsWith(marker),
+            )
           ) {
             const checked = await checkAutomaticComment(p, signal, '转人工说明', reason.trim());
             await check();

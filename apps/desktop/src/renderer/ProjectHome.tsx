@@ -1,7 +1,6 @@
-import { useRef, useState } from 'react';
 import { HomeQuestion } from './HomeQuestion';
 import { Icon } from './Icon';
-import { CopyPrompt } from './ui';
+import { CopyPrompt, useTabs } from './ui';
 import { useWorkbench } from './workbench';
 import './project-home.css';
 
@@ -82,8 +81,7 @@ function WorkflowDetail({ flow }: { flow: (typeof workflows)[number] }) {
 
 export function ProjectHome() {
   const { home } = useWorkbench();
-  const [active, setActive] = useState(0);
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const { active, tabProps } = useTabs(workflows.length);
   return (
     <div className="project-home">
       <header className="project-home-heading">
@@ -120,41 +118,12 @@ export function ProjectHome() {
               <button
                 key={id}
                 type="button"
-                role="tab"
+                {...tabProps(index)}
                 id={id}
                 className="workflow-toggle"
-                ref={(node) => {
-                  tabs.current[index] = node;
-                }}
                 aria-label={flow.title}
                 aria-describedby={id + '-hint'}
                 aria-controls={id + '-detail'}
-                aria-selected={active === index}
-                tabIndex={active === index ? 0 : -1}
-                onClick={() => setActive(index)}
-                onKeyDown={(event) => {
-                  const last = workflows.length - 1;
-                  let next;
-                  switch (event.key) {
-                    case 'ArrowRight':
-                      next = (index + 1) % workflows.length;
-                      break;
-                    case 'ArrowLeft':
-                      next = (index + last) % workflows.length;
-                      break;
-                    case 'Home':
-                      next = 0;
-                      break;
-                    case 'End':
-                      next = last;
-                      break;
-                    default:
-                      return;
-                  }
-                  event.preventDefault();
-                  setActive(next);
-                  tabs.current[next]?.focus();
-                }}
               >
                 <span className="workflow-icon">
                   <Icon name={flow.icon} />

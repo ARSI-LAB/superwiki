@@ -4,6 +4,75 @@ import { writeFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 
+function contrast(foreground, background) {
+  const luminance = (color) => {
+    const [r, g, b] = color.match(/[\d.]+/g).map((channel) => {
+      const x = Number(channel) / 255;
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const a = luminance(foreground);
+  const b = luminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('深色模式下首页提示词、自动化开关和模型输入框占位文字清晰可辨', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { page } = await fixture.openProfile(fixture.data);
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  const panel = page.getByRole('tabpanel');
+  const quote = await panel.locator('blockquote').evaluate((el) => getComputedStyle(el).color);
+  const background = await panel
+    .locator('.workflow-content')
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  assert.ok(contrast(quote, background) >= 4.5);
+  await page.getByRole('button', { name: '团队自动化', exact: true }).click();
+  const tracks = page.locator('.assistant-switch-track');
+  await tracks.first().waitFor();
+  for (const track of await tracks.all()) {
+    const [knob, rail] = await track.evaluate((el) => [
+      getComputedStyle(el, '::before').backgroundColor,
+      getComputedStyle(el).backgroundColor,
+    ]);
+    assert.ok(contrast(knob, rail) >= 3);
+  }
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const [placeholder, input] = await page
+    .locator('.collector-settings input[placeholder]')
+    .first()
+    .evaluate((el) => [getComputedStyle(el, '::placeholder').color, getComputedStyle(el).backgroundColor]);
+  assert.ok(contrast(placeholder, input) >= 4.5);
+});
+
+test('最小窗口中长标题不遮挡草稿操作，清空搜索后可继续输入', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const file = path.join(fixture.project, '.superwiki/projects/example/team-wiki/storefront/drafts/long.md');
+  const title = '订单确认后预览环境未刷新的排查步骤与处理记录'.repeat(10);
+  await writeFile(file, '# ' + title + '\n\n检查缓存和版本。');
+  const { page, app } = await fixture.openProfile(fixture.data);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
+  await page.getByRole('button', { name: '待分享', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: '搜索草稿' });
+  await search.fill('不存在的草稿');
+  await page.getByRole('button', { name: '清空搜索' }).press('Enter');
+  assert.ok(await search.evaluate((el) => el === document.activeElement));
+  const detail = page.getByRole('region', { name: '草稿详情' });
+  assert.equal(await detail.getByRole('heading', { level: 2 }).first().getAttribute('title'), title);
+  const edit = detail.getByRole('button', { name: '编辑草稿' });
+  const bounds = await detail.boundingBox();
+  const action = await edit.boundingBox();
+  assert.ok(action.y + action.height < bounds.y + bounds.height / 2);
+  await edit.click();
+  const editor = detail.getByLabel('草稿正文');
+  await editor.waitFor();
+  const box = await editor.boundingBox();
+  assert.ok(box.y + 120 <= bounds.y + bounds.height);
+  assert.ok((await editor.inputValue()).includes(title));
+});
+
 test('搜索提问与未发送消息按上下文恢复，当前项目的 Markdown 可核对后导入并按正文查找', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);

@@ -67,7 +67,14 @@ async function view(p: Project, g: Group): Promise<Preview> {
     repo: p.repo,
     changes,
     base: g.base,
-    hash: core.experienceDigest([p.repo, p.projectId, p.memberLogin, g.id, changes, g.conflict]),
+    hash: core.experienceDigest([
+      p.repo.toLowerCase(),
+      p.projectId,
+      p.memberLogin,
+      g.id,
+      changes,
+      g.conflict,
+    ]),
     pr: {
       ...(g.conflict ? { kind: 'issue' as const } : {}),
       title: g.conflict ? core.conflictIssueTitle(g.conflict.question) : g.title.slice(0, 230),
@@ -260,10 +267,7 @@ export async function publish(
     const g = await refreshGroup(p, l, path, found);
     if (g.published) return confirmed(g.published);
     const v = await view(p, g);
-    if (
-      (expected?.hash ?? g.previewHash) !== v.hash ||
-      (expected && (expected.repo !== p.repo || expected.projectId !== p.projectId))
-    )
+    if ((expected?.hash ?? g.previewHash) !== v.hash || (expected && !core.sameWikiProject(expected, p)))
       throw Error('经验或变更组已变化，请重新预览并确认。');
     const login = (await core.currentLogin()).toLowerCase();
     if (login !== p.memberLogin || v.pr?.login !== login) throw Error('当前 GitHub 账号与成员经验不匹配。');

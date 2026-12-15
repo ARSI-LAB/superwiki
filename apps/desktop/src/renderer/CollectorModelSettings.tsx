@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react';
 import { api, errorText } from './model';
 import { Button } from './ui';
 
+// Match the collector's saved-key comparison, including equivalent trailing slashes.
+function sameService(left: string, right: string) {
+  const endpoint = (value: string) => URL.parse(value)?.href.replace(/\/+$/, '');
+  const url = endpoint(left);
+  return !!url && url === endpoint(right);
+}
+
 export function CollectorModelSettings() {
   const [form, setForm] = useState<Awaited<ReturnType<typeof api.collectorSettings>>>();
   const [secret, setSecret] = useState('');
@@ -94,7 +101,11 @@ export function CollectorModelSettings() {
                   type="url"
                   value={form.baseUrl}
                   placeholder="https://example.com/v1"
-                  onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+                  onChange={(e) => {
+                    const baseUrl = e.target.value;
+                    if (!sameService(form.baseUrl, baseUrl)) setSecret('');
+                    setForm({ ...form, baseUrl });
+                  }}
                 />
               </label>
               <label>
@@ -111,7 +122,9 @@ export function CollectorModelSettings() {
                   autoComplete="new-password"
                   value={secret}
                   placeholder={
-                    form.hasKey && savedUrl === form.baseUrl ? '已配置，留空沿用' : '输入此服务的 API Key'
+                    form.hasKey && sameService(savedUrl, form.baseUrl)
+                      ? '已配置，留空沿用'
+                      : '输入此服务的 API Key'
                   }
                   onChange={(e) => setSecret(e.target.value)}
                 />

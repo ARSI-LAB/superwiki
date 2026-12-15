@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeGitTree, type TreeEdit } from './git-tree.js';
 import { checkMemberLogin, currentLogin, git, gitBytes } from './adapters.js';
-import { binding, local, locked, readJson, writeJson } from './local.js';
+import { binding, local, locked, readJson, sameWikiProject, writeJson } from './local.js';
 import { checkWikiPath } from './wiki-tree.js';
 import { mirror, snapshotState } from './knowledge.js';
 import { publishWikiRevision, verifyWikiReceipt, type WikiRevision } from './wiki-publish.js';
@@ -30,7 +30,7 @@ async function session<T>(
     const dir = await mirror(project);
     const file = await local(project, 'state/wiki-editor.json');
     const saved = await readJson<Session>(file);
-    if (saved && saved.repo !== project.repo) throw Error('编辑工作区与当前知识库不匹配。');
+    if (saved && !sameWikiProject(saved, project)) throw Error('编辑工作区与当前知识库不匹配。');
     let s = saved;
     if (!s || refresh) {
       const snapshot = await snapshotState(project);

@@ -183,6 +183,12 @@ switch (command) {
       emit([(state.issues ?? []).map((i) => ({ body: i.body, user: i.author, html_url: i.url }))]);
       break;
     }
+    const comments = args[3]?.match(/\/issues\/(\d+)\/comments\?per_page=100$/);
+    if (comments && args[2] === '--slurp') {
+      const issue = state.issues.find((i) => i.number === Number(comments[1]));
+      emit([issue.comments.map((c) => ({ body: c.body, user: c.author, html_url: issue.url }))]);
+      break;
+    }
     const timeline = args[3]?.match(/\/issues\/(\d+)\/timeline\?per_page=100$/);
     if (timeline && args[2] === '--slurp') {
       const issue = [...(state.issues ?? []), ...Object.values(state.pulls ?? {})].find(
@@ -213,6 +219,11 @@ switch (command) {
     const body = readFileSync(0, 'utf8');
     issue.comments.push({ author: { login }, body });
     issue.timeline?.push({ event: 'commented', user: { login }, body });
+    if (state.loseCommentResponse) {
+      delete state.loseCommentResponse;
+      writeFileSync(store, JSON.stringify(state));
+      process.exit(1);
+    }
     writeFileSync(store, JSON.stringify(state));
     emit(issue.url);
     break;

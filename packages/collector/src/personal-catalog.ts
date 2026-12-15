@@ -7,20 +7,27 @@ import {
   memberDirectory,
   personalPage,
   readJson,
+  sameRepository,
   snapshotState,
   submissionStateFile,
   type Project,
 } from '@superwiki/core';
 import type { Group, Ledger, Page, View } from './personal-types.js';
 
-export function ledgerPath(p: Project) {
+function personalPath(p: Project, ...parts: string[]) {
   return local(
     p,
     'state',
     'personal-experience',
     experienceDigest([p.repo.toLowerCase(), p.projectId, p.memberLogin]).slice(0, 24),
-    'ledger.json',
+    ...parts,
   );
+}
+export function ledgerPath(p: Project) {
+  return personalPath(p, 'ledger.json');
+}
+export function stageFile(p: Project, groupId: string, name: string) {
+  return personalPath(p, 'staged', groupId, name);
 }
 export const active = (g: Group) => !g.obsolete && !g.closed && !g.published && !g.withdrawalPending;
 export async function readLedger(path: string): Promise<Ledger> {
@@ -64,8 +71,7 @@ function archivedOriginal(owner: Group | undefined, published: Group[], name: st
 export async function catalog(p: Project, ledger: Ledger): Promise<View> {
   const login = p.memberLogin!,
     snap = await snapshotState(p);
-  const pages = new Map<string, Page>(),
-    baseline = new Map<string, string>();
+  const pages = new Map<string, Page>();
   if (snap) {
     const archive = await local(
       p,
@@ -79,7 +85,6 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
         'utf8',
       );
       pages.set(name, { name, body, remote: body });
-      baseline.set('archive/' + name, experienceDigest(body));
     }
   }
   const groups = Object.values(ledger.groups);
@@ -89,7 +94,8 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
       return (
         !group.obsolete &&
         !group.rejected &&
-        pr?.repo === p.repo &&
+        pr &&
+        sameRepository(pr.repo, p.repo) &&
         pr.login === login &&
         pr.id === group.id &&
         pr.kind !== 'issue' &&
@@ -134,11 +140,10 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
             'receipt',
           ),
         );
-        if (receipt?.repo === p.repo && remote !== null && !managed) continue;
+        if (receipt && sameRepository(receipt.repo, p.repo) && remote !== null && !managed) continue;
       }
       if (remote === body) continue;
       pages.set(name, { name, body, remote, localFile: file });
-      baseline.set('local/' + file, hash);
     }
   }
   // Include edits made in the single-file staging area as material for a new decision.
@@ -147,7 +152,6 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
       file = group.selected!.file;
     const body = (await maybeRead(file))?.toString('utf8');
     if (body !== undefined && body !== c.after) {
-      baseline.set('edited/' + file, experienceDigest(body));
       pages.set(c.name, {
         name: c.name,
         body,
@@ -156,11 +160,7 @@ export async function catalog(p: Project, ledger: Ledger): Promise<View> {
       });
     }
   }
-  return {
-    pages,
-    base: snap?.commit ?? null,
-    fingerprint: experienceDigest([...baseline].sort(([a], [b]) => a.localeCompare(b))),
-  };
+  return { pages, base: snap?.commit ?? null };
 }
 export function overlay(base: View, groups: Group[]): Map<string, Page> {
   const pages = new Map(base.pages);
@@ -184,15 +184,4 @@ export function overlay(base: View, groups: Group[]): Map<string, Page> {
     }
   }
   return pages;
-}
-export function stageFile(p: Project, groupId: string, name: string) {
-  return local(
-    p,
-    'state',
-    'personal-experience',
-    experienceDigest([p.repo.toLowerCase(), p.projectId, p.memberLogin]).slice(0, 24),
-    'staged',
-    groupId,
-    name,
-  );
 }

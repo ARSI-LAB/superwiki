@@ -1,5 +1,17 @@
 import { useCallback, useRef } from 'react';
 
+// Resizing a navigation list or tab strip should keep keyboard focus in view.
+// If focus is elsewhere, keep the current selection visible instead.
+export function keepCurrentVisible(container: HTMLElement | null, selector = '[aria-current="page"]') {
+  if (!container) return;
+  const observer = new ResizeObserver(() => {
+    const row = container.querySelector(':focus') ?? container.querySelector(selector);
+    row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+  observer.observe(container);
+  return () => observer.disconnect();
+}
+
 // React detaches the previous selection before attaching the next one, including
 // when the router replaces the filter buttons. Only the decorative marker moves.
 export function useSelectionMarker(axis: 'horizontal' | 'vertical') {

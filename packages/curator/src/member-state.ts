@@ -112,7 +112,7 @@ export async function memberPaths(cwd: string) {
   );
   return {
     root,
-    project,
+    project: { ...project, memberLogin: project.memberLogin },
     bountyLock,
     config: join(root, 'config.json'),
     replies: join(root, 'replies.json'),
@@ -121,7 +121,7 @@ export async function memberPaths(cwd: string) {
 export type MemberPaths = Awaited<ReturnType<typeof memberPaths>>;
 export async function configAt(p: MemberPaths): Promise<MemberConfig> {
   const stored = await readJson<MemberConfig>(p.config);
-  if (stored) {
+  if (typeof stored?.enabled === 'boolean' && stored.login === p.project.memberLogin) {
     try {
       return optionsFor(stored, {});
     } catch {
@@ -131,7 +131,7 @@ export async function configAt(p: MemberPaths): Promise<MemberConfig> {
   return {
     ...memberDefaults,
     enabled: false,
-    login: p.project.memberLogin!,
+    login: p.project.memberLogin,
     enabledAt: new Date().toISOString(),
   };
 }

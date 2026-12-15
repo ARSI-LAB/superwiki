@@ -1,5 +1,5 @@
 import type { LoaderFunctionArgs } from 'react-router-dom';
-import type { ActivitySource } from '../shared';
+import { activityRoute } from './activity-list';
 import { api, errorText } from './model';
 
 export async function draftsLoader({ request }: LoaderFunctionArgs) {
@@ -27,14 +27,11 @@ async function linkedBounty(number: number) {
 }
 
 export async function activityLoader({ request }: LoaderFunctionArgs) {
-  const { pathname, searchParams } = new URL(request.url);
-  const filter = searchParams.get('filter') || 'all';
-  const source: ActivitySource = pathname === '/bounties' && filter === 'all' ? 'bounties' : 'personal';
-  const number = Number(searchParams.get('item'));
-  const linkedItem = Number.isSafeInteger(number) && number > 0 ? number : null;
+  const url = new URL(request.url);
+  const { filter, source, linkedItem } = activityRoute(url);
   const [cached, linkedQuestion] = await Promise.all([
     api.activityCache(source).catch(() => null),
-    pathname === '/bounties' && linkedItem ? linkedBounty(linkedItem) : null,
+    url.pathname === '/bounties' && linkedItem ? linkedBounty(linkedItem) : null,
   ]);
   return { filter, source, cached, linkedItem, linkedQuestion };
 }

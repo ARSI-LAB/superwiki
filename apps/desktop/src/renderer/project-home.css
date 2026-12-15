@@ -191,9 +191,6 @@
   font-size: 12px;
   font-weight: 400;
 }
-.workflow-toggle:hover {
-  background: var(--sidebar);
-}
 .workflow-toggle:hover:not([aria-selected='true']) {
   background: #f3f5f9;
 }
@@ -295,7 +292,7 @@
 }
 .workflow-prompts blockquote {
   margin: 12px 0 15px;
-  color: #46546a;
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.72;
   padding: 0 0 0 12px;
@@ -402,9 +399,6 @@
 .home-question-form textarea:focus-visible {
   outline: none;
 }
-.home-question-form textarea::placeholder {
-  color: var(--muted);
-}
 .home-question-shortcut {
   color: var(--muted);
   font-size: 13px;
@@ -478,17 +472,14 @@
   font-size: 13px;
 }
 .chat-scroll {
+  height: 100%;
+  scrollbar-gutter: stable both-edges;
   overflow: auto;
   overscroll-behavior: contain;
 }
-.chat-turn,
-.chat-empty {
-  padding: 24px 8px;
+.chat-turn {
+  padding: 24px clamp(6px, 1.8vw, 22px);
   overflow-wrap: anywhere;
-}
-.chat-empty {
-  text-align: center;
-  color: var(--muted);
 }
 .chat-question {
   width: fit-content;
@@ -538,16 +529,6 @@
   color: var(--muted);
   font-size: 13px;
 }
-.chat-sources ul {
-  margin: 4px 0;
-  list-style: none;
-  padding: 0;
-}
-.chat-sources a {
-  color: var(--primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .knowledge-chat .home-question-form {
   margin-top: 8px;
 }
@@ -567,13 +548,6 @@
   position: relative;
   min-height: 0;
 }
-.chat-scroll {
-  height: 100%;
-  scrollbar-gutter: stable both-edges;
-}
-.chat-turn {
-  padding-inline: clamp(6px, 1.8vw, 22px);
-}
 .chat-turn + .chat-turn {
   border-top: 1px solid var(--line);
 }
@@ -581,9 +555,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  margin: 6px 0 4px;
+  list-style: none;
+  padding: 0;
 }
 .chat-sources a {
+  color: var(--primary);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -632,6 +609,9 @@
   align-content: end;
 }
 .chat-empty {
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--muted);
   margin: 0;
   padding: 12px 8px 18px;
 }

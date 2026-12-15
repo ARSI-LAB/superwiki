@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { withProjectSelection } from '@superwiki/core';
 import { runMember } from './member-worker.js';
 import { runCurator } from './curator-worker.js';
 
@@ -7,6 +8,7 @@ try {
     options: {
       'project-id': { type: 'string' },
       'member-project': { type: 'string' },
+      'member-login': { type: 'string' },
       'member-task': { type: 'string' },
       repo: { type: 'string' },
       once: { type: 'boolean' },
@@ -16,9 +18,14 @@ try {
     },
   });
   if (values['member-project']) {
-    const task = values['member-task'];
+    const dir = values['member-project'];
+    const { repo, 'project-id': projectId, 'member-login': memberLogin, 'member-task': task } = values;
+    if (!repo || !projectId || !memberLogin) throw Error('缺少成员助手的项目绑定。');
     if (task !== 'review' && task !== 'scan') throw Error('缺少成员助手任务类型。');
-    await runMember(values['member-project'], task, values.once, values['project-id']);
+    // Pin the parent's selection before the worker reads any member state or takes a lease.
+    await withProjectSelection({ dir, repo, projectId, memberLogin }, () =>
+      runMember(dir, task, values.once),
+    );
   } else {
     if (!values.repo) throw new Error('请用 --repo owner/name 指定团队知识库');
     if (

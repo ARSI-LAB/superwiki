@@ -62,6 +62,7 @@ export {
   checkConflict,
   type ExperienceConflict,
 } from './personal-experience.js';
+export { sessionSource, sessionSourceLine } from './session-source.js';
 export { publishWikiRevision, readWikiPull, verifyWikiReceipt } from './wiki-publish.js';
 export { snapshotState, mirror } from './knowledge.js';
 export { atomicWrite, maybeRead, writeNewFile } from './local.js';
@@ -79,6 +80,8 @@ export {
 } from './activity.js';
 export type { Snapshot } from './knowledge.js';
 export {
+  sameRepository,
+  sameWikiProject,
   matchesSelection,
   withProjectSelection,
   binding,

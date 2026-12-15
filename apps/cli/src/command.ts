@@ -28,6 +28,7 @@ export const options = {
   'poll-minutes': { type: 'string', hint: '<分钟>' },
   'keep-local-skill': { type: 'boolean', hint: '保留本地修改过的 SuperWiki Skill 文件并继续接入' },
   'from-agent': { type: 'boolean', hint: '标记由项目 Agent 发起的同步，用于本地使用统计' },
+  limit: { type: 'string', hint: '<条数>  仅显示排在前面的指定条数，默认显示全部' },
   'project-id': { type: 'string', hint: '<标识> Wiki 中的项目目录名' },
   title: { type: 'string', hint: '<名称> 项目显示名' },
   once: { type: 'boolean', hint: '仅执行一轮' },

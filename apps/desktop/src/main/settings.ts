@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { repoSlug, projectId as validateId } from '@superwiki/core';
+import { repoSlug, sameWikiProject, projectId as validateId } from '@superwiki/core';
 import type { Appearance, ProjectSelection, Workspace } from '../shared.js';
 
 interface TeamSettings {
@@ -39,9 +39,7 @@ function directory(value: unknown) {
   return typeof value === 'string' && path.isAbsolute(value) ? value : invalid();
 }
 export function findTeam(settings: Settings, repo: string, projectId: string) {
-  return settings.teams.find(
-    (team) => team.repo.toLowerCase() === repo.toLowerCase() && team.projectId === projectId,
-  );
+  return settings.teams.find((team) => sameWikiProject(team, { repo, projectId }));
 }
 export function reviewScope(settings: Settings, repo: string, projectId: string) {
   const team = findTeam(settings, repo, projectId);
@@ -89,8 +87,12 @@ export function remember(
     dir,
   );
 }
-function firstSelection(teams: TeamSettings[], preferredRepo?: string): ProjectSelection | null {
-  const team = teams.find((team) => team.repo === preferredRepo) ?? teams[0];
+function firstSelection(teams: TeamSettings[], preferred?: TeamSettings): ProjectSelection | null {
+  const team = preferred
+    ? (teams.find((item) => sameWikiProject(item, preferred)) ??
+      teams.find((item) => item.repo.toLowerCase() === preferred.repo.toLowerCase()) ??
+      teams[0])
+    : teams[0];
   return team ? { repo: team.repo, projectId: team.projectId, dir: team.dirs[0]! } : null;
 }
 export function removeProject(settings: Settings, selection = settings.active): Settings {
@@ -109,7 +111,7 @@ export function removeProject(settings: Settings, selection = settings.active): 
   return {
     ...settings,
     teams,
-    active: removingActive ? firstSelection(teams, teamToRemove.repo) : settings.active,
+    active: removingActive ? firstSelection(teams, teamToRemove) : settings.active,
   };
 }
 function wikiNames(repos: string[]) {

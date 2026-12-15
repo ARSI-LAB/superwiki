@@ -22,9 +22,13 @@ test('ESLint 在实际工作区配置中执行包依赖和 Electron 进程边界
     [curator, "export * from '@superwiki/core/src/local.js'", ['private']],
     [core, "export { app } from 'electron'", ['electron']],
     [renderer, "export const load = () => import('node:fs/promises')", ['browser']],
+    [renderer, 'export const load = () => import(`node:fs/promises`)', ['browser']],
+    [renderer, 'export const load = () => import(`@superwiki/core/wiki-links`)', []],
     [renderer, "export * from 'fs/promises'", ['browser']],
     [renderer, "export * from '@superwiki/core'", ['browser']],
     [renderer, "export * from '../main/ipc.js'", ['process']],
+    [renderer, "export * from '../main'", ['process']],
+    [renderer, "export type { Workspace } from '../shared.js'", []],
   ];
   for (const [filePath, code, expected] of cases) {
     const [result] = await eslint.lintText(code, { filePath });

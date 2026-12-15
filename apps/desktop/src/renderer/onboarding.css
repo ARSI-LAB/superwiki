@@ -223,7 +223,7 @@
 .visibility-row label {
   font-size: 14px;
 }
-.setup-section input,
+.setup-section input:not([type='radio']),
 .setup-section select {
   width: 100%;
   min-height: 40px;

@@ -127,19 +127,25 @@ export const projectCommands = [
   defineCommand({
     name: 'wiki search',
     argument: '<关键词>',
-    description: '搜索正式知识并返回固定版本链接',
-    async run({ project, argument }) {
+    flags: ['limit'],
+    description: '搜索团队知识和成员经验并返回固定版本链接',
+    async run({ project, argument, values }) {
+      const limit = values.limit === undefined ? undefined : Number(values.limit);
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+        throw new core.SuperWikiError('INVALID_ARGUMENT', '--limit 需要填写正整数。');
       const { snapshot, entries } = await core.listKnowledge(project, argument.trim());
       return {
         snapshot,
-        entries: entries.map((entry) => core.knowledgeSource(snapshot, entry)),
+        entries: entries.slice(0, limit).map((entry) => core.knowledgeSource(snapshot, entry)),
+        ...(limit !== undefined && entries.length > limit && { total: entries.length }),
       };
     },
     format(result) {
-      const { snapshot, entries } = result;
+      const { snapshot, entries, total } = result;
       return [
         `知识快照 · ${snapshot.repo} @ ${snapshot.commit}`,
         snapshot.stale && '上次同步使用了离线缓存',
+        total && `显示前 ${entries.length} 条，共 ${total} 条`,
         ...entries.map((entry) => entry.title + '\n  ' + entry.url),
         !entries.length && '没有匹配的正式知识条目',
       ]
@@ -226,7 +232,7 @@ export const projectCommands = [
       return (
         [
           ...result.items.map((i) => `#${i.number}  ${i.title}  [${i.state}]`),
-          result.limited && '仅显示最近 100 条问题',
+          result.limited && '历史记录最多显示 100 条，另含开放的人工待办',
         ]
           .filter(Boolean)
           .join('\n') || '暂无团队问题'

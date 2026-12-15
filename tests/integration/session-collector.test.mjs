@@ -65,7 +65,10 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     env.FORK_GITHUB_STATE,
     JSON.stringify({
       login: 'member',
-      repositories: { 'example/source-code': { id: 1, full_name: 'example/source-code', fork: false } },
+      repositories: {
+        'example/source-code': { id: 1, full_name: 'example/source-code', fork: false },
+        'example/another': { id: 2, full_name: 'example/another', fork: false },
+      },
     }),
   );
   const run = async (...args) =>
@@ -213,7 +216,7 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
   await assert.rejects(run(file), /503/);
   const pendingProgress = await readFile(progressPath, 'utf8');
   const saved = JSON.parse(pendingProgress);
-  assert.equal(saved.sourceKeys.length, 1);
+  assert.equal(Object.values(saved.latest)[0].sourceKeys.length, 1);
   const rawFiles = await readdir(path.join(state, 'state', 'personal-experience'), { recursive: true });
   const raw = rawFiles.find(
     (n) =>
@@ -426,6 +429,20 @@ test('指定会话只发一次筛选后的请求，并按有效输入版本安�
     hints,
     /existing_topic_hints.*verify-checkpoint.*report-entrypoint|existing_topic_hints.*report-entrypoint.*verify-checkpoint/,
   );
+
+  // The same logical thread may appear in two differently scoped code repositories.
+  const switchOrigin = (repo) =>
+    exec('git', ['remote', 'set-url', 'origin', 'git@github.com:example/' + repo + '.git'], { cwd: project });
+  await switchOrigin('another');
+  const other = await run(multi);
+  assert.notEqual(other.experiences[0].sourcePath, firstTopicFile);
+  await switchOrigin('source-code');
+  const beforeRetry = model.requests.length;
+  const original = await run(multi);
+  assert.equal(original.status, 'unchanged');
+  assert.deepEqual(original.experiences, revised.experiences);
+  assert.deepEqual(original.changeSets, revised.changeSets);
+  assert.equal(model.requests.length, beforeRetry);
 });
 
 test('超出单项摘录的中段变化也会改变会话版本', async (t) => {

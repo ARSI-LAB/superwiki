@@ -1,6 +1,7 @@
 // Apply before truncation so cutting a credential cannot leave a readable fragment.
+const privateKey = /-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi;
 const secrets = [
-  /-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|$)/gi,
+  privateKey,
   /\b(?:sk-(?:proj-|admin-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]{10,})\b/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
 ];
@@ -35,6 +36,22 @@ const loggedCredentials = [
   ['\\b' + credentialName.source + '=', shellValue.source],
   [assignment, fieldValue.source],
 ].map(([label, value]) => new RegExp('(' + label + ')(' + value + ')', 'gi'));
+// These values can span multiple fields or contain a URL themselves. Mask
+// the entire value before splitting out ordinary diagnostic links.
+const cookieHeader = /^([ \t]*(?:[<>*+-][ \t]*|\[[^\]\r\n]+\][ \t]+)?(?:set-)?cookie:[ \t]*)([^\r\n]+)/gim;
+const cookieOption = new RegExp('(--cookie(?:=|[ \\t]+))(' + shellValue.source + ')', 'gi');
+const urlCredential = new RegExp(
+  /(?<![\w?&#-])/.source +
+    '(--' +
+    credentialName.source +
+    /(?:=|[ \t]+)/.source +
+    '|' +
+    assignment +
+    ')' +
+    /(?=["']?[a-z][a-z\d+.-]*:\/\/)/.source +
+    /("(?:\\.|[^"\\\r\n])*(?:"|$)|'[^'\r\n]*(?:'|$)|(?:\\.|&(?!&)|[^\s"'\\;&|<>])+)/.source,
+  'gim',
+);
 const urlText =
   /(\b(?:https?|ssh|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/(?:\[[\da-f:.]+\]|[^\s"'<>|\x60)\[\]])+)/gi;
 const secretKey = new RegExp(
@@ -86,7 +103,7 @@ function maskField(match: string, name: string, value: string) {
   const quote = /^["']/.test(value) && value.at(-1) === value[0] ? value[0]! : '';
   const suffix = quote ? '' : (value.match(/[`),，。；、]+$/)?.[0] ?? '');
   const content = quote ? value.slice(1, -1) : value.slice(0, value.length - suffix.length);
-  return maskedValue(content) ? match : name + quote + maskedSecret + quote + suffix;
+  return maskedValue(content.trimEnd()) ? match : name + quote + maskedSecret + quote + suffix;
 }
 
 function redactFields(text: string, knownKey: string) {
@@ -97,11 +114,7 @@ function redactFields(text: string, knownKey: string) {
     );
   for (const pattern of secrets) safe = safe.replace(pattern, maskedSecret);
   if (knownKey) safe = safe.replaceAll(knownKey, () => maskedSecret);
-  safe = safe
-    .replace(quotedHeader, (match, quote: string, name: string) =>
-      maskedValue(match.slice(quote.length + name.length, -1)) ? match : quote + name + maskedSecret + quote,
-    )
-    .replace(chineseCredential, (value) => (value.endsWith(maskedSecret) ? value : maskedSecret));
+  safe = safe.replace(chineseCredential, (value) => (value.endsWith(maskedSecret) ? value : maskedSecret));
   for (const pattern of loggedCredentials) safe = safe.replace(pattern, maskField);
   return safe;
 }
@@ -109,6 +122,15 @@ function redactFields(text: string, knownKey: string) {
 // Experience text keeps diagnostic details such as addresses, paths and ordinary URL parameters.
 export function redactExperienceText(text: string, knownKey = '') {
   return text
+    .replace(privateKey, maskedSecret)
+    .replace(cookieHeader, maskField)
+    .replace(quotedHeader, (match, quote: string, name: string) =>
+      maskedValue(match.slice(quote.length + name.length, -1).trimEnd())
+        ? match
+        : quote + name + maskedSecret + quote,
+    )
+    .replace(urlCredential, maskField)
+    .replace(cookieOption, maskField)
     .split(urlText)
     .map((part, index) => (index % 2 ? redactUrlCredentials(part, knownKey) : redactFields(part, knownKey)))
     .join('')
@@ -116,23 +138,29 @@ export function redactExperienceText(text: string, knownKey = '') {
 }
 
 export function redact(text: string, { keepCredentialNames = false } = {}) {
-  let safe = text.replace(urlText, (value) => {
-    const url = URL.parse(value);
-    if (!url) return '[redacted]';
-    const safeAnchor =
-      url.hostname === 'github.com' &&
-      /^#(?:L\d+(?:-L\d+)?|issuecomment-\d+|discussion_r\d+)$/.test(url.hash);
-    if (!url.username && !url.password && !url.search && (!url.hash || safeAnchor)) return value;
-    url.username = '';
-    url.password = '';
-    url.search = '';
-    if (!safeAnchor) url.hash = '';
-    return url.href;
-  });
+  const hideCredential = keepCredentialNames ? maskField : () => '[redacted]';
+  let safe = text
+    .replace(privateKey, '[redacted]')
+    .replace(cookieHeader, '$1[redacted]')
+    .replace(quotedHeader, keepCredentialNames ? '$1$2[redacted]$1' : '$1[redacted]$1')
+    .replace(urlCredential, hideCredential)
+    .replace(cookieOption, hideCredential)
+    .replace(urlText, (value) => {
+      const url = URL.parse(value);
+      if (!url) return '[redacted]';
+      const safeAnchor =
+        url.hostname === 'github.com' &&
+        /^#(?:L\d+(?:-L\d+)?|issuecomment-\d+|discussion_r\d+)$/.test(url.hash);
+      if (!url.username && !url.password && !url.search && (!url.hash || safeAnchor)) return value;
+      url.username = '';
+      url.password = '';
+      url.search = '';
+      if (!safeAnchor) url.hash = '';
+      return url.href;
+    });
   for (const pattern of secrets) safe = safe.replace(pattern, '[redacted]');
   safe = safe.replace(authorizationValue, '[redacted]');
   if (keepCredentialNames) {
-    safe = safe.replace(quotedHeader, '$1$2[redacted]$1');
     for (const pattern of loggedCredentials)
       safe = safe.replace(pattern, (_match, name: string, value: string) => {
         const quote = /^["']/.test(value) && value.at(-1) === value[0] ? value[0] : '';

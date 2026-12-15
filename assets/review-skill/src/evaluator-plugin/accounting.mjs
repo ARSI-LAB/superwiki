@@ -2,7 +2,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { codexJson } from '../codex.mjs';
 
 // The SDK local scheduler executes the Cordis plugins in this process.
-export const evaluationScope = new AsyncLocalStorage();
+const evaluationScope = new AsyncLocalStorage();
+
+export function withAccounting(context, run) {
+  return evaluationScope.run(context, run);
+}
+
 export function modelCall(requireAccounting) {
   return async (options) => {
     const context = evaluationScope.getStore();

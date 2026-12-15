@@ -52,9 +52,46 @@ test('无效的个人自动化配置恢复为关闭状态', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'superwiki-config-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const config = path.join(root, 'config.json');
-  await writeFile(config, JSON.stringify({ ...memberDefaults, enabled: true, frequency: 'unknown' }));
-  const result = await configAt({ config, project: { memberLogin: 'demo' } });
-  assert.deepEqual(result, { ...memberDefaults, enabled: false, login: 'demo', enabledAt: result.enabledAt });
+  for (const invalid of [{ frequency: 'unknown' }, { enabled: 'false' }, { login: 'other' }]) {
+    await writeFile(config, JSON.stringify({ ...memberDefaults, login: 'demo', enabled: true, ...invalid }));
+    const result = await configAt({ config, project: { memberLogin: 'demo' } });
+    assert.deepEqual(result, {
+      ...memberDefaults,
+      enabled: false,
+      login: 'demo',
+      enabledAt: result.enabledAt,
+    });
+  }
+});
+
+test('成员助手在读取配置和取锁前核对启动时的仓库、项目和成员', async (t) => {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'superwiki-worker-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await exec('git', ['init', '-q', dir]);
+  await mkdir(path.join(dir, '.superwiki'));
+  const project = { repo: 'example/wiki', projectId: 'storefront', memberLogin: 'demo' };
+  await writeFile(path.join(dir, '.superwiki/config.json'), JSON.stringify(project));
+  const start = ({ repo, projectId, memberLogin }) =>
+    exec(
+      process.execPath,
+      [
+        path.join(path.dirname(cli), 'curator.js'),
+        '--member-project',
+        dir,
+        '--member-task',
+        'review',
+        '--repo',
+        repo,
+        '--project-id',
+        projectId,
+        '--member-login',
+        memberLogin,
+      ],
+      { env: { ...process.env, SUPERWIKI_MEMBER_HOME: path.join(dir, 'assistants') } },
+    );
+  for (const changed of [{ repo: 'other/wiki' }, { projectId: 'other' }, { memberLogin: 'other' }])
+    await assert.rejects(start({ ...project, ...changed }), /项目绑定已变化/);
+  await start({ ...project, repo: 'Example/Wiki' });
 });
 
 test('分钟间隔从开启时间起算，跳过休眠期间错过的重复触发', () => {
@@ -162,7 +199,7 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
       }
       else if (detail.comments.at(-1)?.body==='请按意见修订') await call('revise_submission',{edits:JSON.stringify([{path:detail.thread.files[0],body:'# 已按意见修订并验证'}])});
       else if (detail.comments.at(-1)?.body==='已经解决') {}
-      else if(detail.comments.at(-1)?.body==='需要现场验证') await call('request_human',{reason:'请在 Windows 现场补充日志。'});
+      else if(detail.comments.findLast(c=>c.author?.login==='alice')?.body==='需要现场验证') await call('request_human',{reason:'请在 Windows 现场补充日志。'});
       else if(detail.comments.some(c=>c.body==='请自动回复')) await call('send_reply',{body:'已核实当前版本。'});
       else if (prompt.includes('本次仅允许使用 prepare_reply')) await call('prepare_reply',{body:'回放检查通过，请核对版本。'});
       else await call('send_reply',{body:'自动核验回放通过。'});
@@ -593,6 +630,14 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   const held = (await store()).issues[0];
   assert.ok(held.labels.some((l) => l.name === 'needs-human'));
   assert.match(held.comments.at(-1).body, /Windows 现场/);
+  // The comment reached GitHub, but the label handoff did not. Preserve the original receipt.
+  const notice = held.comments.at(-1);
+  handoff.issues[0].comments.push({ ...notice, body: notice.body + '\n' });
+  await save(handoff);
+  await scan();
+  const recovered = (await store()).issues[0];
+  assert.ok(recovered.labels.some((l) => l.name === 'needs-human'));
+  assert.deepEqual(recovered.comments, handoff.issues[0].comments);
   await scan();
   assert.equal((await store()).issues[0].comments.length, held.comments.length);
   const resolved = await store();

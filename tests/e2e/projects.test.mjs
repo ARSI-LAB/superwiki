@@ -24,6 +24,40 @@ test('项目设置在源码运行和安装版中都显示应用更新', async (t
   }
 });
 
+test('移除失效目录期间不能取消，写入失败后可返回项目菜单', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const config = path.join(fixture.data, 'project-workspaces.json');
+  const settings = JSON.parse(await readFile(config, 'utf8'));
+  const missing = path.join(fixture.temp, 'missing');
+  settings.teams[0].dirs.push(missing);
+  await writeFile(config, JSON.stringify(settings));
+  const { page, app } = await fixture.openProfile(fixture.data);
+  const release = await app.evaluateHandle(({ BrowserWindow }) => {
+    const gate = Promise.withResolvers();
+    BrowserWindow.getAllWindows()[0].webContents.ipc.handleOnce('superwiki:removeProject', async () => {
+      await gate.promise;
+      throw Error('模拟项目移除失败');
+    });
+    return gate.resolve;
+  });
+  await page.getByRole('button', { name: /^切换项目/ }).click();
+  await page.getByTitle(missing, { exact: true }).click();
+  const remove = page.getByRole('button', { name: '从工作台移除该记录' });
+  await remove.click();
+  const dialog = page.getByRole('dialog', { name: '从工作台移除此项目？' });
+  await dialog.getByRole('button', { name: '确认移除' }).click();
+  await dialog.getByRole('button', { name: '正在移除…', disabled: true }).waitFor();
+  const cancel = dialog.getByRole('button', { name: '取消' });
+  assert.ok(await cancel.isDisabled());
+  await page.keyboard.press('Escape');
+  assert.ok(await dialog.isVisible());
+  await release.evaluate((finish) => finish());
+  await dialog.getByRole('alert').filter({ hasText: '模拟项目移除失败' }).waitFor();
+  await cancel.click();
+  await remove.waitFor();
+});
+
 test('多检出和跨 Wiki 切换、移除与重新打开', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture, { notified: [fixture.repo + '#1'] });
@@ -746,6 +780,27 @@ test('已接入的成员先选知识库再选本地目录，离线也能打开�
   await page.getByRole('heading', { name: '待分享', level: 1 }).waitFor();
 });
 
+test('工作台登记的仓库与本地绑定仅大小写不同时仍能看到分享回执', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const settingsFile = path.join(f.data, 'project-workspaces.json');
+  const settings = JSON.parse(await readFile(settingsFile, 'utf8'));
+  settings.teams[0].repo = f.repo.toUpperCase();
+  await writeFile(settingsFile, JSON.stringify(settings));
+  const { page } = await f.openProfile(f.data);
+  assert.equal((await page.evaluate(() => window.superwiki.home())).team.repo, f.repo.toUpperCase());
+  const preview = await page.evaluate(async () => {
+    const file = await window.superwiki.createExampleDraft();
+    const draft = await window.superwiki.draft(file);
+    await window.superwiki.save(file, '# 同一仓库的分享\n核对回执。', draft.body);
+    return window.superwiki.preview(file);
+  });
+  assert.equal(preview.repo, f.repo);
+  await page.evaluate((token) => window.superwiki.startShare(token), preview.token);
+  await page.getByRole('button', { name: '已提交 PR #1', exact: true }).click();
+  await page.getByRole('button', { name: '打开分享 PR', exact: true }).waitFor();
+});
+
 test('同一目录由外部改绑后，旧会话无法更改新成员的自动分享设置', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
@@ -791,9 +846,12 @@ test('切换 GitHub 账号后可从项目设置确认并重新接入原项目', 
   assert.equal(JSON.parse(await readFile(config, 'utf8')).memberLogin, 'demo');
   await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, login: 'chris' }));
   await rejoin.click();
-  await page.getByRole('alert').filter({ hasText: 'GitHub 账号已变化' }).waitFor();
+  const accountError = page.getByRole('alert').filter({ hasText: 'GitHub 账号已变化' });
+  await accountError.waitFor();
   assert.equal(JSON.parse(await readFile(config, 'utf8')).memberLogin, 'demo');
   await writeFile(f.env.GH_STATE, JSON.stringify({ ...host, login: 'bob' }));
+  await button('刷新项目').click();
+  await accountError.waitFor({ state: 'hidden' });
   await rejoin.click();
   await button('进入项目').click();
   await page.getByRole('heading', { name: '团队知识库', level: 1 }).waitFor();

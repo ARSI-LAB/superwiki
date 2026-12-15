@@ -1,8 +1,49 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
 import { api } from './model';
+
+export function useTabs(count: number) {
+  const [active, setActive] = useState(0);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function tabProps(index: number) {
+    return {
+      role: 'tab',
+      'aria-selected': active === index,
+      tabIndex: active === index ? 0 : -1,
+      ref: (node: HTMLButtonElement | null) => {
+        tabs.current[index] = node;
+      },
+      onClick: () => setActive(index),
+      onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+        let next;
+        switch (event.key) {
+          case 'ArrowRight':
+            next = (index + 1) % count;
+            break;
+          case 'ArrowLeft':
+            next = (index + count - 1) % count;
+            break;
+          case 'Home':
+            next = 0;
+            break;
+          case 'End':
+            next = count - 1;
+            break;
+          default:
+            return;
+        }
+        event.preventDefault();
+        setActive(next);
+        tabs.current[next]?.focus();
+      },
+    };
+  }
+
+  return { active, tabProps };
+}
 
 export function TriggerModes<T extends string>({
   label,
@@ -270,6 +311,7 @@ export function Modal({
   actions,
   close,
   preventCancel,
+  focusBody,
   container = document.body,
 }: {
   title: string;
@@ -277,9 +319,11 @@ export function Modal({
   actions: ReactNode;
   close(): void;
   preventCancel?: boolean;
+  focusBody?: boolean;
   container?: HTMLElement;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const errorMessage = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const { error } = useWorkbench();
   useLayoutEffect(() => {
@@ -297,6 +341,10 @@ export function Modal({
     }
     return () => node?.close();
   }, []);
+  useLayoutEffect(() => {
+    // Disabling a pending action can leave focus on the document body.
+    if (error && document.activeElement === document.body) errorMessage.current?.focus();
+  }, [error]);
   return createPortal(
     <dialog
       ref={dialog}
@@ -313,10 +361,12 @@ export function Modal({
     >
       <div className="modal">
         <h2 id={headingId}>{title}</h2>
-        <div className="modal-body">{children}</div>
+        <div className="modal-body" tabIndex={focusBody ? 0 : undefined}>
+          {children}
+        </div>
         <footer className="modal-footer">
           {error && (
-            <div className="message error" role="alert">
+            <div ref={errorMessage} className="message error" role="alert" tabIndex={-1}>
               {error}
             </div>
           )}

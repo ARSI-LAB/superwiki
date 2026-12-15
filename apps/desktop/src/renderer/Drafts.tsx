@@ -2,7 +2,7 @@ import { SessionDraftPrompt } from './SessionDraftPrompt';
 import type { draftsLoader } from './loaders';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate, useRevalidator } from 'react-router-dom';
-import { api, errorText, when } from './model';
+import { api, errorText, pendingDrafts, when } from './model';
 import { Icon } from './Icon';
 import { DraftDiff } from './DraftDiff';
 import { MarkdownArticle } from './SharePreview';
@@ -120,7 +120,7 @@ function Editor({ draft }: { draft: Draft }) {
   }, [flush, report]);
   return (
     <section className="detail draft-detail" aria-label="草稿详情">
-      <div className="toolbar flex flex-wrap items-center justify-between">
+      <div className="draft-toolbar flex flex-wrap items-center justify-between">
         <div className="draft-identity">
           <h2 title={draft.title}>{draft.title}</h2>
           <span
@@ -301,11 +301,12 @@ export function Drafts() {
   const location = useLocation();
   const { busy, go, run, shares, home } = useWorkbench();
   const [filter, setFilter] = useState('');
+  const search = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState<
     Awaited<ReturnType<typeof api.previewDraftImport>> & (typeof loaded.imports)[number]
   >();
   const latestShare = shares.findLast((s) => s.result);
-  const drafts = loaded.drafts.filter((item) => !shares.some((s) => s.file === item.file && s.result));
+  const drafts = pendingDrafts(loaded.drafts, shares);
   const term = filter.trim().toLowerCase();
   const titleMatches = (item: Draft) => (item.title + ' ' + item.id).toLowerCase().includes(term);
   const visibleDrafts = drafts
@@ -432,8 +433,8 @@ export function Drafts() {
         </section>
       )}
       {drafts.length ? (
-        <div className="split draft-workspace">
-          <section className="index" aria-label="草稿列表">
+        <div className="draft-workspace">
+          <section className="draft-index" aria-label="草稿列表">
             <div className="draft-search">
               <div className="draft-count">
                 <strong>草稿</strong>
@@ -444,6 +445,7 @@ export function Drafts() {
               <div className="draft-query">
                 <Icon name="search" />
                 <input
+                  ref={search}
                   type="search"
                   aria-label="搜索草稿"
                   placeholder="标题、标识或正文"
@@ -456,7 +458,14 @@ export function Drafts() {
               {!visibleDrafts.length && (
                 <div className="draft-no-results">
                   <p role="status">没有匹配的草稿</p>
-                  <Button action={() => setFilter('')}>清空搜索</Button>
+                  <Button
+                    action={() => {
+                      setFilter('');
+                      search.current?.focus();
+                    }}
+                  >
+                    清空搜索
+                  </Button>
                 </div>
               )}
               {visibleDrafts.map((item) => (

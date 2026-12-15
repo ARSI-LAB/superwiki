@@ -163,9 +163,12 @@ export async function configureMember(
     return snapshot(p);
   });
 }
-export async function resumeMember(project: string) {
+export async function resumeMember(project: string, prepare?: () => void | Promise<unknown>) {
   const p = await memberPaths(project);
+  if (!(await configAt(p)).enabled) return false;
+  await prepare?.();
   return locked(join(p.root, 'settings.lock'), async () => {
+    // The member may have disabled automation while the environment was being prepared.
     const config = await configAt(p);
     if (!config.enabled) return false;
     await startWorkers(p, config);

@@ -7,6 +7,28 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 
+test('团队自动化首次读取失败时保留导航，原页重试恢复操作', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { app, page } = await fixture.openProfile(fixture.data);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.ipc.handle('superwiki:status', () => {
+      throw Error('团队状态暂时不可用');
+    });
+  });
+  const navigation = page.getByRole('navigation', { name: '团队维护' });
+  await navigation.getByRole('button', { name: '团队自动化', exact: true }).click();
+  await page.getByRole('heading', { name: '团队自动化暂时无法打开' }).waitFor();
+  await page.getByRole('alert').filter({ hasText: '团队状态暂时不可用' }).waitFor();
+  assert.ok(await navigation.isVisible());
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.ipc.removeHandler('superwiki:status');
+  });
+  await page.getByRole('button', { name: '重试', exact: true }).press('Enter');
+  await page.getByRole('region', { name: '改进代码审查规则' }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: '团队自动化暂时无法打开' }).count(), 0);
+});
+
 test('识别主仓时移除项目会中止旧会话的手动检查', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
@@ -82,6 +104,27 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
   await card.getByRole('alert').getByText('请输入 1 到 10080 的整数分钟。').waitFor();
   await settingsSaved();
   assert.equal((await config()).config.tasks.reviewSkill.schedule.intervalMinutes, 1440);
+  for (const action of [
+    card.getByRole('button', { name: '运行一次' }),
+    card.getByRole('switch'),
+    page.getByRole('button', { name: '开启团队自动化' }),
+  ]) {
+    await action.click();
+    assert.ok(await minutes.evaluate((input) => input === document.activeElement));
+  }
+  assert.equal((await config()).running, false);
+  assert.equal(await card.getByRole('switch').isChecked(), false);
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.ipc.handleOnce('superwiki:configureCurator', () => {
+      throw Error('写入失败');
+    });
+  });
+  await minutes.fill('90');
+  await minutes.press('Enter');
+  await page.getByRole('alert').filter({ hasText: '设置未保存' }).waitFor();
+  assert.equal(await minutes.inputValue(), '1440');
+  assert.ok(await card.getByRole('button', { name: '运行一次' }).isDisabled());
+  assert.ok(await page.getByRole('button', { name: '开启团队自动化' }).isDisabled());
   await minutes.fill('120');
   await minutes.press('Enter');
   await settingsSaved();

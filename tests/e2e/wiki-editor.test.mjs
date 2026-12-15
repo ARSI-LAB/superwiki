@@ -95,6 +95,11 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   await search.press('ArrowDown');
   assert.equal(await tree.locator('button.file:focus').count(), 1);
   await search.fill('河谷观测记录');
+  for (const key of ['ArrowDown', 'Enter', 'Escape']) {
+    await search.dispatchEvent('keydown', { key, isComposing: true });
+    assert.equal(await search.inputValue(), '河谷观测记录');
+    assert.ok(await search.evaluate((field) => field === document.activeElement));
+  }
   await search.press('Enter');
   assert.equal(await search.inputValue(), '');
   assert.equal(await page.locator('.detail .source').innerText(), inland);
@@ -118,6 +123,11 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   assert.match(await file(inland).getAttribute('aria-current'), /^(true|page)$/);
   assert.match(await article.innerText(), /河谷观测记录/);
   assert.equal(await page.locator('.detail .source').innerText(), inland);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const selectedBackground = () => file(inland).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const selectedColor = await selectedBackground();
+  await file(inland).hover();
+  assert.equal(await selectedBackground(), selectedColor);
 
   assert.equal(await button('成员目录').count(), 0);
   await search.fill('海况核验');
@@ -140,6 +150,53 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   await button('刷新知识').click();
   await page.getByText('查看同步失败原因').waitFor({ state: 'detached' });
 });
+
+test('自动保存返回前撤销编辑，不切换文件也会将原文保存到工作区', { timeout: 45000 }, async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { page, app } = await fixture.openProfile(fixture.data);
+  await page.getByRole('button', { name: '知识库', exact: true }).click();
+  await page.getByRole('button', { name: '编辑知识库', exact: true }).click();
+  const surface = page.locator('.monaco-editor .view-lines');
+  await surface.waitFor();
+  const file = await page.locator('.ide-tab.current button').first().getAttribute('title');
+  const read = () =>
+    page.evaluate(async (file) => {
+      const { revision } = await window.superwiki.wikiEditor();
+      return (await window.superwiki.wikiFile(revision, file)).text;
+    }, file);
+  const original = await read();
+  // 只拦截首个请求，转交真实的主进程保存，等撤销完成才把结果交还编辑器。
+  const delayed = await app.evaluateHandle(({ BrowserWindow }) => {
+    const start = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const { ipc } = BrowserWindow.getAllWindows()[0].webContents;
+    ipc.handleOnce('superwiki:changeWikiFile', (_event, _session, revision, change) => {
+      start.resolve({ revision, change });
+      return reply.promise;
+    });
+    return { request: start.promise, finish: reply.resolve };
+  });
+  await surface.click({ position: { x: 8, y: 8 } });
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.press(modifier + '+a');
+  // 单键替换是一条撤销记录，带空格的整句输入会被 Monaco 拆成多条。
+  await page.keyboard.press('x');
+  const request = await delayed.evaluate(({ request }) => request);
+  const written = await page.evaluate(
+    ({ revision, change }) => window.superwiki.changeWikiFile(revision, change),
+    request,
+  );
+  assert.equal(await read(), 'x');
+  await page.keyboard.press(modifier + '+z');
+  await surface.getByText('storefront', { exact: false }).first().waitFor();
+  const status = page.locator('.ide-save-status');
+  assert.equal(await status.innerText(), '正在保存…');
+  await delayed.evaluate(({ finish }, result) => finish(result), written);
+  await status.filter({ hasText: '已保存到本地' }).waitFor();
+  assert.equal(await read(), original);
+});
+
 test('工作区并发更新时可复制未保存的文字并退出编辑，保留最新文件', async (t) => {
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture);
@@ -193,7 +250,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   const fixture = await desktopFixture(t);
   await prepareWorkspace(fixture);
   const { env, git, gitdir, repo } = fixture;
-  const { page } = await fixture.openProfile(fixture.data);
+  const { page, app } = await fixture.openProfile(fixture.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
   await button('知识库').click();
@@ -231,7 +288,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   await button('新建文件').click();
   await page.getByLabel('仓库相对路径').fill('storefront/workflow/editor/编辑验收.md');
   await button('保存文件路径').click();
-  await ready();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   await replaceText('# 交接说明\n\n请附上恢复轮次。\n');
   await button('保存').click();
   await ready();
@@ -259,6 +316,30 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
     .waitFor();
   await tabs.getByTitle('storefront/workflow/editor/编辑验收.md', { exact: true }).click();
   await page.getByRole('heading', { name: '交接说明' }).waitFor();
+  await replaceText('# 交接说明\n\n请附上恢复轮次。\n\n## 关闭标签前的补充\n');
+  await tabs.getByRole('button', { name: '关闭 storefront/workflow/editor/编辑验收.md' }).click();
+  await tabs
+    .getByTitle('storefront/workflow/editor/编辑验收.md', { exact: true })
+    .waitFor({ state: 'detached' });
+  await surface
+    .getByText(/补充交接记录/)
+    .first()
+    .waitFor();
+  await editorSearch.fill('编辑验收');
+  await editorSearch.press('Enter');
+  await page.getByRole('heading', { name: '关闭标签前的补充' }).waitFor();
+  await button('查看改动').click();
+  await button('关闭改动视图').waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
+  await page.waitForFunction(() => {
+    const strip = document.querySelector('.ide-tabscroll');
+    const active = strip.querySelector('.current').getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    return innerWidth <= 760 && active.left >= bounds.left - 1 && active.right <= bounds.right + 1;
+  });
+  await button('关闭改动视图').click();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+  await page.getByRole('heading', { name: '关闭标签前的补充' }).waitFor();
   const separator = page.getByRole('separator', { name: '调整资源管理器宽度' });
   const width = Number(await separator.getAttribute('aria-valuenow'));
   await separator.press('ArrowRight');
@@ -278,16 +359,49 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   await button('删除文件').click();
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   await tabs.getByTitle('storefront/workflow/editor/编辑验收.md', { exact: true }).waitFor();
+  async function checkPendingChange(removing) {
+    const release = await app.evaluateHandle(({ BrowserWindow }) => {
+      const gate = Promise.withResolvers();
+      BrowserWindow.getAllWindows()[0].webContents.ipc.handleOnce('superwiki:changeWikiFile', async () => {
+        await gate.promise;
+        throw Error('模拟文件操作失败');
+      });
+      return gate.resolve;
+    });
+    const dialog = page.getByRole('dialog');
+    await button(removing ? '确认删除' : '保存文件路径').press('Enter');
+    const pending = dialog.getByRole('button', {
+      name: removing ? '正在删除…' : '正在保存…',
+      disabled: true,
+    });
+    await pending.waitFor();
+    assert.ok(await dialog.getByRole('button', { name: '取消' }).isDisabled());
+    assert.equal(await page.locator('#loading').isVisible(), false);
+    const input = dialog.getByLabel('仓库相对路径');
+    if (!removing) assert.equal(await input.isEditable(), false);
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isVisible());
+    // Chromium can retain focus on the disabled button until the next paint.
+    // Exercise the lost-focus case without racing the IPC response.
+    await pending.blur();
+    await release.evaluate((finish) => finish());
+    const error = dialog.getByRole('alert').filter({ hasText: '模拟文件操作失败' });
+    await error.waitFor();
+    assert.ok(await error.evaluate((el) => el === document.activeElement));
+    if (!removing) assert.ok(await input.isEditable());
+  }
   await button('移动或重命名').click();
   await page.getByLabel('仓库相对路径').fill('storefront/rule/交接验收.md');
+  await checkPendingChange(false);
   await button('保存文件路径').click();
-  await ready();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
   const disposable = 'storefront/workflow/editor/delete-check.md';
   await button('新建文件').click();
   await page.getByLabel('仓库相对路径').fill(disposable);
   await button('保存文件路径').click();
   await tabs.getByTitle(disposable, { exact: true }).waitFor();
   await button('删除文件').click();
+  await checkPendingChange(true);
   await button('确认删除').click();
   await tabs.getByTitle(disposable, { exact: true }).waitFor({ state: 'detached' });
   await button('返回正式知识').click();
@@ -353,7 +467,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   assert.equal((await git('--git-dir', gitdir, 'show', branch + ':storefront/' + name)).stdout, updated);
   assert.match(
     (await git('--git-dir', gitdir, 'show', branch + ':storefront/rule/交接验收.md')).stdout,
-    /恢复轮次/,
+    /恢复轮次[\s\S]*关闭标签前的补充/,
   );
   const retried = await page.evaluate(
     ([rev, repo]) => window.superwiki.publishWikiEdit(rev, '更新交接文件', repo),

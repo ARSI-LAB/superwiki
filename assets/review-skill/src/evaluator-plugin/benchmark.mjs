@@ -1,15 +1,6 @@
 import { codexJson } from '../codex.mjs';
 import { loadCases, publicDiff } from './replay.mjs';
-
-export const scoringProtocol = 'historical-label-match/v3';
-export const findingLimitPolicy = Object.freeze({ min: 3, max: 12, changedLinesPerFinding: 250 });
-
-export function findingLimit(changedLines) {
-  if (!Number.isSafeInteger(changedLines) || changedLines < 0)
-    throw Error('Expected a nonnegative integer changed-line count');
-  const { min, max, changedLinesPerFinding } = findingLimitPolicy;
-  return Math.min(max, Math.max(min, Math.ceil(changedLines / changedLinesPerFinding)));
-}
+import { findingLimit } from '../finding-summary.mjs';
 
 const categories = ['matched', 'unmatched'];
 const schema = {

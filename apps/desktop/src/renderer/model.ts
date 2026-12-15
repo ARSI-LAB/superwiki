@@ -1,6 +1,9 @@
-import type { DesktopApi } from '../shared';
+import type { DesktopApi, ShareStatus } from '../shared';
 
 export const api = window.superwiki;
+export function pendingDrafts<T extends { file: string }>(drafts: T[], shares: ShareStatus[]) {
+  return drafts.filter((item) => !shares.some((s) => s.file === item.file && s.result));
+}
 export const when = (t?: string | null) =>
   t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '尚无记录';
 export const base = (dir: string) => dir.split(/[/\\]/).filter(Boolean).at(-1) || dir;

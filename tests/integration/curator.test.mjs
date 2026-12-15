@@ -904,7 +904,7 @@ if(fs.existsSync(${JSON.stringify(packageProblem)})){
       const diff=await call('read_file',{path:'team_experience_diff.md',revision:'',start:'',count:''});
       assert.ok(diff.lines.length);
       await call('write_file',{path:'storefront/rule/fallback.md',body:'# 已复核 [依据](https://github.com/'+task.repo+'/blob/'+task.base+'/format.md)'});
-      await call('write_file',{path:'storefront/PROJECT.md',body:'# Wiki [验收](rule/fallback.md)'});
+      await call('write_file',{path:'storefront/PROJECT.md',body:'# Wiki [核实](rule/evidence.md) [验收](rule/fallback.md)'});
       assert.deepEqual(await call('check_changes',{}),{valid:true});
       fs.writeFileSync(output,JSON.stringify({status:'completed',summary:'通过文件工具复核'}));
     })().catch(error=>{console.error(error);process.exitCode=1;});
@@ -1099,11 +1099,39 @@ test('Dreaming 中断重试、完整 Skill 附件、格式迁移以及防止损�
   await assert.rejects(dream(slug, 'storefront', f.stateDir, f.host, false, migrate), /链接目标不存在/);
   await dream(slug, 'storefront', f.stateDir, f.host, false, async (dir) => {
     await migrate(dir);
-    await put(dir, 'storefront/skill/index.md', '[恢复](../runbooks/recover.md)');
+    await put(
+      dir,
+      'storefront/skill/index.md',
+      '[恢复](../runbooks/recover.md)\n[检查](refund-check/SKILL.md)',
+    );
     return '迁移并修复导航';
   });
   assert.equal(g(f.repo, ['show', 'main:' + next]), '# 恢复退款');
   assert.equal(g(f.repo, ['ls-tree', 'main', page]), '');
+});
+
+test('Dreaming 不能断开已有知识的最后一条入口，允许改换导航并保留原有孤页', async (t) => {
+  const index = 'storefront/skill/index.md';
+  const f = await fixture(t, async (work) => {
+    await put(work, index, '[恢复](restore/SKILL.md)');
+    await put(work, 'storefront/skill/restore/SKILL.md', '# 恢复\n[核对步骤](steps.md)');
+    await put(work, 'storefront/skill/restore/steps.md', '# 核对步骤');
+  });
+  const base = g(f.repo, ['rev-parse', 'main']);
+  await assert.rejects(
+    dream(slug, 'storefront', f.stateDir, f.host, false, async (dir) => {
+      await put(dir, index, '# 领域经验');
+      return '移除唯一入口';
+    }),
+    /失去导航入口.*restore\/SKILL\.md.*restore\/steps\.md/,
+  );
+  assert.equal(g(f.repo, ['rev-parse', 'main']), base);
+  const result = await dream(slug, 'storefront', f.stateDir, f.host, false, async (dir) => {
+    await put(dir, index, '# 领域经验');
+    await put(dir, 'storefront/PROJECT.md', '# Wiki\n[恢复](skill/restore/SKILL.md)');
+    return '将入口移至项目首页';
+  });
+  assert.match(g(f.repo, ['show', result.commit + ':storefront/PROJECT.md']), /restore\/SKILL\.md/);
 });
 
 test('Dreaming 缺失格式、原件修改、越界引用和坏链接均不推进进度', async (t) => {

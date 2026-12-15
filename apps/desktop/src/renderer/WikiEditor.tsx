@@ -1,16 +1,15 @@
 import { WikiDiff } from './WikiDiff';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLoaderData, useNavigate, type LoaderFunctionArgs } from 'react-router-dom';
-import { api, base, errorText } from './model';
+import { api, base } from './model';
 import { markdown } from './markdown';
 import { Button, Modal, Tool } from './ui';
 import { useWorkbench } from './workbench';
-
 import { fileShortcut, WikiLayout, WikiPath } from './WikiLayout';
 import { Icon } from './Icon';
-import { useSelectionMarker } from './useSelectionMarker';
+import { keepCurrentVisible, useSelectionMarker } from './useSelectionMarker';
 import { FileGlyph } from './EditorExplorer';
-import type { BufferState } from './CodePane';
+import { useWikiWorkspace, type FileAction } from './useWikiWorkspace';
 
 const CodePane = lazy(() => import('./CodePane'));
 export async function editorLoader({ request }: LoaderFunctionArgs) {
@@ -21,54 +20,10 @@ export async function editorLoader({ request }: LoaderFunctionArgs) {
   return { workspace, path, text: file?.text ?? null };
 }
 
-export function WikiEditor() {
-  const initial = useLoaderData<typeof editorLoader>();
-  const { run, save, busy, report, go, error } = useWorkbench();
-  const navigate = useNavigate();
-  const [saveFailed, setSaveFailed] = useState(false);
-  const session = useRef(initial.workspace);
-  const [workspace, setWorkspace] = useState(initial.workspace);
-  const [path, setPath] = useState(initial.path);
-  const [body, setBody] = useState(initial.text);
-  const saved = useRef(initial.text);
-  const [filter, setFilter] = useState('');
-  const [preview, setPreview] = useState(() => window.innerWidth >= 1050);
-  const [action, setAction] = useState<'new' | 'move' | 'remove' | 'review' | null>(null);
-  const [destination, setDestination] = useState('');
-  const [title, setTitle] = useState('');
-  const [submitFromFork, setSubmitFromFork] = useState(false);
-  const [forkRepo, setForkRepo] = useState('');
-  const pushRepo = submitFromFork ? forkRepo.trim() : workspace.repo;
-  const [diff, setDiff] = useState('');
-  const [reviewRevision, setReviewRevision] = useState('');
-  const [tabs, setTabs] = useState(initial.path ? [initial.path] : []);
-  const tabStrip = useRef<HTMLDivElement>(null);
-  const selectedTab = useSelectionMarker('horizontal');
-  useLayoutEffect(() => {
-    tabStrip.current?.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [path, action, tabs]);
-
-  const [position, setPosition] = useState([1, 1]);
+function EditorOutline({ body, jump }: { body: string | null; jump(line: number): void }) {
   const [openOutline, setOpenOutline] = useState(true);
-
-  const jump = useRef<((line: number) => void) | null>(null);
-  const [buffers] = useState(() => new Map<string, BufferState>());
-  useEffect(
-    () => () => {
-      for (const b of buffers.values()) b.model.dispose();
-      buffers.clear();
-    },
-    [buffers],
-  );
-  useEffect(() => {
-    for (const [p, b] of buffers)
-      if (!tabs.includes(p)) {
-        b.model.dispose();
-        buffers.delete(p);
-      }
-  }, [tabs, buffers]);
   const headings = useMemo(() => {
-    if (!path.toLowerCase().endsWith('.md') || !body) return [];
+    if (!body) return [];
     let fence = '';
     return body.split(/\r\n?|\n/).flatMap((line, i) => {
       const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
@@ -80,52 +35,61 @@ export function WikiEditor() {
       const m = !fence && /^(#{1,6})\s+(.+)/.exec(line);
       return m ? [{ line: i + 1, title: m[2], level: m[1].length }] : [];
     });
-  }, [path, body]);
-  const rendered = useMemo(
-    () => (preview && body && path.toLowerCase().endsWith('.md') ? markdown(body) : ''),
-    [preview, body, path],
+  }, [body]);
+  if (!headings.length) return null;
+  return (
+    <div className="ide-outline">
+      <button aria-expanded={openOutline} onClick={() => setOpenOutline(!openOutline)}>
+        <i className={openOutline ? 'expanded' : ''}>
+          <Icon name="right" />
+        </i>
+        大纲
+      </button>
+      {openOutline && (
+        <ul>
+          {headings.map((h) => (
+            <li key={h.line}>
+              <button onClick={() => jump(h.line)}>
+                <span>H{h.level}</span>
+                {h.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
-  const pendingSave = useRef(Promise.resolve());
-  const update = useCallback((w: typeof workspace) => {
-    session.current = w;
-    setWorkspace(w);
-  }, []);
-  const display = (p: string, text: string | null) => {
-    setSaveFailed(false);
-    setPath(p);
-    saved.current = text;
-    setBody(text);
-    if (p) setTabs((old) => (old.includes(p) ? old : [...old, p]));
-    setAction(null);
-  };
+}
+
+export function WikiEditor() {
+  const editor = useWikiWorkspace(useLoaderData<typeof editorLoader>());
+  const { workspace, file, tabs, review } = editor;
+  const { path, body } = file;
+  const { run, busy, report, go, error } = useWorkbench();
+  const navigate = useNavigate();
+  const [filter, setFilter] = useState('');
+  const [preview, setPreview] = useState(() => window.innerWidth >= 1050);
+  const [action, setAction] = useState<FileAction | null>(null);
+  const [destination, setDestination] = useState('');
+  const [title, setTitle] = useState('');
+  const [submitFromFork, setSubmitFromFork] = useState(false);
+  const [forkRepo, setForkRepo] = useState('');
+  const pushRepo = submitFromFork ? forkRepo.trim() : workspace.repo;
+  const tabStrip = useRef<HTMLDivElement>(null);
+  const selectedTab = useSelectionMarker('horizontal');
+  useLayoutEffect(() => keepCurrentVisible(tabStrip.current, '.current'), []);
   useLayoutEffect(() => {
-    const flush = () => {
-      const pending = pendingSave.current
-        .catch(() => {})
-        .then(async () => {
-          if (!path || body === null || saved.current === body) return;
-          try {
-            update(await api.changeWikiFile(session.current.revision, { kind: 'save', path, text: body }));
-            saved.current = body;
-            setSaveFailed(false);
-          } catch (cause) {
-            setSaveFailed(true);
-            throw cause;
-          }
-        });
-      pendingSave.current = pending;
-      return pending;
-    };
-    save.current = flush;
-    const timer =
-      body !== saved.current
-        ? setTimeout(() => void flush().catch((err) => report(errorText(err))), 450)
-        : undefined;
-    return () => {
-      clearTimeout(timer);
-      if (save.current === flush) save.current = null;
-    };
-  }, [body, path, save, report, update]);
+    tabStrip.current?.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [path, review, tabs]);
+
+  const [position, setPosition] = useState([1, 1]);
+  const jump = useRef<((line: number) => void) | null>(null);
+  const isMarkdown = /\.md$/i.test(path);
+  const rendered = useMemo(
+    () => (preview && body && isMarkdown ? markdown(body) : ''),
+    [preview, body, isMarkdown],
+  );
+  const saveFile = () => run(async () => report('已保存到本地工作区'));
   function copyAndLeave() {
     if (body === null) return;
     run(async () => {
@@ -134,63 +98,28 @@ export function WikiEditor() {
       report('已复制未保存的内容。重新打开编辑器后可对照最新版本粘贴。');
     }, false);
   }
-  async function select(p: string) {
-    const result = await api.wikiFile(session.current.revision, p);
-    display(p, result.text);
-  }
-  function fileAction(kind: 'new' | 'move' | 'remove') {
+  function fileAction(kind: FileAction) {
     run(async () => {
+      editor.closeReview();
       setDestination(kind === 'new' ? workspace.projectId + '/' : path);
       setAction(kind);
     });
   }
   function applyFileAction() {
+    if (!action) return;
     run(async () => {
-      const revision = session.current.revision;
-      if (action === 'new') {
-        if (session.current.files.some((f) => f.path === destination)) throw Error('目标文件已经存在。');
-        update(await api.changeWikiFile(revision, { kind: 'save', path: destination, text: '' }));
-        display(destination, '');
-      } else if (action === 'move') {
-        update(await api.changeWikiFile(revision, { kind: 'move', path, destination }));
-        setTabs((old) => old.map((p) => (p === path ? destination : p)));
-        display(destination, saved.current);
-      } else if (action === 'remove') {
-        update(await api.changeWikiFile(revision, { kind: 'remove', path }));
-        setTabs((old) => old.filter((p) => p !== path));
-        display('', null);
-      }
+      await editor.changeFile(action, destination);
       setFilter('');
       setAction(null);
     });
   }
-  function review() {
-    run(async () => {
-      const revision = session.current.revision;
-      setDiff(await api.wikiDiff(revision));
-      setReviewRevision(revision);
-      setAction('review');
-    });
-  }
-  function closeTab(p: string) {
-    run(async () => {
-      const remaining = tabs.filter((tab) => tab !== p);
-      if (path === p) {
-        const next = remaining[Math.min(tabs.indexOf(p), remaining.length - 1)];
-        if (next) await select(next);
-        else display('', null);
-      }
-      setTabs(remaining);
-    });
-  }
-  const reviewOpen = action === 'review';
-  const isMarkdown = /\.md$/i.test(path);
+  const showReview = () => run(editor.showReview);
   const language = isMarkdown ? 'Markdown' : path.split('.').at(-1)?.toUpperCase();
   const files = useMemo(() => {
     const term = filter.trim().toLowerCase();
     return term ? workspace.files.filter((f) => f.path.toLowerCase().includes(term)) : workspace.files;
   }, [filter, workspace.files]);
-  const openFile = (p: string) => run(() => select(p));
+  const openFile = (p: string) => run(() => editor.open(p));
   const duplicateName = (p: string) => tabs.some((other) => other !== p && base(other) === base(p));
   return (
     <>
@@ -202,33 +131,12 @@ export function WikiEditor() {
         search={{ files, active: path, value: filter, change: setFilter, select: openFile, open: openFile }}
         explorer={
           <>
-            {headings.length > 0 && !reviewOpen && (
-              <div className="ide-outline">
-                <button aria-expanded={openOutline} onClick={() => setOpenOutline(!openOutline)}>
-                  <i className={openOutline ? 'expanded' : ''}>
-                    <Icon name="right" />
-                  </i>
-                  大纲
-                </button>
-                {openOutline && (
-                  <ul>
-                    {headings.map((h) => (
-                      <li key={h.line}>
-                        <button onClick={() => jump.current?.(h.line)}>
-                          <span>H{h.level}</span>
-                          {h.title}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+            <EditorOutline body={isMarkdown && !review ? body : null} jump={(line) => jump.current?.(line)} />
             <button
-              className={'ide-scm' + (reviewOpen ? ' selected' : '')}
+              className={'ide-scm' + (review ? ' selected' : '')}
               aria-label="查看改动"
               disabled={busy}
-              onClick={review}
+              onClick={showReview}
             >
               <Icon name="git" />
               查看改动<span>{workspace.changes}</span>
@@ -239,29 +147,29 @@ export function WikiEditor() {
           <div ref={tabStrip} className="ide-tabscroll" aria-label="已打开的文件">
             {tabs.map((p) => (
               <div
-                className={'ide-tab' + (!reviewOpen && p === path ? ' current' : '')}
+                className={'ide-tab' + (!review && p === path ? ' current' : '')}
                 key={p}
-                ref={!reviewOpen && p === path ? selectedTab : undefined}
+                ref={!review && p === path ? selectedTab : undefined}
               >
                 <button
                   title={p}
-                  aria-current={!reviewOpen && p === path ? 'page' : undefined}
-                  onClick={() => run(() => select(p))}
+                  aria-current={!review && p === path ? 'page' : undefined}
+                  onClick={() => openFile(p)}
                 >
                   <FileGlyph path={p} />
                   {base(p)}
                   {duplicateName(p) && <small>{p.slice(0, p.lastIndexOf('/'))}</small>}
                 </button>
-                <Tool label={'关闭 ' + p} icon="close" action={() => closeTab(p)} />
+                <Tool label={'关闭 ' + p} icon="close" action={() => run(() => editor.close(p))} />
               </div>
             ))}
-            {reviewOpen && (
+            {review && (
               <div className="ide-tab current" ref={selectedTab}>
                 <span>
                   <Icon name="git" />
                   工作区改动
                 </span>
-                <Tool label="关闭改动视图" icon="close" action={() => setAction(null)} />
+                <Tool label="关闭改动视图" icon="close" action={editor.closeReview} />
               </div>
             )}
           </div>
@@ -269,9 +177,9 @@ export function WikiEditor() {
         tabTools={
           <>
             <span className="collapsed-review">
-              <Tool label="查看改动" icon="git" action={review} disabled={busy} />
+              <Tool label="查看改动" icon="git" action={showReview} disabled={busy} />
             </span>
-            {path && isMarkdown && !reviewOpen && (
+            {path && isMarkdown && !review && (
               <Tool
                 label="预览 Markdown"
                 icon="split"
@@ -288,7 +196,7 @@ export function WikiEditor() {
               <Icon name="git" />
               {workspace.base.slice(0, 8)}
             </span>
-            {saveFailed && body !== saved.current ? (
+            {file.status === 'failed' ? (
               <>
                 <span role="alert">保存失败</span>
                 <button disabled={busy} onClick={copyAndLeave}>
@@ -297,12 +205,12 @@ export function WikiEditor() {
               </>
             ) : (
               <span className="ide-save-status">
-                {body !== saved.current ? (
+                {file.status === 'saving' ? (
                   <span className="share-spinner" aria-hidden="true" />
                 ) : (
                   <Icon name="check" />
                 )}
-                {body !== saved.current ? '正在保存…' : '已保存到本地'}
+                {file.status === 'saving' ? '正在保存…' : '已保存到本地'}
               </span>
             )}
             {workspace.receipt && (
@@ -311,7 +219,7 @@ export function WikiEditor() {
               </button>
             )}
             <div />
-            {path && !reviewOpen && (
+            {path && !review && (
               <>
                 <span>
                   行 {position[0]}，列 {position[1]}
@@ -322,7 +230,7 @@ export function WikiEditor() {
           </>
         }
       >
-        {reviewOpen ? (
+        {review ? (
           <div className="ide-review">
             <div className="ide-crumb">
               <Icon name="git" />
@@ -333,18 +241,15 @@ export function WikiEditor() {
               <p className="meta">
                 {workspace.repo} · {workspace.changes} 个文件
               </p>
-              {diff ? (
+              {review.patch ? (
                 <>
-                  <WikiDiff patch={diff} />
+                  <WikiDiff patch={review.patch} />
                   <form
                     className="ide-pr"
                     onSubmit={(e) => {
                       e.preventDefault();
                       run(async () => {
-                        const receipt = await api.publishWikiEdit(reviewRevision, title, pushRepo);
-                        update(await api.wikiEditor());
-                        setTabs([]);
-                        display('', null);
+                        const receipt = await editor.publish(title, pushRepo);
                         setTitle('');
                         setSubmitFromFork(false);
                         setForkRepo('');
@@ -394,7 +299,7 @@ export function WikiEditor() {
           <>
             <WikiPath path={path}>
               <div className="ide-commands">
-                <Tool label="保存" icon="save" action={() => run(async () => report('已保存到本地工作区'))} />
+                <Tool label="保存" icon="save" action={saveFile} />
                 <Tool label="移动或重命名" icon="rename" action={() => fileAction('move')} />
                 <Tool label="删除文件" icon="trash" action={() => fileAction('remove')} />
               </div>
@@ -407,12 +312,12 @@ export function WikiEditor() {
                   <CodePane
                     path={path}
                     body={body}
-                    buffers={buffers}
+                    buffers={editor.buffers}
                     readOnly={busy}
                     jump={jump}
-                    change={setBody}
+                    change={file.change}
                     cursor={(line, column) => setPosition([line, column])}
-                    save={() => run(async () => report('已保存到本地工作区'))}
+                    save={saveFile}
                   />
                 </Suspense>
                 {preview && isMarkdown && (
@@ -440,7 +345,7 @@ export function WikiEditor() {
                           'https://wiki.invalid/' + path.split('/').map(encodeURIComponent).join('/'),
                         );
                         if (url?.origin === 'https://wiki.invalid')
-                          run(() => select(decodeURIComponent(url.pathname.slice(1))));
+                          run(() => editor.open(decodeURIComponent(url.pathname.slice(1))));
                       }}
                       dangerouslySetInnerHTML={{ __html: rendered }}
                     />
@@ -458,14 +363,22 @@ export function WikiEditor() {
           </div>
         )}
       </WikiLayout>
-      {action && action !== 'review' && (
+      {action && (
         <Modal
           title={{ new: '新建文件', move: '移动或重命名', remove: '删除文件' }[action]}
           close={() => setAction(null)}
+          preventCancel={busy}
           actions={
             <>
-              <Button action={() => setAction(null)}>取消</Button>
-              <Button kind={action === 'remove' ? 'destructive' : 'primary'} action={applyFileAction}>
+              <Button disabled={busy} action={() => setAction(null)}>
+                取消
+              </Button>
+              <Button
+                kind={action === 'remove' ? 'destructive' : 'primary'}
+                action={applyFileAction}
+                pending={busy}
+                pendingLabel={action === 'remove' ? '正在删除…' : '正在保存…'}
+              >
                 {action === 'remove' ? '确认删除' : '保存文件路径'}
               </Button>
             </>
@@ -476,7 +389,12 @@ export function WikiEditor() {
           ) : (
             <label>
               仓库相对路径
-              <input autoFocus value={destination} onChange={(e) => setDestination(e.target.value)} />
+              <input
+                autoFocus
+                readOnly={busy}
+                value={destination}
+                onChange={(e) => setDestination(e.target.value)}
+              />
             </label>
           )}
         </Modal>

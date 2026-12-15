@@ -14,7 +14,7 @@ import {
 } from '../src/ingest/common.mjs';
 import { repairEvidenceBatches, UnverifiableRepair } from '../src/ingest/repair-evidence.mjs';
 import { allows, loadRoles } from './pr-roles.mjs';
-import { hasReviewEvidence } from '../src/evaluator-plugin/replay.mjs';
+import { hasReviewEvidence } from '../src/evaluator-plugin/index.mjs';
 
 export const rubric = 'review-outcome/v3';
 const kinds = ['confirmed_fix', 'unacted_critique', 'non_actionable'];

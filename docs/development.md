@@ -25,6 +25,10 @@ pnpm dev
 
 CLI 和 Electron 构建通过共享包的 `exports` 和 `superwiki-source` 条件直接消费源码。新增共享入口时在所属包声明导出；允许渲染进程调用的纯模块同时声明 `browser`。普通 Node 消费者使用 `dist` 导出。桌面与独立 CLI 复用同一构建脚本分发后台工作器和资源。各层职责见[仓库开发约定](../AGENTS.md)。
 
+修改团队自动化时，[工作器](../packages/curator/src/curator-worker.ts)负责进程、命令和状态落盘，[单轮扫描](../packages/curator/src/curator-scan.ts)负责执行任务与复核冲突，[调度](../packages/curator/src/schedule.ts)根据完成、中断和失败情况更新下次运行时间。调整停止或恢复逻辑时，同时检查调度单测和 Curator 生命周期集成测试。
+
+独立检视工作器通过 [ARSI 插件入口](../assets/review-skill/src/arsi-plugin/index.mjs)定位策略，通过[评测插件入口](../assets/review-skill/src/evaluator-plugin/index.mjs)准备回放并跟踪模型调用。改动评测插件时要同步维护 `evaluatorSources`，以便缓存识别实现变化。评测、筛选和报告共用[检视结果格式与上限](../assets/review-skill/src/finding-summary.mjs)。[回放集成测试](../tests/integration/review-replay.test.mjs)从构建后的 CLI 加载插件，使用临时 Git 仓库和本地 Codex 替身。
+
 日常修改可以先运行 `pnpm typecheck`。TypeScript 会沿项目引用检查共享包、CLI 和桌面代码，在新检出中也能独立运行。已有最新构建时，用 `pnpm test:integration` 或 `pnpm test:electron` 单独重跑对应套件。
 
 在 Linux 虚拟显示器中运行桌面回归可用 `SUPERWIKI_TEST_BACKGROUND=0 xvfb-run -a pnpm test:desktop`。窗口显示在 Xvfb 内，Playwright 可以直接执行鼠标点击。隐藏窗口时，即使按钮已经可见、可用且位置稳定，点击仍可能长时间等待。
@@ -108,9 +112,20 @@ sudo apt install libnss3 libasound2t64 fonts-noto-cjk
    python3 tests/e2e/member-session.py B ./artifacts/team-demo --out ./artifacts/team-demo/session-B
    ```
 
-两次会话分别保存提示词、工具轨迹和最终答复。脚本检查原作业接续完成、其他作业保持原状，并把结果写入各输出目录的 `result.json`。B 的检查还要求答复带有实际运行标识和同步到的提交版本。
+两次会话分别保存提示词、工具轨迹和最终答复。脚本检查原作业接续完成、其他作业保持原状，并把结果写入各输出目录的 `result.json`。A 必须在本轮新增或修改非空草稿。B 要在续跑前同步并读到所引用条目的正文，答复中需给出实际运行标识和对应提交的固定链接。`evidence` 记录工具轨迹中可核对的命令序号和文章路径。若 Agent 完全隐藏同步、阅读或续跑输出，脚本无法核对这些步骤。
+
+若要判断 B 能否只靠项目文件完成任务，可另建一份相同的中断现场，跳过接入，在没有项目 Skill 和知识缓存的 B 检出运行对照。两组使用同一模型和提示词。
+
+```sh
+python3 tests/e2e/prepare-demo.py ./artifacts/team-control
+python3 tests/e2e/member-session.py B ./artifacts/team-control --control --out ./artifacts/team-control/session-B
+```
+
+先对照运行编号、分块进度、累计命中数和校准作业，再核对团队经验是否改变了操作或交付结果。`elapsedSeconds`、`commandCount` 和 `commandOutputChars` 分别记录耗时、已完成的命令数和命令输出字符数。字符数只反映工具返回的文本量。比较效率需要重复实验。修改轨迹判定时，可用 `python3 tests/unit/test_member_session.py` 离线验证正反例。
 
 ## 知识整理与问题跟进配置
+
+个人助手按本地检出、Wiki 仓库、项目标识和成员账号分别保存配置。桌面恢复自动化时会核对项目绑定，当前打开的项目还会核对会话中的成员账号。常驻和单次任务都由[启动进程](../packages/curator/src/member-process.ts)传递这四项信息。[工作器](../packages/curator/src/run.ts)在读取配置和取锁前校验绑定，发现改绑就退出。配置中的 `enabled` 必须是布尔值，`login` 必须与绑定成员一致，否则个人自动化按关闭处理。
 
 Curator 从已绑定项目读取团队知识库和项目标识。桌面端与 CLI 共用项目目录下的 Curator 配置。默认位置为 `~/.superwiki/curator/<owner>/<repo>/<projectId>/config.json`。`tasks` 中每项任务单独保存 `enabled` 和 `schedule`，每日任务使用本机时间 `time`，间隔任务使用 `intervalMinutes`（1 到 10080 分钟）。运行中可以切换任务开关，修改日程前先停止团队自动化。切换触发方式时，每日默认 18:00，间隔默认 3 分钟（合入、提问）或 1440 分钟（整理、代码审查）。旧版独立开关和全局轮询配置不再读取，旧版常驻状态也不会触发自动启动。升级后请重新核对各任务设置，再手动开启团队自动化。
 

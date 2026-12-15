@@ -174,14 +174,21 @@ export async function readBinding(projectDir: string): Promise<Project | null> {
   }
 }
 
-type BoundSelection = { repo: string; projectId: string; dir: string; memberLogin?: string | null };
+type WikiProject = Pick<Project, 'repo' | 'projectId'>;
+export function sameRepository(a: string, b: string) {
+  return typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+}
+export function sameWikiProject(a: WikiProject, b: WikiProject) {
+  return a.projectId === b.projectId && sameRepository(a.repo, b.repo);
+}
+
+type BoundSelection = WikiProject & { dir: string; memberLogin?: string | null };
 export function matchesSelection(project: Project, expected: BoundSelection) {
   return (
     project.projectDir === expected.dir &&
-    project.projectId === expected.projectId &&
+    sameWikiProject(project, expected) &&
     (expected.memberLogin === undefined ||
-      (!!expected.memberLogin && project.memberLogin === expected.memberLogin.toLowerCase())) &&
-    project.repo.toLowerCase() === expected.repo.toLowerCase()
+      (!!expected.memberLogin && project.memberLogin === expected.memberLogin.toLowerCase()))
   );
 }
 const selection = new AsyncLocalStorage<BoundSelection>();

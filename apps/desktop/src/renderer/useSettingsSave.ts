@@ -21,29 +21,26 @@ export function useSettingsSave() {
     };
   }, [save]);
 
-  function saveSetting(write: () => Promise<void>) {
+  async function saveSetting(write: () => Promise<void>) {
     setSaving(true);
     if (!pending.current) setSaveError('');
     // A later write may change an unrelated setting. Keep the first failure
     // visible to every action waiting for this batch of saves.
-    const result = (pending.current ?? Promise.resolve('')).then(async (previousError) => {
+    const queued = (pending.current ?? Promise.resolve('')).then(async (previousError) => {
       try {
         await write();
-        return { saved: true, error: previousError };
+        return previousError;
       } catch (error) {
-        return { saved: false, error: previousError || '设置未保存。' + errorText(error) };
+        return previousError || '设置未保存。' + errorText(error);
       }
-    });
-    const queued = result.then(({ error }) => {
-      if (pending.current === queued) {
-        pending.current = null;
-        setSaveError(error);
-        setSaving(false);
-      }
-      return error;
     });
     pending.current = queued;
-    return result.then(({ saved }) => saved);
+    const error = await queued;
+    if (pending.current === queued) {
+      pending.current = null;
+      setSaveError(error);
+      setSaving(false);
+    }
   }
 
   return { saveSetting, saving, saveError };

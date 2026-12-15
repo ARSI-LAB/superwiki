@@ -4,6 +4,15 @@ import { Icon } from './Icon';
 import { when } from './model';
 import './assistant.css';
 
+// Invalid drafts never enter the save queue. Check them before starting work,
+// while still letting the user stop a task or leave the page.
+export function validSchedule(scope: ParentNode | null = document) {
+  const invalid = scope?.querySelector<HTMLInputElement>('input[data-save-setting]:invalid');
+  invalid?.focus();
+  invalid?.closest('.assistant-fields')?.scrollIntoView({ block: 'nearest' });
+  return !invalid;
+}
+
 export function TaskPanel({
   id,
   title,
@@ -45,7 +54,9 @@ export function TaskPanel({
           aria-checked={enabled}
           aria-label={switchLabel}
           disabled={disabled}
-          onClick={toggle}
+          onClick={(event) => {
+            if (enabled || validSchedule(event.currentTarget.closest('section'))) toggle();
+          }}
         >
           <span>{switchLabel}</span>
           <span className="assistant-switch-track" aria-hidden="true" />
@@ -94,8 +105,8 @@ export function ScheduleFields({
   minutes: number | string;
   disabled: boolean;
   changeMode(mode: 'daily' | 'poll'): void;
-  changeTime(time: string): Promise<boolean>;
-  changeMinutes(minutes: string): Promise<boolean>;
+  changeTime(time: string): Promise<void>;
+  changeMinutes(minutes: string): Promise<void>;
 }) {
   return (
     <div className="assistant-fields">
@@ -126,7 +137,9 @@ export function ScheduleFields({
         className="secondary run-once"
         disabled={runDisabled || runPending}
         aria-busy={runPending || undefined}
-        onClick={runOnce}
+        onClick={(event) => {
+          if (validSchedule(event.currentTarget.closest('section'))) runOnce();
+        }}
       >
         {runPending ? '运行中…' : runLabel}
       </button>
@@ -145,49 +158,53 @@ function ScheduleInput({
   type: 'time' | 'number';
   value: string;
   disabled: boolean;
-  commit(value: string): Promise<boolean>;
+  commit(value: string): Promise<void>;
 }) {
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState('');
   const errorId = useId();
   return (
-    <label>
-      <span>{label}</span>
-      <input
-        data-save-setting
-        type={type}
-        min={type === 'number' ? 1 : undefined}
-        max={type === 'number' ? 10080 : undefined}
-        required
-        disabled={disabled}
-        value={draft ?? value}
-        aria-invalid={Boolean(error) || undefined}
-        aria-describedby={error ? errorId : undefined}
-        onChange={(event) => {
-          setDraft(event.currentTarget.value);
-          setError('');
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-        onBlur={async (event) => {
-          if (draft === undefined) return;
-          if (draft === value) {
-            setDraft(undefined);
-            return;
-          }
-          if (!event.currentTarget.validity.valid) {
-            setError(type === 'time' ? '请选择每天运行的时间。' : '请输入 1 到 10080 的整数分钟。');
-            return;
-          }
-          if (await commit(draft)) setDraft((current) => (current === draft ? undefined : current));
-        }}
-      />
+    <>
+      <label>
+        <span>{label}</span>
+        <input
+          data-save-setting
+          type={type}
+          min={type === 'number' ? 1 : undefined}
+          max={type === 'number' ? 10080 : undefined}
+          required
+          disabled={disabled}
+          value={draft ?? value}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={error ? errorId : undefined}
+          onChange={(event) => {
+            setDraft(event.currentTarget.value);
+            setError('');
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+          }}
+          onBlur={async (event) => {
+            if (draft === undefined) return;
+            if (draft === value) {
+              setDraft(undefined);
+              return;
+            }
+            if (!event.currentTarget.validity.valid) {
+              setError(type === 'time' ? '请选择每天运行的时间。' : '请输入 1 到 10080 的整数分钟。');
+              return;
+            }
+            await commit(draft);
+            // Show the confirmed value even when the save failed. Keep edits made while waiting.
+            setDraft((current) => (current === draft ? undefined : current));
+          }}
+        />
+      </label>
       {error && (
         <span id={errorId} className="assistant-setting-error" role="alert">
           {error}
         </span>
       )}
-    </label>
+    </>
   );
 }

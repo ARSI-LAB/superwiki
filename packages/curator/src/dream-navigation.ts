@@ -74,23 +74,17 @@ export async function linkDecisionPages(
 }
 
 export async function checkNewEntrypoints(dir: string, base: string, tree: string, project: string) {
-  const added = (
-    await git(dir, [
-      'diff',
-      '--no-renames',
-      '--diff-filter=A',
-      '--name-only',
-      '-z',
-      base,
-      tree,
-      '--',
-      project,
-    ])
-  )
-    .split('\0')
-    .filter((p) => p.endsWith('.md') && formalPath(project, p));
-  if (!added.length) return;
-  const { reachable } = await navigation(dir, tree, project);
-  const missing = added.filter((p) => !reachable.has(p));
+  const changed = await git(dir, ['diff', '--no-renames', '--name-only', '-z', base, tree, '--', project]);
+  if (!changed.split('\0').some((p) => p.endsWith('.md') && formalPath(project, p))) return;
+  const { pages, reachable } = await navigation(dir, tree, project);
+  const unlinked = [...pages.keys()].filter((path) => !reachable.has(path));
+  if (!unlinked.length) return;
+
+  const previous = await navigation(dir, base, project);
+  const missing = unlinked.filter((path) => !previous.pages.has(path));
   if (missing.length) throw Error('新增页面需要从项目首页或已链接的分类索引可达：' + missing.join('、'));
+  // Existing indexes may be reorganized. Keep their linked knowledge reachable,
+  // without making unrelated edits responsible for pre-existing orphan pages.
+  const lost = unlinked.filter((path) => previous.reachable.has(path) && !path.endsWith('/index.md'));
+  if (lost.length) throw Error('原有知识失去导航入口，请从项目首页或分类索引重新链接：' + lost.join('、'));
 }

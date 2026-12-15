@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { binding, githubCodeName, local, locked, readJson, writeJson } from '@superwiki/core';
+import {
+  binding,
+  githubCodeName,
+  local,
+  locked,
+  readJson,
+  sameWikiProject,
+  sessionSource,
+  sessionSourceLine,
+  writeJson,
+} from '@superwiki/core';
 export { collectorSettings, saveCollectorSettings, type CollectorSettingsInput } from './provider.js';
 export { hasKnownCredential, redactExperienceText } from './privacy.js';
 export {
@@ -31,7 +41,6 @@ import { extract } from './model.js';
 import type { Candidate } from './personal-types.js';
 export { consolidateProject } from './personal-store.js';
 import { renderSession } from './render.js';
-import { datedSessionSource, sessionSourceLine } from './source-date.js';
 import { codexFiles, readSessionFile, type SessionFile } from './sessions.js';
 import { SessionProjects, type SessionProject } from './session-project.js';
 
@@ -66,10 +75,10 @@ export async function summarizeProjectSession(
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 interface Progress {
-  completed: Record<string, string | null>;
-  sourceKeys?: string[];
-  lastVersion?: string;
-  ordinal?: number;
+  completed: Record<string, null>;
+  // An offline repository can acquire its GitHub ID later. Retain the same
+  // checkpoint for its exact remote, separate from other remotes in this checkout.
+  latest?: Record<string, { sourceKeys: string[]; ordinal: number }>;
   pending?: {
     ordinal: number;
     version: string;
@@ -106,6 +115,7 @@ async function prepare(
     JSON.stringify([project.repo.toLowerCase(), project.projectId, login.toLowerCase(), threadId]),
   );
   const scope = scopeOf({ repo: codeRepo ?? null, codeProject });
+  const origin = scopeOf({ repo: codeRepo ?? null });
   const state = await local(project, 'state', 'collector', key + '.json');
   return locked(state + '.lock', async () => {
     const progress: Progress = (await readJson(state)) ?? { completed: {} };
@@ -122,7 +132,7 @@ async function prepare(
     const finish = async () => {
       const saved = progress.pending!;
       const now = await binding(project.projectDir);
-      if (now.repo !== project.repo || now.projectId !== project.projectId || now.memberLogin !== login)
+      if (!sameWikiProject(now, project) || now.memberLogin !== login)
         throw Error('采集期间项目绑定已改变。');
       const keys = await saveMaterials(
         project,
@@ -133,14 +143,13 @@ async function prepare(
         await writeJson(state, progress);
         return false;
       }
-      progress.sourceKeys = keys;
+      const source = scopeOf({ repo: saved.source.repo });
+      (progress.latest ??= {})[source] = { sourceKeys: keys, ordinal: saved.ordinal };
       progress.completed[saved.version] = null;
-      progress.lastVersion = saved.version;
-      progress.ordinal = Math.max(progress.ordinal ?? 0, saved.ordinal);
       await writeJson(state, progress);
-      return true;
+      return keys;
     };
-    if (progress.pending?.experiences) await finish();
+    if (progress.pending) await finish();
     const ledger = await confirmScope(project, codeRepo ?? null, codeProject);
     if (threadWithdrawn(ledger, scope, threadId)) {
       result.status = 'skipped';
@@ -161,20 +170,16 @@ async function prepare(
       );
     const version = inputVersion(scope);
     if (codeRepo && codeProject) {
-      const offline = inputVersion(scopeOf({ repo: codeRepo }));
+      const offline = inputVersion(origin);
       if (Object.hasOwn(progress.completed, offline)) {
         progress.completed[version] = progress.completed[offline];
         delete progress.completed[offline];
-        if (progress.lastVersion === offline) progress.lastVersion = version;
         await writeJson(state, progress);
       }
     }
-    if (
-      progress.lastVersion === version ||
-      Object.hasOwn(progress.completed, version) ||
-      (progress.ordinal ?? 0) > file.meta.ordinal
-    ) {
-      ready.keys = progress.sourceKeys ?? [];
+    const latest = progress.latest?.[origin];
+    if (Object.hasOwn(progress.completed, version) || (latest?.ordinal ?? 0) > file.meta.ordinal) {
+      ready.keys = latest?.sourceKeys ?? [];
       result.status = 'unchanged';
       return ready;
     }
@@ -186,9 +191,7 @@ async function prepare(
     );
     const topics = Array.from(known, ([slug, markdown]) => ({ slug, title: markdown.split('\n', 1)[0] }));
     const experiences = await extract(file, rendered.text, signal, topics);
-    const source =
-      '来源：Codex 会话 `' + sessionId + '`' + (threadId === sessionId ? '' : '，线程 `' + threadId + '`');
-    const datedSource = datedSessionSource(source, rendered.updatedAt, file.mtime);
+    const source = sessionSource(sessionId, threadId, rendered.updatedAt, file.mtime);
     let repository = '';
     if (codeRepo) {
       const url = 'https://github.com/' + codeRepo;
@@ -218,12 +221,12 @@ async function prepare(
       version,
       experiences: experiences.map(({ slug, summary }) => {
         const previous = known.get(slug);
-        const undated = summary + '\n\n' + source + '。' + repository + '\n';
+        const undated = summary + '\n\n' + source.undated + repository + '\n';
         // A newer session timestamp alone should not trigger another Inbox edit.
         const markdown =
           previous?.replace(sessionSourceLine, '$1。') === undated
             ? previous
-            : summary + '\n\n' + datedSource + repository + '\n';
+            : summary + '\n\n' + source.dated + repository + '\n';
         return { slug, markdown };
       }),
       source: {
@@ -237,7 +240,8 @@ async function prepare(
     };
     await writeJson(state, progress);
 
-    if (await finish()) ready.keys = progress.sourceKeys ?? [];
+    const keys = await finish();
+    if (keys) ready.keys = keys;
     else result.status = 'skipped';
     return ready;
   });
@@ -260,7 +264,11 @@ async function complete(batch: Prepared[], signal?: AbortSignal) {
   const ledger = await readLedger(path);
   return batch.map((item) => {
     const reported = [...threads.get(item.result.threadId)!];
-    const runs = reported.map((key) => ledger.runs[key]).filter(Boolean);
+    const runs = reported
+      .map((key) => ledger.runs[key])
+      .filter(
+        (run) => run && run.candidate.thread === item.result.threadId && scopeOf(run.candidate) === scope,
+      );
     if (!runs.length) return item.result;
     return {
       ...item.result,
@@ -278,18 +286,29 @@ export async function collectSession(path: string, signal?: AbortSignal) {
   return (await complete([ready], signal))[0];
 }
 
+const sessionKey = (scope: string, thread: string) => scope + ':' + thread;
+
 async function discoverSessions(projectDir: string, threshold: number, signal?: AbortSignal) {
   const project = await binding(projectDir),
     projects = new SessionProjects(signal, project);
   if (!Number.isFinite(threshold)) throw Error('会话发现起点不是有效时间。');
-  const latest = new Map<string, SessionFile>();
+  const latest = new Map<string, { file: SessionFile; route: SessionProject }>();
   const failures: string[] = [];
   for await (const path of codexFiles(signal)) {
-    let file: SessionFile;
     try {
       if ((await stat(path)).mtimeMs < threshold) continue;
-      file = await readSessionFile(path, signal);
-      if (!(await projects.forProject(file.meta))) continue;
+      const file = await readSessionFile(path, signal);
+      const route = await projects.forProject(file.meta);
+      if (!route) continue;
+      const scope = scopeOf({ repo: githubCodeName(route.remote), codeProject: route.codeProject });
+      const key = sessionKey(scope, file.meta.threadId);
+      const old = latest.get(key)?.file;
+      if (
+        !old ||
+        file.meta.ordinal > old.meta.ordinal ||
+        (file.meta.ordinal === old.meta.ordinal && file.mtime > old.mtime)
+      )
+        latest.set(key, { route, file });
     } catch (error) {
       signal?.throwIfAborted();
       if (
@@ -298,17 +317,9 @@ async function discoverSessions(projectDir: string, threshold: number, signal?: 
       )
         continue;
       failures.push('无法核对会话文件 ' + hash(path).slice(0, 10) + ' 的归属');
-      continue;
     }
-    const old = latest.get(file.meta.threadId);
-    if (
-      !old ||
-      file.meta.ordinal > old.meta.ordinal ||
-      (file.meta.ordinal === old.meta.ordinal && file.mtime > old.mtime)
-    )
-      latest.set(file.meta.threadId, file);
   }
-  return { project, projects, latest, failures };
+  return { project, latest, failures };
 }
 
 function failureReason(error: unknown) {
@@ -319,26 +330,22 @@ function failureReason(error: unknown) {
 }
 
 export async function collectRecentSessions(projectDir: string, since: string, signal?: AbortSignal) {
-  const { project, projects, latest, failures } = await discoverSessions(
-    projectDir,
-    Date.parse(since),
-    signal,
-  );
+  const { project, latest, failures } = await discoverSessions(projectDir, Date.parse(since), signal);
   let canShare = !failures.length;
   const failedThreads = new Set<string>();
   const batches = new Map<string, Prepared[]>(),
     results = new Map<string, Collection>();
-  for (const file of latest.values()) {
+  for (const [key, { route, file }] of latest) {
     try {
-      const ready = await prepare(await projects.get(file.meta), file, signal);
+      const ready = await prepare(route, file, signal);
       // Keep discovery order even when several code projects are consolidated in separate batches.
-      results.set(ready.result.threadId, ready.result);
+      results.set(key, ready.result);
       const batch = batches.get(ready.scope) ?? [];
       batch.push(ready);
       batches.set(ready.scope, batch);
     } catch (error) {
       signal?.throwIfAborted();
-      failedThreads.add(file.meta.threadId);
+      failedThreads.add(key);
       const reason = failureReason(error);
       if (!reason) canShare = false;
       failures.push('会话 ' + hash(file.meta.threadId).slice(0, 10) + ' 整理失败' + reason);
@@ -351,7 +358,8 @@ export async function collectRecentSessions(projectDir: string, since: string, s
     const ledger = await readLedger(await ledgerPath(project));
     const pending = new Map<string, Prepared>();
     for (const c of pendingCandidates(ledger, scope)) {
-      if (latest.has(c.thread)) continue;
+      const key = sessionKey(scope, c.thread);
+      if (latest.has(key)) continue;
       let item = pending.get(c.thread);
       if (!item) {
         item = {
@@ -369,19 +377,20 @@ export async function collectRecentSessions(projectDir: string, since: string, s
           },
         };
         pending.set(c.thread, item);
-        results.set(c.thread, item.result);
+        results.set(key, item.result);
       }
       item.keys.push(c.key);
     }
     if (pending.size) batches.set(scope, [...(batches.get(scope) ?? []), ...pending.values()]);
   }
-  for (const batch of batches.values()) {
+  for (const [scope, batch] of batches) {
     try {
-      for (const result of await complete(batch, signal)) results.set(result.threadId, result);
+      for (const result of await complete(batch, signal))
+        results.set(sessionKey(scope, result.threadId), result);
     } catch (error) {
       signal?.throwIfAborted();
       canShare = false;
-      for (const item of batch) results.delete(item.result.threadId);
+      for (const item of batch) results.delete(sessionKey(scope, item.result.threadId));
       failures.push('本轮经验整合失败' + failureReason(error));
     }
   }
@@ -389,7 +398,11 @@ export async function collectRecentSessions(projectDir: string, since: string, s
   if (failedThreads.size) {
     const ledger = await readLedger(await ledgerPath(project));
     for (const group of Object.values(ledger.groups))
-      if (group.keys.some((key) => failedThreads.has(ledger.runs[key].candidate.thread)))
+      if (
+        group.keys.some((key) =>
+          failedThreads.has(sessionKey(group.scope, ledger.runs[key].candidate.thread)),
+        )
+      )
         blocked.add(group.id);
   }
   return { sessions: [...results.values()], failures, blocked, canShare };

@@ -9,6 +9,36 @@ import { appendFile, mkdir, readdir, readFile, utimes, writeFile } from 'node:fs
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 import { collectorService, jsonl, message, rollout } from '../integration/fixtures/collector-service.mjs';
 
+test('待分享角标在窗口重新聚焦后更新，窄屏下不遮挡图标，搜索不改变总数', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const { page, app } = await f.openProfile(f.data);
+  const nav = page.getByRole('button', { name: '待分享', exact: true });
+  const badge = nav.locator('.nav-count');
+  const dir = await page.evaluate(async () => (await window.superwiki.project()).draftDir);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
+  await Promise.all(
+    Array.from({ length: 100 }, (_, i) => writeFile(join(dir, `draft-${i}.md`), `# 第${i}份记录`)),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await badge.filter({ hasText: '99+' }).waitFor();
+  assert.equal(await nav.getAttribute('aria-description'), '有 100 项待分享');
+  await nav.click();
+  await page.getByLabel('搜索草稿').fill('第42份记录');
+  assert.equal(await page.locator('.draft-count span').innerText(), '1 / 100');
+  assert.equal(await badge.innerText(), '99+');
+  const icon = await nav.locator('svg').boundingBox();
+  const count = await badge.boundingBox();
+  const bounds = await nav.boundingBox();
+  assert.ok(
+    icon &&
+      count &&
+      bounds &&
+      icon.x + icon.width < count.x &&
+      count.x + count.width <= bounds.x + bounds.width,
+  );
+});
+
 test('待分享展示一次调查所得的两份改稿，并允许在确认前返回', async (t) => {
   const f = await desktopFixture(t);
   await prepareWorkspace(f);
@@ -56,7 +86,10 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   const group = await call('collect', file);
   assert.equal(group.changeSets[0].files.length, 2);
   const { page } = await f.openProfile(f.data);
-  await page.getByRole('button', { name: '待分享', exact: true }).click();
+  const drafts = page.getByRole('button', { name: '待分享', exact: true });
+  await drafts.locator('.nav-count').filter({ hasText: /^1$/ }).waitFor();
+  assert.equal(await drafts.getAttribute('aria-description'), '有 1 项待分享');
+  await drafts.click();
   const changes = page.getByRole('region', { name: '草稿内容' });
   const picker = changes.getByLabel('选择文件');
   await picker.selectOption({ label: 'install.md' });
@@ -146,6 +179,9 @@ test('批量整理本项目会话，重复整理复用内容指纹', async (t) =
     }
     assert.equal(model.requests.length, 2);
     assert.equal(model.managerRequests.length, 1);
+    const pending = await page.evaluate(async () => (await window.superwiki.draftListing()).drafts.length);
+    assert.ok(pending > 0);
+    assert.equal(await button('待分享').locator('.nav-count').innerText(), String(pending));
     assert.deepEqual(model.managerRequests[0].body.sources.map((source) => source.name).sort(), [
       'first--verify-checkpoint.md',
       'second--verify-checkpoint.md',
@@ -414,12 +450,18 @@ test('模型设置在桌面和 CLI 共用，切换服务时不会沿用其他地
   await account.waitFor();
   assert.equal(await account.isChecked(), true);
   await third.check();
-  await section.getByLabel('Responses 服务地址').fill(settings.SUPERWIKI_COLLECTOR_BASE_URL);
+  const endpoint = section.getByLabel('Responses 服务地址');
+  const key = section.getByLabel('API Key', { exact: true });
+  await endpoint.fill(settings.SUPERWIKI_COLLECTOR_BASE_URL);
+  await key.fill(settings.SUPERWIKI_COLLECTOR_API_KEY);
+  await save.click();
+  await section.getByText(/请填写模型名/).waitFor();
+  await endpoint.fill(settings.SUPERWIKI_COLLECTOR_BASE_URL + '/');
+  assert.equal(await key.inputValue(), settings.SUPERWIKI_COLLECTOR_API_KEY);
   await section.getByLabel('模型名称').fill(settings.SUPERWIKI_COLLECTOR_MODEL);
-  await section.getByLabel('API Key', { exact: true }).fill(settings.SUPERWIKI_COLLECTOR_API_KEY);
   await save.click();
   await section.getByText(/已保存/).waitFor();
-  assert.equal(await section.getByLabel('API Key', { exact: true }).inputValue(), '');
+  assert.equal(await key.inputValue(), '');
   const readSettings = () => page.evaluate(() => window.superwiki.collectorSettings());
   assert.equal((await readSettings()).hasKey, true);
   assert.ok(!JSON.stringify(await readSettings()).includes(settings.SUPERWIKI_COLLECTOR_API_KEY));
@@ -432,7 +474,9 @@ test('模型设置在桌面和 CLI 共用，切换服务时不会沿用其他地
   assert.equal(service.requests.length, 1);
   assert.ok(JSON.parse(stdout).changeSets.length);
   assert.equal(service.managerRequests.length, 1);
-  await section.getByLabel('Responses 服务地址').fill('https://other.example/v1');
+  await key.fill('unsaved-key');
+  await endpoint.fill('https://other.example/v1');
+  assert.equal(await key.inputValue(), '');
   await save.click();
   await section.getByText(/更换服务地址/).waitFor();
   assert.equal((await readSettings()).baseUrl, settings.SUPERWIKI_COLLECTOR_BASE_URL);

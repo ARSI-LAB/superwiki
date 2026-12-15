@@ -1,5 +1,6 @@
 import { createContext, useContext, type Context, type RefObject } from 'react';
 import type { DesktopUpdateStatus, SessionDraftSource, ShareStatus, Workspace } from '../shared';
+import type { useAutomationStatus } from './useAutomationStatus';
 import type { useChatSession } from './useChatSession';
 
 export interface SummaryTask {
@@ -12,6 +13,7 @@ export interface Workbench {
   summarize(source: SessionDraftSource): void;
   dismissSummary(): void;
   chat: ReturnType<typeof useChatSession>;
+  automation: ReturnType<typeof useAutomationStatus>['feeds'];
   shares: ShareStatus[];
   desktopUpdate: DesktopUpdateStatus | null;
   home: Workspace;

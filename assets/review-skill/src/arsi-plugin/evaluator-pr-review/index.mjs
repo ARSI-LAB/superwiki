@@ -1,23 +1,21 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { agentbenchContract } from 'arsi';
 import { Evaluator } from 'arsi-evaluator';
 import { defaultModel, defaultEffort } from '../../codex.mjs';
-import { evaluationScope } from '../../evaluator-plugin/accounting.mjs';
-import { findingLimitPolicy, scoringProtocol } from '../../evaluator-plugin/benchmark.mjs';
-import { readReviewInput } from '../../evaluator-plugin/review-input.mjs';
+import { findingLimitPolicy, scoringProtocol } from '../../finding-summary.mjs';
 import {
+  evaluatorSources,
   loadCases,
+  patchPath,
+  readReviewInput,
   readSkill,
   sha256,
-} from '../../evaluator-plugin/replay.mjs';
+  withAccounting,
+} from '../../evaluator-plugin/index.mjs';
 import { recordResult } from './measurement.mjs';
 import { describeCase, runCases } from './case-cache.mjs';
 
-const patchPath = fileURLToPath(
-  new URL('../../evaluator-plugin/patch.yaml', import.meta.url),
-);
 const properties = Object.fromEntries(
   ['manifestPath', 'repositoryPath', 'reviewContextPath', 'cacheDirectory'].map(
     (k) => [k, { type: 'string', minLength: 1 }],
@@ -36,13 +34,8 @@ async function identity() {
     './case-cache.mjs',
     '../../codex.mjs',
     '../../review-layout.mjs',
-    '../../evaluator-plugin/index.mjs',
-    '../../evaluator-plugin/patch.yaml',
-    '../../evaluator-plugin/accounting.mjs',
-    '../../evaluator-plugin/replay.mjs',
-    '../../evaluator-plugin/review-input.mjs',
-    '../../evaluator-plugin/solver.mjs',
-    '../../evaluator-plugin/benchmark.mjs',
+    '../../finding-summary.mjs',
+    ...evaluatorSources,
     '../../../package.json',
     '../../../pnpm-lock.yaml',
   ];
@@ -94,7 +87,7 @@ async function executeSdk(config, ctx, ids, skillDirectory) {
   await writeFile(configPath, JSON.stringify(sdkConfig), { mode: 0o600 });
   await writeFile(networkConfigPath, '{}\n');
   await ctx.charge('evaluationRuns', 1);
-  return evaluationScope.run(ctx, () =>
+  return withAccounting(ctx, () =>
     new Evaluator().run({
       configPath,
       patchPath,

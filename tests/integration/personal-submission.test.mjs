@@ -14,6 +14,7 @@ import {
   consolidateProject,
   draftListing,
   listDrafts,
+  localDraftPreview,
   previewForPublish,
   publish,
   readDraft,
@@ -49,6 +50,7 @@ async function setup(t) {
     ...model.env,
     SUPERWIKI_TEST_REPO: repo,
     SUPERWIKI_PROJECTS_HOME: join(root, 'registry'),
+    SUPERWIKI_MEMBER_HOME: join(root, 'assistants'),
     SUPERWIKI_CODEX_TRACE_HOME: join(root, 'trace'),
     GH_STATE: join(root, 'gh.json'),
     GH_BARE: bare,
@@ -107,6 +109,16 @@ async function setup(t) {
   const ledger = async () => readLedger(await ledgerPath(await binding(project)));
   return { project, session, propose, submit, model, bare, state, update, ledger, sessions };
 }
+
+test('仓库名大小写变化不会改变同一份成员经验的预览版本', async (t) => {
+  const { project, propose } = await setup(t);
+  const draft = await propose('origin', { 'lesson.md': '# 经验记录\n来源：Codex 会话 `origin`。' });
+  const preview = await previewForPublish(project, draft.draftPath);
+  const file = join(project, '.superwiki/config.json');
+  const config = JSON.parse(await readFile(file, 'utf8'));
+  await writeJson(file, { ...config, repo: config.repo.toUpperCase() });
+  assert.equal((await localDraftPreview(project, draft.draftPath)).hash, preview.hash);
+});
 
 test('撤回立即作废预览，整合失败、空改动或新短名均不能恢复分享，显式恢复后才能重新采集', async (t) => {
   const { project, propose, model, session, state, ledger } = await setup(t);

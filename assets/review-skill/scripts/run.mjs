@@ -119,8 +119,8 @@ async function evaluate() {
     reviewContextPath = join(dir, 'review-context.json');
   await writeFile(trustedEntryPath, trustedEntry);
   await json('review-context.json', context);
-  const extension = join(engine, 'src/arsi-plugin');
-  const policy = parse(await readFile(join(extension, 'policies/cc-memory/policy.yaml'), 'utf8'));
+  const { pluginDirectory, policyPath } = await import('../src/arsi-plugin/index.mjs');
+  const policy = parse(await readFile(policyPath, 'utf8'));
   const recipe = parse(await readFile(join(engine, 'recipes/daily-cc-memory.recipe.yaml'), 'utf8'));
   Object.assign(recipe.application.config, {
     directory: skill,
@@ -145,7 +145,7 @@ async function evaluate() {
   // Keep the CLI and fact reader rooted at the same writable ARSI project.
   const cli = join(engine, 'node_modules/arsi/dist/src/entries/cli/main.js');
   await withExperimentEnv(dir, (env) =>
-    command(process.execPath, [cli, '--plugin-dir', extension, 'run', recipePath, '--id', id], {
+    command(process.execPath, [cli, '--plugin-dir', pluginDirectory, 'run', recipePath, '--id', id], {
       cwd: engine,
       env: { ...env, CC_MEMORY_MODEL: defaultModel, CC_MEMORY_EFFORT: defaultEffort },
       stdio: 'inherit',

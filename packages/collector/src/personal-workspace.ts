@@ -6,12 +6,12 @@ import {
   experienceDigest,
   git,
   personalPage,
+  sessionSourceLine,
   writeJson,
   type ExperienceConflict,
 } from '@superwiki/core';
 import { editInbox } from './personal-manager.js';
 import { redactExperienceText } from './privacy.js';
-import { sessionSourceLine } from './source-date.js';
 import { sourceName, type Candidate, type Page } from './personal-types.js';
 
 export interface Material {

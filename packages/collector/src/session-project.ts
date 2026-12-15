@@ -13,6 +13,7 @@ import {
   local,
   projectRemote,
   readJson,
+  sameWikiProject,
   writeJson,
   SuperWikiError,
   type CodeProject,
@@ -79,8 +80,7 @@ export class SessionProjects {
     try {
       const result = await this.get(meta);
       return result.project.projectDir === this.expected?.projectDir &&
-        result.project.repo === this.expected.repo &&
-        result.project.projectId === this.expected.projectId &&
+        sameWikiProject(result.project, this.expected) &&
         result.project.memberLogin === this.expected.memberLogin
         ? result
         : null;

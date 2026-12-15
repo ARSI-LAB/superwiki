@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { withProjectSelection, binding, locked, writeJson } from '@superwiki/core';
+import { binding, locked, writeJson } from '@superwiki/core';
 import { acquire, type WorkerLease } from './worker-process.js';
 import { digest } from './runtime-files.js';
 import { collectRecentSessions } from '@superwiki/collector';
@@ -25,17 +25,14 @@ import {
   type MemberConfig,
 } from './member-state.js';
 
-export async function runMember(project: string, task: Task, once = false, expectedProjectId?: string) {
+export async function runMember(project: string, task: Task, once = false) {
   const p = await memberPaths(project);
-  if (expectedProjectId && p.project.projectId !== expectedProjectId) throw Error('本地目录已切换项目。');
   const config = await configAt(p);
   if (!tasks.includes(task) || (!once && !active(config, task))) return;
   const lease = await acquire(workerPaths(p, task).lock, once ? 'once' : 'resident');
   if (!lease) return;
   try {
-    await withProjectSelection({ ...p.project, dir: p.project.projectDir }, () =>
-      runOwnedMember(p, task, config, lease, once),
-    );
+    await runOwnedMember(p, task, config, lease, once);
   } finally {
     await lease.release();
   }

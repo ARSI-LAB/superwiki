@@ -25,11 +25,13 @@ test('Agent 可以翻页搜索、改变用词并补读任意固定版本页面',
     (await tools.search_wiki.call({ query: '发布', offset: '50' })).matches.at(-1).path,
     'recovery.md',
   );
-  assert.equal(
-    (await tools.search_wiki.call({ query: '发布 排空队列', offset: '0' })).matches[0].path,
-    'recovery.md',
-  );
+  const [hit] = (await tools.search_wiki.call({ query: '发布 排空队列', offset: '0' })).matches;
+  assert.equal(hit.path, 'recovery.md');
+  assert.ok(hit.readOffset > 0);
   assert.equal(checked.size, 0);
+  const focused = await tools.read_wiki.call({ path: hit.path, offset: String(hit.readOffset) });
+  assert.match(focused.text, /上线前排空队列/);
+  assert.equal(focused.nextOffset, null);
   const first = await tools.read_wiki.call({ path: 'recovery.md', offset: '0' });
   const last = await tools.read_wiki.call({ path: 'recovery.md', offset: String(first.nextOffset) });
   assert.match(last.text, /排空队列/);
@@ -68,27 +70,4 @@ test('Wiki 阅读分页保留完整字符，空读取不能作为引用', async 
   assert.equal(last.nextOffset, null);
   assert.equal(first.text + last.text, body);
   assert.deepEqual([...checked.keys()], ['long.md']);
-});
-
-test('检视回放可补读路由外的候选 Skill 主题', async () => {
-  const { selectReviewInput } =
-    await import('../../assets/review-skill/src/evaluator-plugin/review-input.mjs');
-  const { reviewProtocol } = await import('../../assets/review-skill/src/review-layout.mjs');
-  const entry = '# 团队检视';
-  const topic = 'references/storage.md';
-  const docs = new Map([
-    ['SKILL.md', entry],
-    [topic, '### checkpoint'],
-  ]);
-  const input = {
-    protocol: reviewProtocol,
-    context: {
-      incumbentIndex: entry,
-      documents: { 'AGENTS.md': '项目约定' },
-      routes: [{ paths: ['storage/'], topics: ['storage'], documents: [] }],
-    },
-  };
-  const review = selectReviewInput(input, docs, ['api/client.ts']);
-  assert.equal(review.routed.has(topic), false);
-  assert.equal(review.mount.get(topic), '### checkpoint');
 });

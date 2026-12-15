@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { publicDiff, sha256 } from '../../evaluator-plugin/replay.mjs';
-import { selectReviewInput } from '../../evaluator-plugin/review-input.mjs';
-import { replayPrompt } from '../../evaluator-plugin/solver.mjs';
-import { findingLimit } from '../../evaluator-plugin/benchmark.mjs';
+import { describeReplay, sha256 } from '../../evaluator-plugin/index.mjs';
 
 // Judge prompts preserve label order. Object member order does not identify a
 // new case, and the other PRs in the current cohort are not part of this key.
@@ -19,22 +16,15 @@ function sortedMembers(_key, value) {
 }
 
 export async function describeCase(repositoryPath, item, review, skill, execution, signal) {
-  const diff = await publicDiff(repositoryPath, item, signal);
-  const { patch, paths, changedLines } = diff;
-  const selected = selectReviewInput(review, skill.docs, paths);
+  const replay = await describeReplay(repositoryPath, item, review, skill, signal);
   const inputs = {
     ...execution,
     protocol: review.protocol,
     taskId: item.id,
     baseSha: item.baseSha,
     headSha: item.headSha,
-    changedLines,
-    findingLimit: findingLimit(changedLines),
+    ...replay,
     labelsDigest: sha256(JSON.stringify(item.labels, sortedMembers)),
-    skillDigest: skill.digest,
-    pathsDigest: sha256(JSON.stringify(paths)),
-    patchDigest: sha256(patch),
-    promptDigest: sha256(replayPrompt(selected, diff)),
   };
   return { ...inputs, cacheKey: sha256(JSON.stringify(inputs)) };
 }

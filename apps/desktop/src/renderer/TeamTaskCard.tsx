@@ -14,12 +14,14 @@ export function TeamTaskCard({
   status,
   update,
   stopping,
+  saveFailed,
   saveSetting,
 }: {
   kind: 'submission' | 'bounty' | 'reviewSkill' | 'dreaming';
   status: Status;
   update(s: Status): void;
   stopping: boolean;
+  saveFailed: boolean;
   saveSetting: SaveSetting;
 }) {
   const { busy, run, go, report } = useWorkbench();
@@ -49,8 +51,7 @@ export function TeamTaskCard({
   const schedule = config.tasks[kind].schedule;
   const [selectedMode, selectMode] = useOptimistic(schedule.mode);
   const [viaFork, selectViaFork] = useOptimistic(config.reviewSkillViaFork ?? false);
-  const history = status.history?.[kind];
-  const lastRun = history?.lastRun ?? [history?.lastScan, history?.lastManual].filter(Boolean).sort().at(-1);
+  const lastRun = status.history?.[kind]?.lastRun;
   const locked = busy || status.running || Boolean(status.scanningOnce);
   const [requesting, setRequesting] = useState(false);
   const scan = () =>
@@ -83,7 +84,7 @@ export function TeamTaskCard({
             : '自动' + labels.title
       }
       enabled={status.tasks[kind]}
-      disabled={busy || stopping}
+      disabled={busy || stopping || (saveFailed && !status.tasks[kind])}
       toggle={() => run(async () => update(await api.setCuratorTask(repo, kind, !status.tasks[kind])))}
       actions={
         !skill &&
@@ -109,7 +110,7 @@ export function TeamTaskCard({
         changeTime={(time) => save({ kind, schedule: { mode: 'daily', time } })}
         changeMinutes={(value) => save({ kind, schedule: { mode: 'poll', intervalMinutes: Number(value) } })}
         runOnce={scan}
-        runDisabled={busy || stopping || Boolean(status.scanningOnce)}
+        runDisabled={busy || stopping || saveFailed || Boolean(status.scanningOnce)}
         runPending={requesting}
       />
       {skill && (

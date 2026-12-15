@@ -98,6 +98,7 @@ export function WikiLayout({
               value={search.value}
               onChange={(e) => search.change(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   search.change('');

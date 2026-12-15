@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { base } from './model';
 import { useWorkbench } from './workbench';
+import { keepCurrentVisible } from './useSelectionMarker';
 
 type Entry = { path: string; change?: string };
 interface Directory {
@@ -118,6 +119,7 @@ export function EditorExplorer({
   }
   return (
     <nav
+      ref={keepCurrentVisible}
       onKeyDown={(event) => {
         if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
         const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button.file')];

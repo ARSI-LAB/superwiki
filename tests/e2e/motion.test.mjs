@@ -62,4 +62,18 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
   await page.getByRole('dialog', { name: '切换项目' }).waitFor();
   await page.keyboard.press('Escape');
   assert.ok(await switcher.evaluate((el) => el === document.activeElement));
+
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  const modes = page.getByRole('tablist', { name: '接入方式' });
+  await modes.getByRole('tab').first().focus();
+  for (const [key, name] of [
+    ['End', '仅 CLI'],
+    ['Home', '桌面客户端 + CLI'],
+    ['ArrowLeft', '仅 CLI'],
+  ]) {
+    await page.keyboard.press(key);
+    const selected = modes.getByRole('tab', { name, exact: true, selected: true });
+    assert.ok(await selected.evaluate((el) => el === document.activeElement && el.tabIndex === 0));
+    assert.ok(await page.getByRole('tabpanel', { name, exact: true }).isVisible());
+  }
 });

@@ -238,6 +238,7 @@ test('在投稿列表返回前停止工作器，不再发起争议查询或记�
   const root = await mkdtemp(path.join(tmpdir(), 'superwiki-stop-'));
   const repo = 'demo/wiki';
   const opts = { stateDir: root, projectId: 'storefront' };
+  const resident = path.join(root, repo, opts.projectId, 'resident.json');
   const calls = path.join(root, 'calls');
   const resume = path.join(root, 'release');
   await installGh(
@@ -262,10 +263,14 @@ test('在投稿列表返回前停止工作器，不再发起争议查询或记�
     }
     assert.match(await readFile(calls, 'utf8'), /\/pulls\?/);
   } finally {
+    const startup = await readFile(resident);
     await controlCurator(repo, 'stop', opts);
+    // Replay a late startup write while the scan is still blocked.
+    await writeFile(resident, startup);
     await writeFile(resume, '');
   }
   const status = await worker;
+  assert.equal(JSON.parse(await readFile(resident, 'utf8')), false);
   assert.equal(status.lastError, undefined);
   assert.ok(status.history.submission.lastRun);
   assert.equal(status.history.submission.lastScan, undefined);

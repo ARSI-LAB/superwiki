@@ -12,12 +12,14 @@ import {
   locked,
   maybeRead,
   projectRemote,
+  sameWikiProject,
   snapshotState,
   writeJson,
   writeNewFile,
   type Project,
 } from '@superwiki/core';
 import { active, catalog, ledgerPath, overlay, readLedger, stageFile } from './personal-catalog.js';
+import { planChanges, submissionBatches } from './personal-plan.js';
 import { inspectSubmission, interruptedHead, recoverSubmission } from './personal-submission.js';
 import { checkWithdrawn, integrateWorkspace, sourceMarkdown, type Material } from './personal-workspace.js';
 import { checkoutRemotes } from './session-project.js';
@@ -36,7 +38,6 @@ export const scopeOf = (c: Pick<Candidate, 'repo' | 'codeProject'>) =>
     : 'repo-' + experienceDigest(c.repo?.toLowerCase() ?? 'local').slice(0, 24);
 type Source = Omit<Candidate, 'key'>;
 const sourceKey = (c: Source) => experienceDigest([scopeOf(c), c.thread, c.slug]);
-const fileKey = (name: string) => name.normalize('NFC').toLowerCase();
 export async function withLedger<T>(p: Project, fn: (l: Ledger, path: string) => Promise<T>) {
   const path = await ledgerPath(p);
   return locked(path + '.lock', async () => fn(await readLedger(path), path));
@@ -153,12 +154,12 @@ async function scoped(p: Project, l: Ledger, c: Candidate, omit?: string) {
     rules = await boundRepositoryDirectories(p);
   const groups = Object.values(l.groups).filter((g) => g.scope === scope);
   const known = new Map<string, string>();
-  const occupied = new Set([...source.pages.keys()].map(fileKey));
+  const occupied = new Set(source.pages.keys());
   for (const g of Object.values(l.groups)) {
     if (g.obsolete) continue;
     for (const change of g.changes) {
       known.set(change.name, g.scope);
-      if (!g.closed && g.id !== omit && change.after !== null) occupied.add(fileKey(change.name));
+      if (!g.closed && g.id !== omit && change.after !== null) occupied.add(change.name);
     }
   }
   const pages = new Map<string, Page>();
@@ -226,53 +227,6 @@ async function selectFile(p: Project, group: Group) {
   };
 }
 
-// A single manager run can change several independent PRs. Preserve each
-// branch's own file set, including unchanged files in its original diff.
-function partitions(related: Set<Group>, edits: Change[]) {
-  const groups = [...related];
-  const submissions = groups.filter((g) => g.published || g.previousSubmission || g.intent || g.previousHead);
-  if (submissions.length < 2) return [{ prior: submissions[0] ?? groups[0], changes: edits, owners: groups }];
-  const buckets = new Map<Group | undefined, Change[]>();
-  for (const edit of edits) {
-    const matches = submissions.filter((g) => g.changes.some((c) => c.name === edit.name));
-    if (matches.length > 1) throw Error('同一文件关联多条投稿，请先核对各条投稿的改动。');
-    const owner = matches[0];
-    const bucket = buckets.get(owner) ?? [];
-    bucket.push(edit);
-    buckets.set(owner, bucket);
-  }
-  return Array.from(buckets, ([prior, changes]) => ({
-    prior,
-    changes,
-    owners: groups.filter((g) => g === prior || !submissions.includes(g)),
-  }));
-}
-
-// Preserve Markdown examples, prose and titles. Only replace a link's local
-// destination or a reference definition, retaining its prefix and fragment.
-function renameLinks(text: string, renamed: ReadonlyMap<string, string>) {
-  let fence = '';
-  return text
-    .split('\n')
-    .map((line) => {
-      const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (fence) {
-        if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = '';
-        return line;
-      }
-      if (marker) fence = marker[1];
-      if (marker || /^(?: {4}|\t)/.test(line)) return line;
-      let inline = '';
-      return line.replace(
-        /(`+)|((?:\]\(\s*|^ {0,3}\[[^\]]+\]:\s*)<?(?:\.\/)?)([^/#?<>`\n)]+?\.md)(?=[#?>)\s]|$)/gi,
-        (match, code: string, prefix: string, file: string) => {
-          if (code) inline = code === inline ? '' : inline || code;
-          return code || inline ? match : prefix + (renamed.get(file) ?? file);
-        },
-      );
-    })
-    .join('\n');
-}
 export async function consolidate(
   p: Project,
   l: Ledger,
@@ -341,78 +295,28 @@ export async function consolidate(
   const latest = await binding(p.projectDir);
   const current = await scoped(p, l, all[0].candidate, refresh?.id);
   if (
-    latest.repo !== p.repo ||
-    latest.projectId !== p.projectId ||
+    !sameWikiProject(latest, p) ||
     latest.memberLogin !== p.memberLogin ||
     current.base.fingerprint !== base.fingerprint
   )
     throw Error('整理期间个人经验或项目绑定已改变，材料已保存，请重试。');
-  const related = new Set<Group>();
-  if (refresh && !refresh.conflict) related.add(refresh);
-  const occupied = new Set([...current.occupied, ...result.edits.map((e) => fileKey(e.name))]);
-  const renamed = new Map<string, string>();
-  for (const edit of result.edits) {
-    if (!visible.has(edit.name) && !base.pages.has(edit.name) && current.occupied.has(fileKey(edit.name))) {
-      // Only rename a new page. The other project's text never enters this workspace.
-      const stem =
-        Buffer.byteLength(edit.name) <= 230
-          ? edit.name.slice(0, -3) + '-' + experienceDigest(scope).slice(0, 8)
-          : 'experience-' + experienceDigest([scope, edit.name]).slice(0, 24);
-      let name = stem + '.md';
-      for (let i = 2; occupied.has(fileKey(name)); i++) name = stem + '-' + i + '.md';
-      renamed.set(edit.name, name);
-      occupied.add(fileKey(name));
-      edit.name = name;
-    }
-    for (const g of Object.values(l.groups))
-      if (
-        !g.obsolete &&
-        !g.closed &&
-        (!g.scope || g.scope === scope) &&
-        g.changes.some((c) => c.name === edit.name) &&
-        (!g.published || visible.get(edit.name)?.group === g.id)
-      )
-        related.add(g);
-  }
-  if (renamed.size) {
-    for (const edit of result.edits) {
-      if (!edit.after) continue;
-      edit.after = renameLinks(edit.after, renamed);
-    }
-    for (const conflict of result.conflicts)
-      conflict.targets = conflict.targets.map((path) =>
-        join(dirname(path), renamed.get(basename(path)) ?? basename(path)).replaceAll('\\', '/'),
-      );
-  }
-  const edits = new Map<string, Change>(result.edits.map((c) => [c.name, c]));
-  // Preserve changes in linked batches. During a refresh only re-proposed or manually edited text survives.
-  for (const g of related)
-    for (const c of g.changes) {
-      if (edits.has(c.name)) continue;
-      const page = base.pages.get(c.name);
-      if (page?.localFile && page.body !== (page.remote ?? null))
-        edits.set(c.name, { ...c, before: page.remote, after: page.body });
-      else if (g !== refresh) edits.set(c.name, { ...c });
-    }
-  const groupKeys = [...new Set([...keys, ...[...related].flatMap((g) => g.keys)])];
+  const plan = planChanges({
+    scope,
+    pages: base.pages,
+    visible,
+    occupied: current.occupied,
+    groups: Object.values(l.groups),
+    refresh,
+    edits: result.edits,
+    conflicts: result.conflicts,
+  });
+  const groupKeys = new Set([...keys, ...plan.related.flatMap((g) => g.keys)]);
   const withdrawnIds = new Set(
     all.filter((m) => m.withdrawn).flatMap(({ candidate: c }) => [c.thread, c.session]),
   );
-  for (const change of edits.values()) if (change.after) checkWithdrawn(change.after, withdrawnIds);
+  for (const change of plan.changes) if (change.after) checkWithdrawn(change.after, withdrawnIds);
   const groups: Group[] = [];
-  for (const { prior, changes, owners } of partitions(related, [...edits.values()])) {
-    const ordinary = changes.filter((c) => c.after !== c.before);
-    const rejected = Object.values(l.groups).some(
-      (g) =>
-        g.closed &&
-        g.rejected &&
-        g.scope === scope &&
-        g.changes.length === ordinary.length &&
-        g.changes.every((c) =>
-          ordinary.some((e) => e.name === c.name && e.before === c.before && e.after === c.after),
-        ),
-    );
-    if (rejected || !ordinary.length) continue;
+  for (const { prior, changes, owners } of submissionBatches(plan)) {
     if (prior) await recoverSubmission(p, prior);
     const sourceKeys = [...new Set([...keys, ...owners.flatMap((g) => g.keys)])];
     const id =
@@ -423,20 +327,20 @@ export async function consolidate(
           scope,
           base.base,
           sourceKeys,
-          ordinary.map((c) => [c.name, c.after]),
+          changes.map((c) => [c.name, c.after]),
         ]).slice(0, 24);
     const g: Group = {
       id,
       scope,
       keys: sourceKeys,
       reason: result.summary,
-      title: ordinary[0].after?.match(/^#\s+(.+)$/m)?.[1] ?? '修订个人经验',
-      changes: ordinary,
+      title: changes[0].after?.match(/^#\s+(.+)$/m)?.[1] ?? '修订个人经验',
+      changes,
       base: base.base,
       basis: base.fingerprint,
       memberEdit:
         owners.some((g) => g.withdrawalPending || g.memberEdit) ||
-        (!result.edits.length && ordinary.some((c) => base.pages.get(c.name)?.localFile)) ||
+        (!result.edits.length && changes.some((c) => base.pages.get(c.name)?.localFile)) ||
         undefined,
       previousSubmission: prior?.published ?? prior?.previousSubmission,
       previousHead: prior ? await interruptedHead(p, prior) : undefined,
@@ -445,7 +349,7 @@ export async function consolidate(
     await selectFile(p, g);
     groups.push(g);
   }
-  for (const conflict of result.conflicts)
+  for (const conflict of plan.conflicts)
     if (!l.groups[conflict.id]?.published)
       groups.push({
         id: conflict.id,
@@ -458,8 +362,8 @@ export async function consolidate(
         reason: result.summary,
         title: conflict.question,
       });
-  if (refresh?.conflict) related.add(refresh);
-  for (const g of related) g.obsolete = true;
+  if (refresh?.conflict) refresh.obsolete = true;
+  for (const g of plan.related) g.obsolete = true;
   for (const g of groups) {
     g.modifiedAt = new Date().toISOString();
     l.groups[g.id] = g;

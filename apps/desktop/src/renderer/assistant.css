@@ -23,7 +23,8 @@
   margin: 0;
   font-size: clamp(26px, 2.4vw, 30px);
   line-height: 1.25;
-  letter-spacing: -0.03em;
+  font-weight: 620;
+  letter-spacing: -0.045em;
 }
 .assistant-project,
 .assistant-once p {
@@ -31,6 +32,7 @@
   font-size: 13px;
 }
 .assistant-project {
+  line-height: 1.6;
   margin: 6px 0 0;
   overflow-wrap: anywhere;
 }
@@ -86,9 +88,6 @@
 .assistant-task-icon {
   color: var(--task-accent);
   background: var(--task-tint);
-  border-radius: 8px;
-}
-.assistant-task-icon {
   width: 32px;
   height: 32px;
   display: grid;
@@ -132,7 +131,7 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: white;
+  background: var(--on);
   transform: translateX(0);
   box-shadow: 0 1px 3px #15202e30;
 }
@@ -217,7 +216,8 @@
   color: var(--muted);
 }
 .assistant-setting-error {
-  display: block;
+  order: 1;
+  flex-basis: 100%;
   font-size: 13px;
   color: var(--danger);
 }

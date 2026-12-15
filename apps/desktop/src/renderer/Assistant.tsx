@@ -1,34 +1,16 @@
 import { SessionDraftPrompt } from './SessionDraftPrompt';
 import { startTransition, useEffect, useLayoutEffect, useOptimistic, useRef, useState } from 'react';
-import { useLoaderData, useRevalidator, useRouteError } from 'react-router-dom';
-import { api, when, errorText, labels, states } from './model';
-import { Button, External, Heading, Status } from './ui';
+import { useLoaderData } from 'react-router-dom';
+import { api, when, labels, states } from './model';
+import { Button, External, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
-import { TaskPanel, ScheduleFields } from './TaskPanel';
+import { TaskPanel, ScheduleFields, validSchedule } from './TaskPanel';
+import { useAutomationPage } from './useAutomationStatus';
 import { useSettingsSave } from './useSettingsSave';
 
 type Snapshot = Awaited<ReturnType<typeof api.assistant>>;
 type Activity = Awaited<ReturnType<typeof api.refreshActivity>>;
-
-export function AssistantLoadError() {
-  const message = errorText(useRouteError());
-  const { revalidate, state } = useRevalidator();
-  return (
-    <section className="assistant-page">
-      <Heading title={labels.assistant} />
-      <div className="panel">
-        <h2>个人自动化暂时无法打开</h2>
-        <p role="alert">{message}</p>
-        <div className="actions">
-          <Button disabled={state !== 'idle'} action={() => void revalidate()}>
-            重试
-          </Button>
-        </div>
-      </div>
-    </section>
-  );
-}
 
 const runStates = {
   running: ['运行中', 'neutral'],
@@ -179,38 +161,15 @@ function RunHistory({ runs }: Pick<Snapshot, 'runs'>) {
 
 export function Assistant() {
   const initial = useLoaderData() as Snapshot;
-  const [state, setState] = useState(initial);
+  const { home, busy, run, go, report, automation } = useWorkbench();
+  const {
+    status: state,
+    setStatus: setState,
+    readError: loadError,
+  } = useAutomationPage(automation.assistant, initial);
   type Options = Parameters<typeof api.configureAssistant>[1];
   const [showPrompt, setShowPrompt] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const { home, busy, run, go, report } = useWorkbench();
   const { saveSetting, saveError, saving } = useSettingsSave();
-  const refresh = async () => {
-    setState(await api.assistant());
-    setLoadError('');
-  };
-  useEffect(() => {
-    let live = true;
-    const timer = setInterval(
-      () =>
-        void api.assistant().then(
-          (data) => {
-            if (live) {
-              setState(data);
-              setLoadError('');
-            }
-          },
-          (e) => {
-            if (live) setLoadError(errorText(e));
-          },
-        ),
-      5000,
-    );
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, []);
   const { config, progress, workers } = state;
   const pendingDrafts = progress.pendingDrafts ?? [];
   const [selected, selectOptions] = useOptimistic(config, (value, patch: Options) => ({
@@ -252,7 +211,7 @@ export function Assistant() {
   const task = (kind: Parameters<typeof api.requestAssistant>[0]) =>
     run(async () => {
       await api.requestAssistant(kind);
-      await refresh();
+      setState(await api.assistant());
       report('任务已排队');
     });
   return (
@@ -291,7 +250,9 @@ export function Assistant() {
             pendingLabel={toggleLabel || (config.enabled ? '正在停止…' : '正在启动…')}
             kind={config.enabled ? 'destructive' : 'primary'}
             disabled={busy || (!config.enabled && (!canStart || !!saveError))}
-            action={toggle}
+            action={() => {
+              if (config.enabled || validSchedule()) toggle();
+            }}
           >
             {config.enabled ? '关闭个人自动化' : '开启个人自动化'}
           </Button>

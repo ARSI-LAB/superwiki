@@ -3,8 +3,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as personal from '@superwiki/collector';
 import * as core from '@superwiki/core';
-import { memberStatus, resumeCurator, resumeMember } from '@superwiki/curator';
-import { activityRefreshMs } from '../shared.js';
+import { resumeCurator, resumeMember } from '@superwiki/curator';
+import { activityRefreshMs, type ProjectSelection } from '../shared.js';
 import { createActivityFeed } from './activity-feed.js';
 import { agentEdits } from './agent-edits.js';
 import { appIcon } from './app-icon.js';
@@ -165,21 +165,25 @@ else {
           return;
         }
       }
+      async function restoreMember(selection: ProjectSelection) {
+        const memberLogin = await verifySelection(selection);
+        const resumed = await core.withProjectSelection({ ...selection, memberLogin }, () =>
+          resumeMember(selection.dir, ensureToolPath),
+        );
+        if (resumed) await refreshTray();
+      }
       function restoreAutomation() {
         for (const team of session.settings.teams) {
           void resumeCurator(team.repo, team, ensureToolPath).catch((error) =>
             console.warn('团队自动化未恢复', String(error)),
           );
-          for (const dir of team.dirs)
-            void verifySelection({ repo: team.repo, projectId: team.projectId, dir })
-              .then(async () => {
-                if ((await core.findBinding(dir))?.memberLogin && (await memberStatus(dir)).config.enabled) {
-                  await ensureToolPath();
-                  await resumeMember(dir);
-                  await refreshTray();
-                }
-              })
-              .catch((error) => console.warn('个人自动化未恢复', String(error)));
+          for (const dir of team.dirs) {
+            const selection =
+              session.selection?.dir === dir
+                ? session.selection
+                : { repo: team.repo, projectId: team.projectId, dir };
+            void restoreMember(selection).catch((error) => console.warn('个人自动化未恢复', String(error)));
+          }
         }
       }
       nativeTheme.themeSource = session.settings.appearance;

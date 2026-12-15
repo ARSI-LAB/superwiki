@@ -7,7 +7,7 @@ import curator from '../packages/curator/package.json' with { type: 'json' };
 const root = path.resolve(import.meta.dirname, '..');
 const publicPackages = [core, collector, curator];
 const workspace = (file) => /^(?:apps|packages)\/[^/]+(?=\/|$)/.exec(file)?.[0];
-const desktopProcess = (file) => /^apps\/desktop\/src\/(main|renderer|preload)\//.exec(file)?.[1];
+const desktopProcess = (file) => /^apps\/desktop\/src\/(main|renderer|preload)(?:\/|$)/.exec(file)?.[1];
 const electron = (name) => /^(electron|electron-updater)(\/|$)/.test(name);
 const modulePath = (file) => file.replace(/\.[cm]?[jt]sx?$/, '');
 
@@ -26,7 +26,8 @@ export const workspaceImports = {
     schema: [],
     messages: {
       relative: '跨工作区引用请使用共享包的公开导出入口。',
-      direction: '共享包保持独立，应用入口不能被其他工作区导入，core 不能依赖 curator。',
+      direction:
+        '应用入口不能被其他工作区导入。共享包的依赖方向为 curator → collector → core，curator 也可直接依赖 core。',
       private: '该入口未列在共享包的 package.json exports 中。',
       browser: '此模块不能在渲染进程运行。请使用 window.superwiki 或浏览器可用的独立入口。',
       process: '主进程、preload 和渲染进程请通过桌面 API 通信，通用契约放在 shared.ts。',
@@ -42,7 +43,10 @@ export const workspaceImports = {
       browserModules.has(modulePath(file));
 
     function check(node, source, typeOnly = false) {
-      const name = source?.value;
+      const name =
+        source?.type === 'TemplateLiteral' && source.expressions.length === 0
+          ? source.quasis[0].value.cooked
+          : source?.value;
       if (typeof name !== 'string') return;
       const report = (messageId) => context.report({ node, messageId });
       if (name.startsWith('.')) {

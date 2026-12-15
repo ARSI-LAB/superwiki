@@ -13,11 +13,13 @@ import {
   projectRoot,
   renameLocal,
   readJson,
+  sameWikiProject,
   sha,
   writeJson,
   type Project,
 } from './local.js';
 
+import { sessionEvidenceDate } from './session-source.js';
 import { searchKnowledge } from './wiki-links.js';
 import { markdownTitle } from './wiki-format.js';
 import { readWikiTree, type WikiBlob } from './wiki-tree.js';
@@ -40,8 +42,8 @@ export interface Snapshot {
 }
 export async function snapshotState(p: WikiLocation): Promise<Snapshot | null> {
   const state = await readJson<Snapshot>(await local(p, 'state/current.json'));
-  return state?.repo === p.repo &&
-    state.projectId === p.projectId &&
+  return state &&
+    sameWikiProject(state, p) &&
     sha(state.commit) &&
     (state.cacheCommit === undefined || sha(state.cacheCommit))
     ? state
@@ -274,7 +276,7 @@ export async function listTeamKnowledge(p: WikiLocation, query = '', refresh = f
       }
       const body = bytes.toString();
       const author = /^members\/([^/]+)\//i.exec(path)?.[1];
-      const date = author && /^thread_id: [^\n]+\nupdated_at: (\d{4}-\d{2}-\d{2})/.exec(body)?.[1];
+      const date = author && sessionEvidenceDate(body);
       const title = markdownTitle(body, child.name);
       entries.push({
         path,

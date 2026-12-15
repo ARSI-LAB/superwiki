@@ -705,6 +705,8 @@ test(
     await t.test('从待分享复制提示词、预览并删除完整 Skill', async () => {
       await button('待分享').click();
       await page.getByRole('heading', { name: '还没有待分享的内容' }).waitFor();
+      const badge = button('待分享').locator('.nav-count');
+      assert.equal(await badge.count(), 0);
       await button('整理单个会话').click();
       await button('发给原agent整理').click();
       const prompt = page.getByRole('textbox', { name: '总结会话提示词' });
@@ -723,6 +725,7 @@ test(
       await button('刷新').click();
       await ready();
       assert.ok(await button('整理单个会话').isVisible());
+      assert.equal(await badge.innerText(), '1');
       await button('预览分享').click();
       const preview = page.getByRole('dialog', { name: '确认分享草稿' });
       await preview
@@ -744,6 +747,7 @@ test(
       await button('删除草稿').click();
       await button('确认删除').click();
       await page.getByRole('heading', { name: '还没有待分享的内容' }).waitFor();
+      await badge.waitFor({ state: 'hidden' });
       await assert.rejects(stat(skill), { code: 'ENOENT' });
       assert.equal(
         await readFile(path.join(trashDir, 'review-ui', 'references', 'layout.md'), 'utf8'),
@@ -811,7 +815,7 @@ test(
     const reviewAt = '2026-01-02T10:00:00.000Z';
     await writeFile(
       path.join(curatorDir, 'status.json'),
-      JSON.stringify({ history: { submission: { lastScan: reviewAt } } }),
+      JSON.stringify({ history: { submission: { lastRun: reviewAt } } }),
     );
     await curatorNav.click();
     await ready();
@@ -1018,6 +1022,8 @@ test(
     assert.equal(await app.evaluate(() => globalThis.desktopTestClipboard), localVersion);
     assert.equal(await editor.inputValue(), diskVersion);
     await t.test('分享在后台继续，成功提示自动消失后可在我的分享查看 PR', async () => {
+      const badge = button('待分享').locator('.nav-count');
+      assert.equal(await badge.innerText(), '1');
       await button('新建经验草稿').click();
       await ready();
       await page.getByLabel('草稿正文').fill('# 后台分享回归\n切页后成功回执能定位同一份投稿。');
@@ -1045,12 +1051,14 @@ test(
         await button('知识库').click();
         await page.getByRole('heading', { name: '知识库', exact: true }).waitFor();
         assert.equal(await button('正在查询分享 PR 和分支…').isVisible(), true);
+        assert.equal(await badge.innerText(), '2');
         searchPosition = await position(knowledgeSearch);
       } finally {
         await rm(env.GH_STATE + '.hold-prs', { force: true });
       }
       const submissionReceipt = button('已提交 PR #1');
       await submissionReceipt.waitFor();
+      assert.equal(await badge.innerText(), '1');
       assert.deepEqual(await position(knowledgeSearch), searchPosition);
       await submissionReceipt.click();
       const pulls = Object.values(JSON.parse(await readFile(env.GH_STATE, 'utf8')).pulls);

@@ -1,18 +1,15 @@
 import { redact } from '../src/ingest/common.mjs';
-import { findingSummarySchemaId, validateFindingSummary } from '../src/arsi-plugin/evaluator-pr-review/measurement.mjs';
+import { findingLimitPolicy, readFindingSummary } from '../src/finding-summary.mjs';
 
-export async function findingSummary(measurementRef, {facts, artifacts}, {includeHistorical = false} = {}) {
-  const measurement = await facts.read('measurements', measurementRef);
-  const ref = measurement.extensions?.find(e => e.schemaId === findingSummarySchemaId);
-  if (ref) return validateFindingSummary(await artifacts.readJson(ref.artifactRef));
-  const prior = includeHistorical && measurement.extensions?.find(e => e.schemaId === 'cc-memory.finding-summary/v2');
-  return prior ? artifacts.readJson(prior.artifactRef) : null;
+export async function findingSummary(measurementRef, { facts, artifacts }) {
+  return readFindingSummary(await facts.read('measurements', measurementRef), artifacts);
 }
 
 export function findingLimitSection(summary) {
+  const { min, max, changedLinesPerFinding } = findingLimitPolicy;
   return [
     '## Finding limits by replay PR', '',
-    'The cap is four findings per 1,000 changed text lines, rounded up, with a minimum cap of three and a maximum of twelve.', '',
+    'The cap is one finding per ' + changedLinesPerFinding + ' changed text lines, rounded up, with a minimum of ' + min + ' and a maximum of ' + max + '.', '',
     '| PR | Added + deleted lines | Findings | Limit |',
     '| --- | ---: | ---: | ---: |',
     ...summary.perPr.map(row => '| #' + row.prId + ' | ' + row.changedLines + ' | ' + row.findingCount + ' | ' + row.findingLimit + ' |'),

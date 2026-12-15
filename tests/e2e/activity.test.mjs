@@ -232,9 +232,17 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     assert.equal(await items.count(), 1);
     await searchIssues.fill('如何验证 #42');
     await page.getByRole('heading', { name: '当前列表没有匹配的问题' }).waitFor();
+    await button('清除搜索').press('Enter');
+    assert.equal(await searchIssues.inputValue(), '');
+    assert.ok(await searchIssues.evaluate((input) => input === document.activeElement));
+    await button('向团队提问').click();
+    const title = questionDialog.getByLabel('问题标题');
+    await title.fill('另一个尚未提交的问题');
+    await questionDialog.getByRole('button', { name: '取消' }).click();
+    await searchIssues.fill('如何验证 #42');
     await button('向团队提问').click();
     assert.match(await questionDialog.getByLabel('问题正文').inputValue(), /如何验证 #42/);
-    await questionDialog.getByLabel('问题标题').fill('如何验证 #42？');
+    await title.fill('如何验证 #42？');
     const body = questionDialog.getByLabel('问题正文');
     await body.fill('   ');
     await button('提交团队问题').click();
@@ -250,10 +258,22 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     });
     const dialogPosition = await position(dialogHeading);
     await writeFile(env.GH_STATE, JSON.stringify({ ...host, offline: true }));
-    await button('提交团队问题').click();
+    const drafts = questionDialog.getByRole('combobox', { name: '继续其他未提交的问题' });
+    await writeFile(env.GH_STATE + '.delay-login', '1');
+    try {
+      await button('提交团队问题').click();
+      assert.equal(await title.isEditable(), false);
+      assert.equal(await body.isEditable(), false);
+      assert.equal(await drafts.isDisabled(), true);
+    } finally {
+      await rm(env.GH_STATE + '.delay-login', { force: true });
+    }
     await questionDialog.getByRole('alert').filter({ hasText: 'GitHub 暂时无法连接' }).waitFor();
     assert.deepEqual(await position(dialogHeading), dialogPosition);
-    assert.equal(await questionDialog.getByLabel('问题标题').inputValue(), '如何验证 #42？');
+    assert.equal(await title.inputValue(), '如何验证 #42？');
+    assert.equal(await title.isEditable(), true);
+    assert.equal(await body.isEditable(), true);
+    assert.equal(await drafts.isDisabled(), false);
     await writeFile(env.GH_STATE, JSON.stringify({ ...host, login: 'another' }));
     await button('提交团队问题').click();
     await questionDialog.getByRole('alert').filter({ hasText: '账号与项目成员不一致' }).waitFor();
@@ -294,8 +314,9 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     const listTop = (await position(items.first())).y;
     const searchPosition = await position(searchIssues);
     const refreshPosition = await position(button('刷新'));
-    await go('分派给我');
+    await button('分派给我').press('Enter');
     await item('分派给我的验证').waitFor();
+    assert.ok(await button('分派给我').evaluate((el) => el === document.activeElement));
     assert.equal((await position(items.first())).y, listTop);
     assert.deepEqual(await position(searchIssues), searchPosition);
     assert.deepEqual(await position(button('刷新')), refreshPosition);
@@ -352,7 +373,11 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
 
     await go('团队问答');
     await refreshing.waitFor({ state: 'hidden' });
-    await item('我发起、同事在查证').click();
+    await item('我发起、同事在查证').press('Enter');
+    await questionDialog.locator('.modal-body:focus').waitFor();
+    assert.equal(await questionDialog.getByRole('tooltip').count(), 0);
+    await page.keyboard.press('Tab');
+    await questionDialog.getByRole('tooltip').waitFor();
     assert.equal(await button('在 GitHub 中查看 Issue').getAttribute('data-value'), host.issues[0].url);
     assert.match(await page.getByRole('dialog').innerText(), /验证复核结果/);
     const copyQuestion = page
@@ -377,6 +402,7 @@ test('待办、团队问答和审阅队列分别跟进；重启后可读取缓�
     await item('团队规则待审').waitFor();
     await refreshing.waitFor({ state: 'hidden' });
     assert.equal(await items.count(), 2);
+    assert.equal(await button('团队待办').locator('.nav-count').innerText(), '2');
     assert.equal(await item('我的分享收到修改请求').count(), 0);
     await go('Issue');
     assert.equal(await items.count(), 0);

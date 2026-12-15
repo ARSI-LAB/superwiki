@@ -1,6 +1,6 @@
 import { metricSelectorContract } from 'arsi';
 import { validateSkill } from '../application-skill/index.mjs';
-import { findingSummarySchemaId, validateFindingSummary } from '../evaluator-pr-review/measurement.mjs';
+import { readFindingSummary } from '../../finding-summary.mjs';
 
 function scalar(m, name) {
   const item = m.metrics[name];
@@ -28,9 +28,8 @@ async function ruleImpact(measurement, context) {
 }
 
 async function validatedSummary(measurement, context) {
-  const extension = measurement.extensions?.find(item => item.schemaId === findingSummarySchemaId);
-  if (!extension) throw Error('A fresh measurement with per-PR changed-line finding limits is required');
-  const summary = validateFindingSummary(await context.artifacts.readJson(extension.artifactRef));
+  const summary = await readFindingSummary(measurement, context.artifacts);
+  if (!summary) throw Error('A fresh measurement with per-PR changed-line finding limits is required');
   if (summary.overLimitPrCount !== scalar(measurement, 'overLimitPrCount') ||
       summary.maxFindingsPerPr !== scalar(measurement, 'maxFindingsPerPr'))
     throw Error('Inconsistent per-PR finding limit metrics');

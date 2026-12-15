@@ -48,13 +48,14 @@ export function finishSchedule(
 type History = NonNullable<Status['history']>;
 
 export function planScans(
-  { config, tasks, intervals }: Pick<Status, 'config' | 'tasks' | 'intervals'>,
-  history: History,
+  status: Pick<Status, 'config' | 'tasks' | 'intervals' | 'history'>,
   previous: Status['tasks'],
   requested: ReadonlySet<Task>,
   now: number,
   mode: 'once' | 'resume' | 'resident',
 ) {
+  const { config, tasks, intervals } = status;
+  const history = (status.history ??= {});
   const starting = new Set<Task>();
   const due: Task[] = [];
   for (const kind of kinds) {
@@ -77,7 +78,33 @@ export function planScans(
     )
       due.push(kind);
   }
-  return { starting, due };
+  return { starting, due, requested, started: now, mode, history };
+}
+
+export type ScanPlan = ReturnType<typeof planScans>;
+
+export function finishScans(
+  status: Status,
+  plan: ScanPlan,
+  result: { attempted: Task[]; failed: ReadonlySet<Task>; stopped: boolean; pending: boolean },
+) {
+  for (const kind of result.attempted) {
+    // Stopping can leave queued items or the conflict review unfinished.
+    if (result.stopped && (result.pending || kind === 'submission' || kind === 'dreaming')) continue;
+    const row = plan.history[kind]!;
+    const failed = result.failed.has(kind);
+    if (!failed) row.lastScan = status.lastPollAt = new Date().toISOString();
+    if (plan.mode !== 'once' && status.tasks[kind])
+      row.nextScan = finishSchedule(
+        status.config.tasks[kind].schedule,
+        status.intervals[kind],
+        row.nextScan!,
+        plan.started,
+        Date.now(),
+        plan.requested.has(kind),
+        failed,
+      );
+  }
 }
 
 export function nextWake(tasks: Status['tasks'], history: History) {

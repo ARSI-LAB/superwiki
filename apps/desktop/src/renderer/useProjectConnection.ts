@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopApi } from '../shared';
+import { useEnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { api, errorText } from './model';
-export type Directory = Awaited<ReturnType<DesktopApi['inspectDirectory']>>;
+import { useWorkbench } from './workbench';
+
+type Directory = Awaited<ReturnType<DesktopApi['inspectDirectory']>>;
 type Catalog = Awaited<ReturnType<DesktopApi['inspectWikiRepository']>> & {
   repo: string;
   revision: number;
   error?: string;
 };
-export type StepState = '可选' | '待选择' | '待添加' | '待就绪' | '检查中' | '需处理' | '已完成';
+export type StepState = '待选择' | '待添加' | '待就绪' | '检查中' | '需处理' | '已完成';
 
-export function useDirectory(initialDir?: string) {
+export function useConnectionEnvironment() {
+  const diagnostics = useEnvironmentDiagnostics(true);
+  const git = diagnostics.tools.find((item) => item.tool === 'git');
+  const gh = diagnostics.tools.find((item) => item.tool === 'gh');
+  const canJoin = !diagnostics.pending && !!git?.version && !!gh?.login;
+  return { diagnostics, git, gh, canJoin };
+}
+
+function useDirectory(initialDir?: string) {
   const [project, setProject] = useState<Directory>();
   const [checkingDir, setCheckingDir] = useState(!!initialDir);
   const [dirError, setDirError] = useState('');
@@ -39,10 +50,19 @@ export function useDirectory(initialDir?: string) {
       request.current = undefined;
     };
   }, [initialDir]);
-  return { project, checkingDir, dirError, inspect };
+  const directoryState: StepState = checkingDir
+    ? '检查中'
+    : dirError
+      ? '需处理'
+      : project
+        ? '已完成'
+        : '待选择';
+  return { project, checkingDir, dirError, directoryState, inspect };
 }
-export function useCatalog(wiki: string, initialId: string, project?: Directory) {
-  const [projectId, setProjectId] = useState(initialId);
+
+// Repository inspection is independent of the local directory. Resolve its
+// saved binding against the current list without another network request.
+function useCatalog(wiki: string, preferred: string, project?: Directory) {
   const [catalog, setCatalog] = useState<Catalog>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -53,17 +73,6 @@ export function useCatalog(wiki: string, initialId: string, project?: Directory)
         .then((result) => {
           if (!current) return;
           setCatalog({ repo: wiki, revision, ...result });
-          if (result.initializationReason || result.permissionError) return;
-          const { projects } = result;
-          setProjectId((id) =>
-            projects.some((p) => p.id === id)
-              ? id
-              : project?.repo === wiki && projects.some((p) => p.id === project.projectId)
-                ? project.projectId!
-                : projects.length === 1
-                  ? projects[0]!.id
-                  : '',
-          );
         })
         .catch((cause) => {
           if (current)
@@ -78,39 +87,52 @@ export function useCatalog(wiki: string, initialId: string, project?: Directory)
     return () => {
       current = false;
     };
-  }, [wiki, revision, project?.repo, project?.projectId]);
+  }, [wiki, revision]);
 
   const list = catalog?.repo === wiki && catalog.revision === revision ? catalog : undefined;
 
-  return { projectId, setProjectId, list, refresh: () => setRevision((n) => n + 1) };
-}
-export function connectionState({
-  project,
-  checkingDir,
-  dirError,
-  wiki,
-  projectId,
-  list,
-  login,
-  pending,
-  canJoin,
-  connecting,
-  joinError,
-}: {
-  project?: Directory;
-  checkingDir: boolean;
-  dirError: string;
-  wiki: string;
-  projectId: string;
-  list?: Catalog;
-  login?: string;
-  pending: boolean;
-  canJoin: boolean;
-  connecting: boolean;
-  joinError: string;
-}) {
-  const selected = list?.projects.find((p) => p.id === projectId);
+  const ready = !!list && !list.error && !list.permissionError && !list.initializationReason;
   const conflict = !!(project?.repo && wiki && project.repo.toLowerCase() !== wiki.toLowerCase());
+  const boundId = conflict ? null : project?.projectId;
+  const selected = ready
+    ? (list.projects.find((p) => p.id === preferred) ??
+      list.projects.find((p) => p.id === boundId) ??
+      (list.projects.length === 1 ? list.projects[0] : undefined))
+    : undefined;
+  // On a failed lookup, retain the chosen ID so the existing local binding can open offline.
+  const projectId = ready ? (selected?.id ?? '') : preferred || boundId || '';
+  const emptyWiki = ready && !list.projects.length;
+  const wikiState: StepState = !wiki ? '待选择' : !list ? '检查中' : ready ? '已完成' : '需处理';
+  const projectState: StepState = !ready ? '待就绪' : emptyWiki ? '待添加' : selected ? '已完成' : '待选择';
+  return {
+    wiki,
+    list,
+    ready,
+    conflict,
+    selected,
+    projectId,
+    emptyWiki,
+    wikiState,
+    projectState,
+    refresh: () => setRevision((n) => n + 1),
+  };
+}
+
+function connectionState(
+  directory: ReturnType<typeof useDirectory>,
+  catalog: ReturnType<typeof useCatalog>,
+  environment: ReturnType<typeof useConnectionEnvironment>,
+  connecting: boolean,
+  joinError: string,
+) {
+  const { project, checkingDir, dirError } = directory;
+  const { wiki, list, selected, projectId, conflict } = catalog;
+  const {
+    canJoin,
+    gh,
+    diagnostics: { pending },
+  } = environment;
+  const login = gh?.login;
   const existing = !!(
     project?.memberLogin &&
     wiki &&
@@ -118,50 +140,22 @@ export function connectionState({
     project.projectId === projectId &&
     (selected || list?.error || list?.permissionError)
   );
-  const canSync = !!(
-    selected &&
-    canJoin &&
-    !list?.permissionError &&
-    !list?.error &&
-    !list?.initializationReason
-  );
+  const canSync = !!selected && canJoin;
   const newMember = existing && login && project.memberLogin !== login.toLowerCase() ? login : undefined;
   const rejoin = !!newMember && canSync;
   const bound = existing && !rejoin;
   const switching = !!(project?.memberLogin && selected && (conflict || selected.id !== project.projectId));
   const canConnect = !!(!checkingDir && project && wiki && !pending && (bound || canSync));
 
-  const emptyWiki =
-    !!list && !list.error && !list.permissionError && !list.initializationReason && !list.projects.length;
-  const wikiState: StepState = !wiki
-    ? '待选择'
-    : !list
-      ? '检查中'
-      : list.error || list.permissionError || list.initializationReason
-        ? '需处理'
-        : '已完成';
-  const projectState: StepState =
-    wikiState !== '已完成' ? '待就绪' : emptyWiki ? '待添加' : selected ? '已完成' : '待选择';
-  const directoryState: StepState = checkingDir
-    ? '检查中'
-    : dirError
-      ? '需处理'
-      : project
-        ? '已完成'
-        : '待选择';
-  const connectionProblem = connecting
-    ? ''
-    : dirError
-      ? '请重新选择本地项目仓库'
-      : joinError
-        ? '连接尚未完成'
-        : !bound && list?.permissionError
-          ? '需要知识库的 Write 权限'
-          : !bound && list?.error
-            ? '请检查知识库地址或访问权限'
-            : !bound && selected && project && !pending && !canJoin
-              ? '请检查本机环境'
-              : '';
+  function connectionProblem() {
+    if (connecting) return '';
+    if (dirError) return '请重新选择本地项目仓库';
+    if (joinError) return '连接尚未完成';
+    if (bound) return '';
+    if (list?.permissionError) return '需要知识库的 Write 权限';
+    if (list?.error) return '请检查知识库地址或访问权限';
+    return selected && project && !pending && !canJoin ? '请检查本机环境' : '';
+  }
   function connectionStatus() {
     if (connecting) return '正在连接项目…';
     if (checkingDir) return '正在检查本地项目仓库…';
@@ -189,13 +183,8 @@ export function connectionState({
   }
   return {
     bound,
-    conflict,
     canConnect,
-    emptyWiki,
-    wikiState,
-    projectState,
-    directoryState,
-    connectionProblem,
+    connectionProblem: connectionProblem(),
     status: connectionStatus(),
     detail: connectionDetail(),
     label: rejoin
@@ -207,3 +196,127 @@ export function connectionState({
           : '连接并同步',
   };
 }
+
+export function useProjectConnection(initial: { dir?: string; repo: string; projectId: string }) {
+  const { run } = useWorkbench();
+  const environment = useConnectionEnvironment();
+  const { diagnostics, gh } = environment;
+  const login = gh?.login;
+  const directory = useDirectory(initial.dir);
+  const { project, inspect } = directory;
+  const [wiki, setWiki] = useState(initial.repo);
+  const [preferred, setPreferred] = useState(initial.projectId);
+  const catalog = useCatalog(wiki, preferred, project);
+  const { list, projectId, refresh, wikiState } = catalog;
+  const [joinError, setJoinError] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const state = connectionState(directory, catalog, environment, connecting, joinError);
+
+  async function open(dir: Directory) {
+    if (!dir.repo || !dir.projectId) return;
+    await api.openDirectory(dir.dir, dir.repo, dir.projectId);
+    window.location.reload();
+  }
+  function pickProject() {
+    run(async () => {
+      const dir = await api.chooseDirectory();
+      if (!dir) return;
+      setJoinError('');
+      const next = await inspect(dir);
+      if (!next) return;
+      if (next.repo && (!wiki || next.repo.toLowerCase() === wiki.toLowerCase())) {
+        setWiki(next.repo);
+        setPreferred(wiki && projectId ? projectId : (next.projectId ?? ''));
+        if (
+          !wiki &&
+          next.memberLogin &&
+          !diagnostics.pending &&
+          (!login || next.memberLogin === login.toLowerCase())
+        )
+          await open(next);
+      }
+    });
+  }
+  function selectWiki(repo: string) {
+    if (repo === wiki) {
+      setJoinError('');
+      return;
+    }
+    setWiki(repo);
+    refreshProjects('');
+  }
+  function selectProject(id: string) {
+    setJoinError('');
+    setPreferred(id);
+  }
+  function refreshProjects(id = projectId) {
+    selectProject(id);
+    refresh();
+  }
+  async function addProject(title: string) {
+    if (!list || !catalog.ready) return;
+    if (list.projects.some((p) => p.title === title))
+      throw Error('此项目已存在，请选择已有项目或更换项目名称。');
+    const added = await api.addWikiProject(wiki, title);
+    refreshProjects(added.projectId);
+  }
+  function connect() {
+    if (!project || !state.canConnect) return;
+    setJoinError('');
+    run(async () => {
+      setConnecting(true);
+      try {
+        if (state.bound) return await open(project);
+        const joined = await api.join(project.dir, wiki, projectId, login);
+        sessionStorage.setItem(
+          'offerProjectSkill',
+          JSON.stringify([joined.projectDir, joined.repo, joined.projectId]),
+        );
+        window.location.reload();
+      } catch (cause) {
+        setJoinError(errorText(cause));
+        // Files may have changed after the user selected the directory.
+        await inspect(project.dir);
+      } finally {
+        setConnecting(false);
+      }
+    });
+  }
+  return {
+    environment,
+    wiki: {
+      repo: wiki,
+      state: wikiState,
+      select: selectWiki,
+      label: list?.permissionError
+        ? '权限不足'
+        : list?.initializationReason
+          ? '待初始化'
+          : list?.error
+            ? '无法读取'
+            : wikiState,
+    },
+    projects: {
+      list,
+      projectId,
+      emptyWiki: catalog.emptyWiki,
+      ready: catalog.ready,
+      state: catalog.projectState,
+      bound: state.bound,
+      select: selectProject,
+      add: addProject,
+      refresh: () => refreshProjects(),
+    },
+    directory: {
+      project,
+      checkingDir: directory.checkingDir,
+      dirError: directory.dirError,
+      conflict: catalog.conflict,
+      state: directory.directoryState,
+      pick: pickProject,
+    },
+    connection: { ...state, connecting, joinError, connect },
+  };
+}
+
+export type ProjectConnection = ReturnType<typeof useProjectConnection>;
