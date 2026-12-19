@@ -81,7 +81,7 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
 });
 
 test('侧栏切页时图标直接过渡到选中色，页面按钮不随导航变暗', async (t) => {
-  const fixture = await desktopFixture(t);
+  const fixture = await desktopFixture(t, { interactive: true });
   await prepareWorkspace(fixture);
   const { page, app } = await fixture.openProfile(fixture.data);
   await page.locator('.nav-item[aria-current]').waitFor();
@@ -123,7 +123,12 @@ test('侧栏切页时图标直接过渡到选中色，页面按钮不随导航�
           await new Promise(requestAnimationFrame);
           frames.push(read());
           if (target.hasAttribute('aria-current')) selected ??= performance.now();
-          if (selected && performance.now() - selected > 200) return frames;
+          if (
+            selected &&
+            performance.now() - selected > 200 &&
+            !icon.getAnimations().some((a) => a.playState === 'running')
+          )
+            return frames;
         }
         throw Error('切页未完成 ' + view);
       }, view);
@@ -144,7 +149,7 @@ test('侧栏切页时图标直接过渡到选中色，页面按钮不随导航�
 });
 
 test('菜单、侧栏、目录、任务和设置在实际交互时产生动效，减少动态效果时立即切换', async (t) => {
-  const fixture = await desktopFixture(t);
+  const fixture = await desktopFixture(t, { interactive: true });
   await prepareWorkspace(fixture);
   const { page, app } = await fixture.openProfile(fixture.data);
   const button = (name) => page.getByRole('button', { name, exact: true });

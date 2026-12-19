@@ -4,7 +4,7 @@ import test from 'node:test';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
 
 test('自动化概览按实际结果展示，按任务重试并在运行中编辑日程', async (t) => {
-  const f = await desktopFixture(t);
+  const f = await desktopFixture(t, { interactive: true });
   await prepareWorkspace(f);
   const { app, page } = await f.openProfile(f.data);
   const button = (name) => page.getByRole('button', { name, exact: true });

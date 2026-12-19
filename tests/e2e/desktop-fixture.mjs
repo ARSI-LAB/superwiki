@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 const run = promisify(execFile);
 
-export async function desktopFixture(t) {
+export async function desktopFixture(t, { interactive = false } = {}) {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), 'superwiki-window-')));
   const openApps = new Set();
   t.after(async () => {
@@ -33,7 +33,9 @@ export async function desktopFixture(t) {
   const env = {
     ...process.env,
     CODEX_HOME: path.join(temp, 'codex-home'),
-    SUPERWIKI_TEST_BACKGROUND: process.env.SUPERWIKI_TEST_BACKGROUND ?? '1',
+    SUPERWIKI_TEST_BACKGROUND:
+      process.env.SUPERWIKI_TEST_BACKGROUND ??
+      (interactive && process.env.GITHUB_ACTIONS === 'true' ? '0' : '1'),
     PATH: bin + path.delimiter + process.env.PATH,
     SUPERWIKI_MEMBER_HOME: path.join(temp, 'assistants'),
     SUPERWIKI_REVIEW_HOME: path.join(temp, 'review-skill'),

@@ -204,7 +204,7 @@ test('Agent 输入和发送按钮分别显示焦点，普通表单只有一圈�
 });
 
 test('最小窗口放大后可在目录和编辑区间切换，项目菜单保留键盘焦点', async (t) => {
-  const fixture = await desktopFixture(t);
+  const fixture = await desktopFixture(t, { interactive: true });
   await prepareWorkspace(fixture);
   const { app, page } = await fixture.openProfile(fixture.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
@@ -236,7 +236,12 @@ test('最小窗口放大后可在目录和编辑区间切换，项目菜单保�
   await page.keyboard.press('Escape');
   assert.ok(await directory.evaluate((button) => button.matches(':focus')));
   const project = page.locator('.project-trigger');
-  await project.press('Enter');
+  // The editor can still be finishing the file selection. Wait for the
+  // project control to accept keyboard input before sending Enter.
+  await page.waitForFunction(() => document.querySelector('.project-trigger:not(:disabled):not([inert] *)'));
+  await project.focus();
+  await page.waitForFunction(() => document.activeElement?.matches('.project-trigger'));
+  await page.keyboard.press('Enter');
   const popup = page.getByRole('dialog', { name: '切换项目' });
   await popup.waitFor();
   await page.keyboard.press(shortcut);

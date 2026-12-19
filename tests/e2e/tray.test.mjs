@@ -63,6 +63,11 @@ test(
     await page.getByRole('button', { name: '知识库', exact: true }).click();
     const index = page.locator('.detail .source');
     await index.filter({ hasText: 'PROJECT.md' }).waitFor();
+    // A no-op configuration write reuses the existing menu. Temporarily detach
+    // the secondary checkout so restoring it triggers a real menu rebuild.
+    const binding = path.join(other, '.superwiki/config.json');
+    await writeFile(binding, '{}');
+    await page.evaluate(() => window.superwiki.configureAssistant(false, {}));
     await app.evaluate(({ Menu }) => {
       const build = Menu.buildFromTemplate;
       Menu.buildFromTemplate = function (template) {
@@ -78,6 +83,7 @@ test(
         return menu;
       };
     });
+    await copyFile(path.join(fixture.project, '.superwiki/config.json'), binding);
     assert.equal(
       (await page.evaluate(() => window.superwiki.configureAssistant(false, {}))).config.enabled,
       false,

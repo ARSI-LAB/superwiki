@@ -45,7 +45,7 @@
   flex-wrap: wrap;
 }
 .automation-controls > :is(.primary, .secondary) {
-  min-inline-size: 9em;
+  inline-size: 10em;
 }
 .automation-state {
   font-size: var(--type-small);

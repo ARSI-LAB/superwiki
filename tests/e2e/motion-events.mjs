@@ -18,6 +18,16 @@ export async function expectMotion(trigger, selector, name, key = 'Enter') {
     },
     { selector, name },
   );
+  // Let the previous popover or panel finish releasing focus before the next key.
+  await trigger.focus();
+  await page.waitForFunction(
+    () =>
+      document
+        .getAnimations()
+        .every((a) => a.effect?.getTiming().iterations === Infinity || a.playState !== 'running'),
+    undefined,
+    { timeout: 5000 },
+  );
   await trigger.press(key);
   await page
     .waitForFunction(() => window.motionSeen, undefined, { timeout: 3000 })

@@ -314,10 +314,13 @@ test('工作区并发更新时可复制未保存的文字并退出编辑，保�
 });
 
 test('从文章直接编辑两份文件，保存、预览差异并创建普通 PR', async (t) => {
-  const fixture = await desktopFixture(t);
+  const fixture = await desktopFixture(t, { interactive: true });
   await prepareWorkspace(fixture);
   const { env, git, gitdir, repo } = fixture;
   const { page, app } = await fixture.openProfile(fixture.data);
+  // Keep the editor and live preview side by side on smaller runner desktops.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1150, 800));
+  await page.waitForFunction(() => innerWidth >= 1050);
   const button = (name) => page.getByRole('button', { name, exact: true });
   const ready = () => page.locator('#loading').waitFor({ state: 'hidden' });
   await button('知识库').click();

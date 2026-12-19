@@ -109,9 +109,10 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
   assert.equal(await readFile(skill, 'utf8'), custom);
   await button('设置').click();
   await button('备份并更新').waitFor();
-  await page.getByText('已保留 1 个本地修改的文件 · 查看差异').click();
-  await page.getByText('SKILL.md', { exact: true }).click();
-  await page
+  const settings = page.getByRole('tabpanel', { name: '当前项目' });
+  await settings.getByText('已保留 1 个本地修改的文件 · 查看差异').click();
+  await settings.getByText('SKILL.md', { exact: true }).click();
+  await settings
     .locator('.wiki-diff')
     .filter({ hasText: /我的本地附注/ })
     .waitFor();
