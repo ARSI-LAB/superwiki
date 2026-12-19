@@ -85,8 +85,11 @@ test('侧栏切页时图标直接过渡到选中色，页面按钮不随导航�
   await prepareWorkspace(fixture);
   const { page, app } = await fixture.openProfile(fixture.data);
   await page.locator('.nav-item[aria-current]').waitFor();
+  // A visible window can be constrained by the runner's usable display area.
+  const initialSize = await page.evaluate(() => [innerWidth, innerHeight]);
+  assert.ok(initialSize[0] > 760 && initialSize[1] > 520);
   for (const [colorScheme, reducedMotion, size] of [
-    ['light', 'no-preference', [1150, 800]],
+    ['light', 'no-preference', initialSize],
     ['dark', 'no-preference', [760, 520]],
     ['light', 'reduce', [760, 520]],
   ]) {

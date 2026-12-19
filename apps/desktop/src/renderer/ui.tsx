@@ -440,8 +440,12 @@ function dismissDialog(node: HTMLDialogElement) {
   node.close();
   const remove = () => overlay.remove();
   const [fade] = overlay.getAnimations();
-  if (fade) void fade.finished.then(remove, remove);
-  else remove();
+  // Keep the target connected until the browser dispatches animation events,
+  // even when the entire fade fits inside a single slow frame.
+  if (fade) {
+    fade.onfinish = remove;
+    fade.oncancel = remove;
+  } else remove();
 }
 
 export function Modal({
