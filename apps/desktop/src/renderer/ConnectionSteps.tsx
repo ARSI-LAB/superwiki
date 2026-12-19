@@ -23,11 +23,11 @@ export function WikiStep({ wiki, create }: { wiki: ProjectConnection['wiki']; cr
         <StepStatus state={wiki.state} label={wiki.label} />
         <div className="access-value">
           <h2 id="bind-wiki-label">选择团队知识库</h2>
-          <p>{wiki.repo || '输入团队知识库的 GitHub 地址。如果团队还没有知识库，可以在这里创建。'}</p>
+          <p>{wiki.repo || '使用团队共享的 Wiki 仓库地址。当前 GitHub 账号需要写入权限。'}</p>
         </div>
         <div className="actions">
           <Button kind={wiki.repo ? 'secondary' : 'primary'} disabled={busy} action={() => setChoosing(true)}>
-            {wiki.repo ? '更换知识库' : '选择知识库'}
+            {wiki.repo ? '更换知识库' : '填入已有 Wiki 地址'}
           </Button>
           {!wiki.repo && (
             <Button kind="link" icon="plus" disabled={busy} action={create}>

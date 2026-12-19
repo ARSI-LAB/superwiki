@@ -19,11 +19,12 @@ export const labels = {
   bounties: '团队问答',
   teamTasks: '团队待办',
   curator: '团队自动化',
-  settings: '项目设置',
+  settings: '设置',
 };
 export const curatorOwnerHint =
   '建议每个项目只由一位维护者在一台电脑上启用团队自动化，避免重复处理同一份分享或提问。';
 export const states: Record<string, string> = {
+  approved: '已通过审阅',
   submitted: '已提交',
   open: '讨论中',
   processing: '整理中',

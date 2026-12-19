@@ -128,6 +128,12 @@ test('一次性 CLI 轮询失败时只输出单个 JSON 错误', async (t) => {
   assert.equal((await once(proc, 'close'))[0], 1);
   assert.equal(stdout, '');
   assert.deepEqual(JSON.parse(stderr), { error: 'gh: offline', code: 'COMMAND_FAILED' });
+  const { curatorStatus } = await import('../../packages/curator/dist/index.js');
+  const status = await curatorStatus('demo/wiki', {
+    projectId: 'storefront',
+    stateDir: path.join(temp, 'state'),
+  });
+  assert.deepEqual(status.failedTasks?.sort(), ['bounty', 'submission']);
 });
 
 test('每天审阅在本机设定时间只触发一次，提问轮询独立继续', { timeout: 20000 }, async (t) => {
@@ -363,4 +369,45 @@ test('用户设置的轮询间隔不受旧环境变量影响，仅显式运行�
     (await curatorStatus('demo/wiki', { ...opts, pollIntervalMs: 200 })).intervals.submission,
     200,
   );
+});
+
+test('团队单项启动只开启指定任务，运行中改频率不补跑，最后一项关闭后退出', async (t) => {
+  const { configureCurator, controlCurator, curatorStatus, toggleCuratorTask } =
+    await import('../../packages/curator/dist/index.js');
+  const stateDir = await mkdtemp(path.join(tmpdir(), 'wiki-toggle-'));
+  const opts = { stateDir, projectId: 'storefront' };
+  const repo = 'demo/wiki';
+  const status = () => curatorStatus(repo, opts);
+  const stopped = () => t.waitFor(async () => assert.equal((await status()).running, false));
+  t.after(async () => {
+    if ((await status()).running) {
+      await controlCurator(repo, 'stop', opts);
+      await stopped();
+    }
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const time = new Date(Date.now() + 3600000).toTimeString().slice(0, 5);
+  for (const kind of ['bounty', 'dreaming'])
+    await configureCurator(repo, { kind, schedule: { mode: 'daily', time } }, opts);
+  const first = await toggleCuratorTask(repo, 'dreaming', true, opts);
+  assert.deepEqual(first.tasks, { submission: false, bounty: false, dreaming: true, reviewSkill: false });
+  await toggleCuratorTask(repo, 'bounty', true, opts);
+  await t.waitFor(async () => assert.ok((await status()).history.bounty.nextScan));
+  const deadline = (await status()).history.bounty.nextScan;
+  for (const intervalMinutes of [60, 15]) {
+    await configureCurator(repo, { kind: 'dreaming', schedule: { mode: 'poll', intervalMinutes } }, opts);
+    await t.waitFor(async () => {
+      const state = await status();
+      assert.equal(state.pid, first.pid);
+      assert.equal(state.intervals.dreaming, intervalMinutes * 60000);
+      assert.ok(
+        Math.abs(Date.parse(state.history.dreaming.nextScan) - Date.now() - intervalMinutes * 60000) < 10000,
+      );
+      assert.equal(state.history.dreaming.lastRun, undefined);
+      assert.equal(state.history.bounty.nextScan, deadline);
+    });
+  }
+  await toggleCuratorTask(repo, 'dreaming', false, opts);
+  await toggleCuratorTask(repo, 'bounty', false, opts);
+  await stopped();
 });

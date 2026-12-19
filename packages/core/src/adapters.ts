@@ -1,4 +1,5 @@
 import { createWriteStream } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
 import { once } from 'node:events';
 import { pipeline } from 'node:stream/promises';
 import { execFile, spawn } from 'node:child_process';
@@ -117,6 +118,36 @@ export async function git(cwd: string, args: string[], opts: CommandOptions = {}
   return (await gitBytes(cwd, args, opts)).toString().replace(/[\r\n]+$/, '');
 }
 
+// Only replay known reads. A lost response to a write can mean the write already succeeded.
+async function runGh(args: string[], opts: CommandOptions) {
+  try {
+    return await command('gh', args, opts);
+  } catch (error) {
+    const read =
+      (args[0] === 'api' &&
+        args
+          .slice(1)
+          .every(
+            (arg) =>
+              arg.startsWith('repos/') ||
+              ['user', '--jq', '.login', '--paginate', '--slurp', '-H', 'Cache-Control: no-cache'].includes(
+                arg,
+              ),
+          )) ||
+      (args[0] === 'pr' && args[1] === 'list');
+    if (
+      !read ||
+      opts.input !== undefined ||
+      !/\bEOF$|TLS handshake timeout|error connecting to api\.github\.com|connection reset by peer/i.test(
+        String(error),
+      )
+    )
+      throw error;
+    await wait(750, undefined, { signal: opts.signal });
+    return command('gh', args, opts);
+  }
+}
+
 export async function github(repo: string, args: string[], opts: CommandOptions = {}) {
   const slug = repoSlug(repo);
   const argv = [...args];
@@ -126,13 +157,13 @@ export async function github(repo: string, args: string[], opts: CommandOptions 
     !argv.includes('-R')
   )
     argv.push('--repo', slug);
-  return (await command('gh', argv, { ...opts, env: { ...opts.env, GH_REPO: slug } }))
+  return (await runGh(argv, { ...opts, env: { ...opts.env, GH_REPO: slug } }))
     .toString()
     .replace(/[\r\n]+$/, '');
 }
 
 export async function currentLogin(signal?: AbortSignal) {
-  const login = (await command('gh', ['api', 'user', '--jq', '.login'], { signal })).toString().trim();
+  const login = (await runGh(['api', 'user', '--jq', '.login'], { signal })).toString().trim();
   if (!/^[a-z\d][a-z\d-]*$/i.test(login)) throw new Error('请用 gh auth login 登录 GitHub。');
   return login;
 }

@@ -23,10 +23,10 @@ export function createWorkbenchWindow() {
   }
   function titleBarColors() {
     return nativeTheme.shouldUseDarkColors
-      ? { color: '#20252d', symbolColor: '#eef2f6' }
-      : { color: '#eef0f5', symbolColor: '#222936' };
+      ? { color: '#13151d', symbolColor: '#f3f3f5' }
+      : { color: '#f5f6fa', symbolColor: '#191e2e' };
   }
-  const backgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#191d23' : '#fbfcfc');
+  const backgroundColor = () => (nativeTheme.shouldUseDarkColors ? '#13151d' : '#f5f6fa');
   async function createWindow() {
     window = new BrowserWindow({
       show: !backgroundTest,

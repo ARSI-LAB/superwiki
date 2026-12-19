@@ -1,7 +1,11 @@
-import { useRef, type FormEvent } from 'react';
+import { useId, useRef, type FormEvent } from 'react';
 import { Icon } from './Icon';
 import { labels } from './model';
 import { useWorkbench } from './workbench';
+
+import { useNarrowWindow } from './ui';
+
+type Suggestion = { label: string; prompt: string; prefix: string; icon: string; secondary?: boolean };
 
 export function QuestionForm({
   input,
@@ -16,9 +20,38 @@ export function QuestionForm({
   onSend(question: string): void;
   pending?: boolean;
   placeholder: string;
-  suggestions?: { label: string; prompt: string; icon: string }[];
+  suggestions?: Suggestion[];
 }) {
+  const hint = useId();
+  const menu = useId();
+  const compact = useNarrowWindow();
+  const extra = compact ? suggestions?.filter((item) => item.secondary) : undefined;
   const field = useRef<HTMLTextAreaElement>(null);
+  const applied = useRef<{ text: string; original: string } | null>(null);
+  function renderSuggestion({ label, prompt, prefix, icon }: Suggestion) {
+    return (
+      <button
+        key={label}
+        type="button"
+        onClick={(event) => {
+          event.currentTarget.closest<HTMLElement>(':popover-open')?.hidePopover();
+          // Swap untouched suggestions, but never discard user edits.
+          const original = applied.current?.text === input ? applied.current.original : input;
+          const text = original.trim()
+            ? original.startsWith(prefix)
+              ? original
+              : prefix + original
+            : prompt;
+          applied.current = { text, original };
+          setInput(text);
+          field.current?.focus();
+        }}
+      >
+        <Icon name={icon} />
+        {label}
+      </button>
+    );
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
     const text = input.trim();
@@ -35,9 +68,13 @@ export function QuestionForm({
           placeholder={placeholder}
           rows={1}
           aria-invalid={input.length > 2000 || undefined}
+          aria-describedby={hint}
           ref={field}
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            applied.current = null;
+            setInput(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (
               e.key === 'Enter' &&
@@ -50,12 +87,16 @@ export function QuestionForm({
             }
           }}
         />
-        <span className="home-question-shortcut">
-          Shift + Enter 换行
+        <span id={hint} className="home-question-shortcut">
+          <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行
           {input.length >= 1800 &&
-            (input.length > 2000
-              ? ' · 超出 ' + (input.length - 2000) + ' 个字符，请分段发送'
-              : ' · 还可输入 ' + (2000 - input.length) + ' 个字符')}
+            (input.length > 2000 ? (
+              <strong className="error" role="alert">
+                超出 {input.length - 2000} 个字符，请分段发送
+              </strong>
+            ) : (
+              ' · 还可输入 ' + (2000 - input.length) + ' 个字符'
+            ))}
         </span>
         <button
           type="submit"
@@ -69,19 +110,18 @@ export function QuestionForm({
       </form>
       {suggestions && (
         <div className="chat-suggestions" role="group" aria-label="常用场景">
-          {suggestions.map(({ label, prompt, icon }) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => {
-                setInput(prompt);
-                field.current?.focus();
-              }}
-            >
-              <Icon name={icon} />
-              {label}
-            </button>
-          ))}
+          {suggestions.filter((item) => !compact || !item.secondary).map(renderSuggestion)}
+          {!!extra?.length && (
+            <>
+              <button type="button" popoverTarget={menu} className="chat-more">
+                更多
+                <Icon name="right" />
+              </button>
+              <div id={menu} className="chat-menu" popover="auto">
+                {extra.map(renderSuggestion)}
+              </div>
+            </>
+          )}
         </div>
       )}
     </>
@@ -93,7 +133,9 @@ export function HomeQuestion() {
   const { draft: input, setDraft: setInput } = chat;
   return (
     <section className="home-question" aria-labelledby="home-question-heading">
-      <h2 id="home-question-heading">{labels.ask}</h2>
+      <h2 className="sr-only" id="home-question-heading">
+        {labels.ask}
+      </h2>
       <QuestionForm
         input={input}
         setInput={setInput}

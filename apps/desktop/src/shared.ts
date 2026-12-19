@@ -156,6 +156,8 @@ export interface DesktopApi {
   snapshotImage(commit: string, path: string): Promise<string | null>;
   openKnowledgeFolder(): Promise<void>;
   sync(): ReturnType<typeof core.sync>;
+  submissionDiff(number: number, head: string): ReturnType<typeof core.submissionDiff>;
+  wikiRemoteCommit(): Promise<string>;
   knowledge(query?: string): ReturnType<typeof core.listKnowledge>;
   wikiEditor(): ReturnType<typeof core.wikiEditor>;
   wikiFile(revision: string, path: string): ReturnType<typeof core.wikiFile>;

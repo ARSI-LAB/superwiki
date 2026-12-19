@@ -2,10 +2,11 @@ import { SessionDraftPrompt } from './SessionDraftPrompt';
 import { startTransition, useEffect, useLayoutEffect, useOptimistic, useRef, useState } from 'react';
 import { useLoaderData } from 'react-router-dom';
 import { api, when, labels, states } from './model';
-import { Button, External, Status } from './ui';
+import { Modal, Button, CompactTime, External, Status } from './ui';
 import { useWorkbench } from './workbench';
+import { AutomationHeader, AutomationNotice, AutomationReport, AutomationTasks } from './Automation';
 import { Icon } from './Icon';
-import { TaskPanel, ScheduleFields, validSchedule } from './TaskPanel';
+import { TaskPanel, ScheduleFields, validSchedule, frequencyLabel } from './TaskPanel';
 import { useAutomationPage } from './useAutomationStatus';
 import { useSettingsSave } from './useSettingsSave';
 
@@ -25,6 +26,7 @@ function issueOutcome(outcome?: string) {
 }
 
 function runSummary(run: Snapshot['runs'][number]) {
+  if (run.status === 'failed') return '查看失败详情';
   if (run.task !== 'scan' || run.status !== 'completed') return run.message;
   const counts = new Map<string, number>();
   for (const item of run.discussions) {
@@ -103,6 +105,7 @@ function RunHistory({ runs }: Pick<Snapshot, 'runs'>) {
                 <span className="assistant-run-heading">
                   <strong>{run.task === 'review' ? '从 Agent 会话整理经验' : '跟进 Issue 和 PR'}</strong>
                   <Status tone={runStates[run.status][1]}>{runStates[run.status][0]}</Status>
+                  <CompactTime value={run.startedAt} />
                 </span>
                 <span className="assistant-run-result">{runSummary(run)}</span>
                 {run.discussions
@@ -118,6 +121,7 @@ function RunHistory({ runs }: Pick<Snapshot, 'runs'>) {
                   {run.manual ? '手动启动' : '定时启动'} ·{' '}
                   <time dateTime={run.startedAt}>{when(run.startedAt)}</time>
                 </p>
+                {run.status === 'failed' && <p>{run.message}</p>}
                 {run.finishedAt && <p>结束时间　{when(run.finishedAt)}</p>}
                 {run.task === 'review' && run.status !== 'running' && (
                   <Button kind="link" action={() => go('/drafts')}>
@@ -161,7 +165,7 @@ function RunHistory({ runs }: Pick<Snapshot, 'runs'>) {
 
 export function Assistant() {
   const initial = useLoaderData() as Snapshot;
-  const { home, busy, run, go, report, automation } = useWorkbench();
+  const { pending, home, busy, run, go, report, automation } = useWorkbench();
   const {
     status: state,
     setStatus: setState,
@@ -214,104 +218,232 @@ export function Assistant() {
       setState(await api.assistant());
       report('任务已排队');
     });
+
+  const [confirm, setConfirm] = useState<'enable' | 'skip' | 'run' | null>(null);
+  const unchecked = confirm === 'skip' || !selected.sensitiveCheck;
+  const scope =
+    pending.draftWarning || !pending.drafts
+      ? '现有待分享数量未核实'
+      : '当前待分享 ' + pending.drafts.length + ' 项';
+  const runReview = () => (selected.autoShare ? setConfirm('run') : task('review'));
+  const counts = progress.reviewCounts;
+  const reviewFrequency = selected.frequency === 'interval' ? 'poll' : 'daily';
+  const restoring = [
+    config.reviewEnabled ? '整理经验' : '',
+    config.bountyEnabled ? '跟进 Issue 和 PR' : '',
+  ].filter(Boolean);
   return (
-    <div className="assistant-page">
-      <header className="assistant-header">
-        <h1 tabIndex={-1}>{labels.assistant}</h1>
-      </header>
-      <div className="assistant-header">
-        <div>
-          <h2>自动化设置</h2>
-          <div className="assistant-save-status">
-            <p className="assistant-project" style={{ visibility: saving ? 'hidden' : undefined }}>
-              {!config.enabled && !canStart
-                ? '打开下方任一自动化开关，即可启动对应任务。'
-                : '整理项目经验并跟进分派给你的 Issue 和 PR。'}
-            </p>
-            <p className="assistant-project" role="status">
-              {saving && '正在保存设置…'}
-            </p>
-          </div>
-          <p className="assistant-project">
-            上次开启　
-            {config.lastEnabledAt ? (
-              <time dateTime={config.lastEnabledAt}>{when(config.lastEnabledAt)}</time>
-            ) : (
-              '尚无记录'
-            )}
-          </p>
-        </div>
-        <div className="actions">
-          <Status tone={state.running ? 'success' : 'neutral'}>
-            {state.running ? '运行中' : config.enabled ? '等待启动' : '已关闭'}
-          </Status>
-          <Button
-            pending={!!toggleLabel}
-            pendingLabel={toggleLabel || (config.enabled ? '正在停止…' : '正在启动…')}
-            kind={config.enabled ? 'destructive' : 'primary'}
-            disabled={busy || (!config.enabled && (!canStart || !!saveError))}
-            action={() => {
-              if (config.enabled || validSchedule()) toggle();
-            }}
-          >
-            {config.enabled ? '关闭个人自动化' : '开启个人自动化'}
-          </Button>
-        </div>
-        {(saveError || loadError) && (
-          <div className="assistant-feedback">
-            <p role="alert" className="message error">
-              {saveError || loadError}
-            </p>
-          </div>
-        )}
-      </div>
-      <div className="assistant-task-grid">
-        <TaskPanel
-          id="review"
-          title="从 Agent 会话整理经验"
-          icon="book"
-          enabled={reviewOn}
-          switchLabel="自动整理经验"
-          toggle={() => toggleTask('review', !reviewOn)}
-          disabled={busy || (!reviewOn && !!saveError)}
-          lastManualAt={progress.reviewManualAt ?? null}
-          error={progress.errors.review}
-          detail="开启后，按设定时间从本项目新增或续写的 Codex 会话中提取经验，生成的草稿可在「待分享」查看。"
+    <div className="assistant-page automation-page">
+      {confirm && (
+        <Modal
+          title={
+            confirm === 'enable'
+              ? '开启自动提交？'
+              : confirm === 'skip'
+                ? '跳过敏感信息检查？'
+                : '整理并提交全部待分享内容？'
+          }
+          close={() => setConfirm(null)}
           actions={
             <>
-              <Button action={() => setShowPrompt(true)}>整理单个会话</Button>
-              <Button kind="link" action={() => go('/drafts')}>
-                查看待分享草稿
+              <Button action={() => setConfirm(null)}>取消</Button>
+              <Button
+                kind="primary"
+                disabled={busy || saving}
+                action={() => {
+                  setConfirm(null);
+                  if (confirm === 'run') task('review');
+                  else changeOptions(confirm === 'enable' ? { autoShare: true } : { sensitiveCheck: false });
+                }}
+              >
+                {confirm === 'run'
+                  ? '确认整理并提交'
+                  : confirm === 'skip'
+                    ? '确认跳过检查'
+                    : '确认开启自动提交'}
               </Button>
             </>
           }
         >
+          <p>
+            提交到{' '}
+            <strong>
+              {home.project?.repo} / {home.project?.projectId}
+            </strong>
+          </p>
+          <p>
+            {scope}。每次整理结束后，已有和新增的待分享草稿与 Skill 都会尝试提交到
+            GitHub，其他仓库成员可以查看。
+          </p>
+          {unchecked ? (
+            <p role="alert" className="share-warning">
+              将跳过 Agent 敏感信息检查。已有和后续草稿可能包含不应分享的内容。
+            </p>
+          ) : (
+            <p>提交前由 Agent 检查敏感信息，未通过的内容留在本机。</p>
+          )}
+        </Modal>
+      )}
+      <AutomationHeader
+        title={labels.assistant}
+        active={config.enabled}
+        running={state.running}
+        state={state.running ? '运行中' : config.enabled ? '等待启动' : '已关闭'}
+        lastEnabledAt={config.lastEnabledAt}
+        pending={toggleLabel}
+        startLabel="开启个人自动化"
+        disabled={busy || (!config.enabled && (!canStart || !!saveError))}
+        onToggle={() => {
+          if (config.enabled || validSchedule()) toggle();
+        }}
+      >
+        <p>关闭个人自动化会保留当前任务选择和运行频率。</p>
+      </AutomationHeader>
+      <AutomationReport
+        title="从 Agent 会话整理经验"
+        at={progress.reviewStartedAt}
+        metrics={
+          counts && { 整理草稿: counts.drafts, 提交审阅: counts.submitted, 待核对: pendingDrafts.length }
+        }
+        hint={!counts && (progress.result || '整理本项目的 Codex 会话，生成可核对、可分享的经验草稿。')}
+        actions={
+          <Button kind="link" action={() => setShowPrompt(true)}>
+            整理单个会话
+          </Button>
+        }
+      >
+        {progress.result && (
+          <div>
+            <p>{progress.result}</p>
+            {pendingDrafts.length > 0 && (
+              <ul aria-label="需要核对的草稿">
+                {pendingDrafts.map(({ file, title, reason, detail }) => (
+                  <li key={file}>
+                    <Button kind="link" action={() => go('/drafts?file=' + encodeURIComponent(file))}>
+                      {title}
+                    </Button>{' '}
+                    <span>{reason}</span>
+                    {detail && (
+                      <details>
+                        <summary>查看错误详情</summary>
+                        <p>{detail}</p>
+                      </details>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </AutomationReport>
+      {saveError && <AutomationNotice context="设置未保存" error={saveError} />}
+      {loadError && (
+        <AutomationNotice context="状态读取失败" error={loadError}>
+          <Button
+            kind="link"
+            icon="refresh"
+            disabled={busy}
+            action={() => run(async () => setState(await api.assistant()))}
+          >
+            重试
+          </Button>
+        </AutomationNotice>
+      )}
+      {(['review', 'scan'] as const).map(
+        (kind) =>
+          progress.errors[kind] && (
+            <AutomationNotice
+              key={kind}
+              context={kind === 'review' ? '经验整理异常' : '跟进分派事项失败'}
+              error={progress.errors[kind]}
+            >
+              <Button
+                kind="link"
+                icon="refresh"
+                disabled={busy || !!saveError || state.taskBusy[kind]}
+                action={() => {
+                  if (validSchedule()) {
+                    if (kind === 'review') runReview();
+                    else task(kind);
+                  }
+                }}
+              >
+                {kind === 'review' && config.autoShare ? '重试整理并自动提交' : '重试'}
+              </Button>
+            </AutomationNotice>
+          ),
+      )}
+      {progress.activity && (
+        <p className="assistant-notice" role="status">
+          <Icon name="activity" />
+          {progress.activity}
+        </p>
+      )}
+      <AutomationTasks
+        saving={saving}
+        selected={Number(reviewOn) + Number(bountyOn)}
+        total={2}
+        lastEnabledAt={config.lastEnabledAt}
+        history={<RunHistory runs={state.runs} />}
+      >
+        <TaskPanel
+          id="review"
+          result={progress.result || '尚无整理结果'}
+          title="从 Agent 会话整理经验"
+          icon="book"
+          enabled={reviewOn}
+          controlLabel="自动整理经验"
+          toggle={() => toggleTask('review', !reviewOn)}
+          disabled={busy || (!reviewOn && !!saveError)}
+          lastManualAt={progress.reviewManualAt ?? null}
+          frequency={frequencyLabel(reviewFrequency, config.time, config.reviewMinutes)}
+          note={
+            selected.autoShare
+              ? selected.sensitiveCheck
+                ? '整理后自动提交'
+                : '自动提交 · 跳过敏感信息检查'
+              : undefined
+          }
+          detail="开启后，按设定时间从本项目新增或续写的 Codex 会话中提取经验，生成的草稿可在「待分享」查看。"
+          actions={
+            <Button kind="link" action={() => go('/drafts')}>
+              查看待分享草稿
+            </Button>
+          }
+        >
           <ScheduleFields
             disabled={busy}
-            mode={selected.frequency === 'interval' ? 'poll' : 'daily'}
+            mode={reviewFrequency}
             minutes={config.reviewMinutes || ''}
             time={config.time}
             changeMode={(mode) => changeOptions({ frequency: mode === 'daily' ? 'daily' : 'interval' })}
             changeTime={(time) => saveOptions({ time })}
             changeMinutes={(value) => saveOptions({ reviewMinutes: Number(value) })}
-            runOnce={() => task('review')}
+            runLabel={selected.autoShare ? '整理并提交全部待分享内容' : '立即整理经验'}
+            runOnce={runReview}
             runDisabled={busy || !!saveError}
             runPending={state.taskBusy.review}
-            runLabel="立即执行"
           />
           <div className="assistant-auto-share">
+            {selected.autoShare && !selected.sensitiveCheck && (
+              <p className="share-warning" role="alert">
+                自动提交将跳过敏感信息检查
+              </p>
+            )}
             <label className="checkbox-choice">
               <input
                 type="checkbox"
                 checked={selected.autoShare}
                 disabled={busy}
                 aria-describedby="auto-share-description"
-                onChange={(e) => changeOptions({ autoShare: e.target.checked })}
+                onChange={(e) =>
+                  e.target.checked ? setConfirm('enable') : changeOptions({ autoShare: false })
+                }
               />
               <span>整理后自动提交全部待分享内容</span>
             </label>
             <p id="auto-share-description">
-              每次整理结束后，已有和本次新增的待分享草稿、Skill 都会提交到 {home.project?.repo} /{' '}
+              {scope}。每次整理结束后，已有和本次新增的待分享草稿、Skill 都会提交到 {home.project?.repo} /{' '}
               {home.project?.projectId}。
             </p>
             {selected.autoShare && (
@@ -320,7 +452,9 @@ export function Assistant() {
                 <select
                   disabled={busy}
                   value={selected.sensitiveCheck ? 'check' : 'skip'}
-                  onChange={(e) => changeOptions({ sensitiveCheck: e.target.value === 'check' })}
+                  onChange={(e) =>
+                    e.target.value === 'skip' ? setConfirm('skip') : changeOptions({ sensitiveCheck: true })
+                  }
                 >
                   <option value="check">由 Agent 检查敏感信息</option>
                   <option value="skip">跳过检查，直接提交 PR</option>
@@ -330,40 +464,18 @@ export function Assistant() {
           </div>
           {progress.lastReview && <p>上次整理　{when(progress.lastReview)}</p>}
           {workers.review && progress.nextReview && <p>下次整理　{when(progress.nextReview)}</p>}
-          {!progress.errors.review && progress.result && (
-            <div>
-              <p>{progress.result}</p>
-              {pendingDrafts.length > 0 && (
-                <ul aria-label="需要核对的草稿">
-                  {pendingDrafts.map(({ file, title, reason, detail }) => (
-                    <li key={file}>
-                      <Button kind="link" action={() => go('/drafts?file=' + encodeURIComponent(file))}>
-                        {title}
-                      </Button>{' '}
-                      <span>{reason}</span>
-                      {detail && (
-                        <details>
-                          <summary>查看错误详情</summary>
-                          <p>{detail}</p>
-                        </details>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
         </TaskPanel>
         <TaskPanel
           id="bounty"
+          result={state.runs.find((row) => row.task === 'scan')?.message || '尚无跟进结果'}
           title="跟进 Issue 和 PR"
           icon="bounty"
           enabled={bountyOn}
-          switchLabel="自动跟进分派给我的事项"
+          controlLabel="自动跟进分派给我的事项"
           toggle={() => toggleTask('scan', !bountyOn)}
           disabled={busy || (!bountyOn && !!saveError)}
           lastManualAt={progress.scanManualAt ?? null}
-          error={progress.errors.scan}
+          frequency={frequencyLabel(bountyMode, config.bountyTime, config.pollMinutes)}
           detail="助手可分析并回复分派给你的 Issue 和 PR，不代签审批。开启自动分享后，可按审阅意见修订本人目录中的投稿。"
         >
           <ScheduleFields
@@ -377,20 +489,19 @@ export function Assistant() {
             runOnce={() => task('scan')}
             runDisabled={busy || !!saveError}
             runPending={state.taskBusy.scan}
-            runLabel="立即执行"
           />
           {progress.lastScan && <p>上次检查　{when(progress.lastScan)}</p>}
           {progress.nextScan && <p>下次检查　{when(progress.nextScan)}</p>}
         </TaskPanel>
-      </div>
-      {showPrompt && <SessionDraftPrompt close={() => setShowPrompt(false)} />}
-      {progress.activity && (
-        <p className="assistant-notice" role="status">
-          <Icon name="activity" />
-          {progress.activity}
+      </AutomationTasks>
+      {!config.enabled && (
+        <p className="assistant-notice owner-hint">
+          {canStart
+            ? '开启个人自动化将恢复' + restoring.join('、') + '。也可以单独打开任务开关。'
+            : '打开任务开关即可启动对应的自动化。'}
         </p>
       )}
-      <RunHistory runs={state.runs} />
+      {showPrompt && <SessionDraftPrompt close={() => setShowPrompt(false)} />}
     </div>
   );
 }

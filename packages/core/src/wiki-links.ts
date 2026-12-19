@@ -67,13 +67,21 @@ export function searchKnowledge<T extends { title: string; path: string; body: s
     .map((hit) => hit.entry);
 }
 
-export function knowledgeMatchOffset(body: string, query: string) {
+// Prefer the full phrase. For split queries use the last required keyword,
+// matching the reader position used by the agent's paginated search.
+export function knowledgeMatch(body: string, query: string) {
   const term = query.trim().toLowerCase();
+  if (!term) return null;
   const { words, fold } = searchTerms(term);
   const text = fold(body.toLowerCase());
   const exact = text.indexOf(fold(term));
-  if (exact >= 0) return exact;
-  return words.reduce((offset, word) => Math.max(offset, text.indexOf(word)), -1);
+  if (exact >= 0) return { start: exact, end: exact + term.length };
+  let match: { start: number; end: number } | null = null;
+  for (const word of words) {
+    const start = text.indexOf(word);
+    if (start > (match?.start ?? -1)) match = { start, end: start + word.length };
+  }
+  return match;
 }
 
 export function repositoryFileUrl(repo: string, commit: string, path: string) {

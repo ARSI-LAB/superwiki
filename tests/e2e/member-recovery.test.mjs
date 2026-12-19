@@ -22,10 +22,11 @@ test('搜索直接显示 Skill 时，确认删除会核对打开详情时的附�
     shell.trashItem = (file) => process.getBuiltinModule('node:fs/promises').rename(file, trash);
   }, trash);
   await button('待分享').click();
-  const title = page.locator('.draft-identity h2');
-  await title.filter({ hasText: '另一份草稿' }).waitFor();
+  const title = page.locator('.draft-detail h2:visible');
+  await page.locator('.draft-paper').getByRole('heading', { name: '另一份草稿' }).waitFor();
   await page.getByLabel('搜索草稿').fill('界面审查');
-  await title.filter({ hasText: '界面审查' }).waitFor();
+  await title.filter({ hasText: '界面审查' }).first().waitFor();
+  await button('更多').click();
   await button('删除草稿').click();
   await writeFile(attachment, '新版本');
   await button('确认删除').click();
@@ -34,11 +35,58 @@ test('搜索直接显示 Skill 时，确认删除会核对打开详情时的附�
   await button('取消').click();
   await button('刷新').click();
   await page.locator('#loading').waitFor({ state: 'hidden' });
-  await title.filter({ hasText: '界面审查' }).waitFor();
+  await title.filter({ hasText: '界面审查' }).first().waitFor();
+  await button('更多').click();
   await button('删除草稿').click();
   await button('确认删除').click();
   await page.getByRole('status').filter({ hasText: '已移至系统废纸篓' }).waitFor();
   assert.equal(await readFile(path.join(trash, 'notes.md'), 'utf8'), '新版本');
+});
+
+test('进入项目时提示更新不一致的 Skill，确认后备份本地修改', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const skill = path.join(f.project, '.agents/skills/superwiki/SKILL.md');
+  const original = await readFile(skill, 'utf8');
+  const custom = original + '\n本地修改' + '很长的内容'.repeat(100);
+  await writeFile(skill, custom);
+  const { page, app } = await f.openProfile(f.data);
+  const dialog = page.getByRole('dialog', { name: '更新项目 Skill？' });
+  await dialog.waitFor();
+  const before = await page.evaluate(() => window.superwiki.projectSkillStatus());
+  await app.evaluate(({ BrowserWindow, nativeTheme }) => {
+    const [win] = BrowserWindow.getAllWindows();
+    win.setSize(...win.getMinimumSize());
+    nativeTheme.themeSource = 'dark';
+  });
+  await dialog.getByText(/查看差异/).click();
+  await dialog.getByText('SKILL.md', { exact: true }).click();
+  await dialog.locator('.wiki-diff').filter({ hasText: '本地修改' }).waitFor();
+  assert.ok(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  await dialog.getByRole('button', { name: '备份并更新' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await readFile(skill, 'utf8'), original);
+  assert.equal(
+    await readFile(
+      path.join(f.project, '.superwiki/state/skill-backups', before.comparisons[0].hash, 'SKILL.md'),
+      'utf8',
+    ),
+    custom,
+  );
+});
+
+test('已安装的 Skill 缺少文件时提示更新，可稍后处理', async (t) => {
+  const f = await desktopFixture(t);
+  await prepareWorkspace(f);
+  const template = path.join(f.project, '.agents/skills/superwiki/draft-template.md');
+  await rename(template, template + '.old');
+  const { page } = await f.openProfile(f.data);
+  const dialog = page.getByRole('dialog', { name: '更新项目 Skill？' });
+  await dialog.getByRole('button', { name: '稍后再说' }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '更新 Skill', exact: true }).waitFor();
+  assert.equal(await dialog.count(), 0);
+  await assert.rejects(readFile(template), { code: 'ENOENT' });
 });
 
 test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，深色窗口可放大阅读', async (t) => {
@@ -56,8 +104,11 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
   await writeFile(path.join(drafts, 'newer.md'), '# 最近的草稿');
   const { page, app } = await f.openProfile(f.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
-  await button('项目设置').click();
-  await button('更新 Skill').waitFor();
+  await page.getByRole('dialog', { name: '更新项目 Skill？' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await readFile(skill, 'utf8'), custom);
+  await button('设置').click();
+  await button('备份并更新').waitFor();
   await page.getByText('已保留 1 个本地修改的文件 · 查看差异').click();
   await page.getByText('SKILL.md', { exact: true }).click();
   await page
@@ -65,9 +116,9 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
     .filter({ hasText: /我的本地附注/ })
     .waitFor();
   const before = await page.evaluate(() => window.superwiki.projectSkillStatus());
-  await button('更新 Skill').click();
+  await button('备份并更新').click();
   await page.getByText('已安装', { exact: true }).waitFor();
-  assert.equal(await button('更新 Skill').count(), 0);
+  assert.equal(await button('备份并更新').count(), 0);
   assert.equal(await readFile(skill, 'utf8'), original);
   assert.equal(
     await readFile(
@@ -84,7 +135,7 @@ test('老成员比较 Skill 并找回草稿，按修改时间选择和搜索，�
   await page.getByText('没有匹配的草稿').waitFor();
   assert.equal(await button('预览分享').count(), 0);
   await button('清空搜索').click();
-  await page.locator('.draft-identity').getByRole('heading', { name: '最近的草稿' }).waitFor();
+  await page.locator('.draft-paper').getByRole('heading', { name: '最近的草稿' }).waitFor();
   await page.getByLabel('搜索草稿').fill('更早');
   assert.equal(await page.locator('[data-act="draft"]').count(), 1);
   await page.locator('[data-act="draft"]').click();

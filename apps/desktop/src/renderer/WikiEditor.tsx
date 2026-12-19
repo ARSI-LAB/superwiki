@@ -3,7 +3,7 @@ import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import { useLoaderData, useNavigate, type LoaderFunctionArgs } from 'react-router-dom';
 import { api, base } from './model';
 import { markdown } from './markdown';
-import { Button, Modal, Tool } from './ui';
+import { Button, Modal, Tool, useCompactWindow, useWideEditor } from './ui';
 import { useWorkbench } from './workbench';
 import { fileShortcut, WikiLayout, WikiPath } from './WikiLayout';
 import { Icon } from './Icon';
@@ -21,7 +21,8 @@ export async function editorLoader({ request }: LoaderFunctionArgs) {
 }
 
 function EditorOutline({ body, jump }: { body: string | null; jump(line: number): void }) {
-  const [openOutline, setOpenOutline] = useState(true);
+  const compact = useCompactWindow();
+  const [openOutline, setOpenOutline] = useState(!compact);
   const headings = useMemo(() => {
     if (!body) return [];
     let fence = '';
@@ -49,9 +50,9 @@ function EditorOutline({ body, jump }: { body: string | null; jump(line: number)
         <ul>
           {headings.map((h) => (
             <li key={h.line}>
-              <button onClick={() => jump(h.line)}>
+              <button onClick={() => jump(h.line)} title={h.title}>
                 <span>H{h.level}</span>
-                {h.title}
+                <strong className="ide-name">{h.title}</strong>
               </button>
             </li>
           ))}
@@ -65,10 +66,17 @@ export function WikiEditor() {
   const editor = useWikiWorkspace(useLoaderData<typeof editorLoader>());
   const { workspace, file, tabs, review } = editor;
   const { path, body } = file;
-  const { run, busy, report, go, error } = useWorkbench();
+  const { run, busy, report, go, error, reader } = useWorkbench();
   const navigate = useNavigate();
   const [filter, setFilter] = useState('');
-  const [preview, setPreview] = useState(() => window.innerWidth >= 1050);
+  const wide = useWideEditor();
+  const [panes, setPanes] = useState(reader.current.preview);
+  const mode = wide ? 'wide' : 'narrow';
+  const preview = panes?.[mode] ?? wide;
+  function setPreview(show: boolean) {
+    reader.current.preview = { ...panes, [mode]: show };
+    setPanes(reader.current.preview);
+  }
   const [action, setAction] = useState<FileAction | null>(null);
   const [destination, setDestination] = useState('');
   const [title, setTitle] = useState('');
@@ -128,21 +136,33 @@ export function WikiEditor() {
         repo={workspace.repo}
         projectId={workspace.projectId}
         tools={<Tool label="新建文件" icon="addFile" action={() => fileAction('new')} />}
-        search={{ files, active: path, value: filter, change: setFilter, select: openFile, open: openFile }}
-        explorer={
+        search={{ files, active: path, value: filter, change: setFilter, select: openFile }}
+        explorer={(dismiss) => (
           <>
-            <EditorOutline body={isMarkdown && !review ? body : null} jump={(line) => jump.current?.(line)} />
+            <EditorOutline
+              body={isMarkdown && !review ? body : null}
+              jump={(line) => {
+                dismiss();
+                if (!wide && preview) {
+                  setPreview(false);
+                  requestAnimationFrame(() => jump.current?.(line));
+                } else jump.current?.(line);
+              }}
+            />
             <button
               className={'ide-scm' + (review ? ' selected' : '')}
               aria-label="查看改动"
               disabled={busy}
-              onClick={showReview}
+              onClick={() => {
+                dismiss();
+                showReview();
+              }}
             >
               <Icon name="git" />
               查看改动<span>{workspace.changes}</span>
             </button>
           </>
-        }
+        )}
         tabs={
           <div ref={tabStrip} className="ide-tabscroll" aria-label="已打开的文件">
             {tabs.map((p) => (
@@ -157,7 +177,7 @@ export function WikiEditor() {
                   onClick={() => openFile(p)}
                 >
                   <FileGlyph path={p} />
-                  {base(p)}
+                  <span className="ide-tab-name">{base(p)}</span>
                   {duplicateName(p) && <small>{p.slice(0, p.lastIndexOf('/'))}</small>}
                 </button>
                 <Tool label={'关闭 ' + p} icon="close" action={() => run(() => editor.close(p))} />

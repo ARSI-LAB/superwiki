@@ -1,21 +1,44 @@
 .project-settings {
-  max-width: 960px;
-  margin-inline: auto;
   container-type: inline-size;
 }
-.local-settings {
-  margin-block: 16px;
+.project-settings > .heading {
+  margin-bottom: 0;
 }
-.local-settings,
-.settings-connection,
-.settings-members {
-  border: 1px solid var(--line);
+.project-settings [role='tabpanel'] > section {
+  padding-block: 24px;
+}
+.project-settings [role='tabpanel'] > * + * {
+  border-top: 1px solid var(--line);
+}
+.setup-tools .local-settings {
   background: var(--paper);
   border-radius: var(--panel-radius);
+  border: 1px solid var(--line);
+  padding-inline: 18px;
+}
+.appearance-control {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.appearance-preview {
+  display: block;
+  width: 60px;
+  height: 38px;
+  border: 1px solid var(--field-line);
+  border-radius: 7px;
+  background:
+    linear-gradient(var(--primary) 0 0) 4px 7px / 10px 3px no-repeat,
+    linear-gradient(var(--field-line) 0 0) 4px 14px / 8px 2px no-repeat,
+    linear-gradient(var(--field-line) 0 0) 4px 20px / 7px 2px no-repeat,
+    linear-gradient(var(--text) 0 0) 24px 8px / 14px 3px no-repeat,
+    linear-gradient(var(--line) 0 0) 24px 16px / 28px 2px no-repeat,
+    linear-gradient(var(--line) 0 0) 24px 22px / 24px 2px no-repeat,
+    linear-gradient(to right, var(--sidebar) 18px, var(--paper) 18px);
 }
 .local-setting {
   margin: 0;
-  padding: 12px 20px;
+  padding-block: 20px;
   overflow-wrap: anywhere;
 }
 .local-setting + .local-setting {
@@ -33,21 +56,21 @@
 }
 .local-setting-header h2 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
+  font-size: var(--type-reading);
+  font-weight: 600;
 }
 .local-setting-header > button {
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .desktop-update-version {
   gap: 4px 8px;
   margin-block-start: 2px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-small);
   font-variant-numeric: tabular-nums;
 }
 .local-setting-note {
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .local-setting > .local-setting-note {
   margin: 8px 0 0;
@@ -73,12 +96,12 @@
   display: grid;
   gap: 2px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .environment-tools dt span,
 .environment-tools code {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 .environment-tools code {
   font-family: var(--mono);
@@ -91,22 +114,21 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--line);
-}
-.settings-repository > svg {
-  width: 22px;
-  height: 22px;
-  color: var(--primary);
+  margin-bottom: 15px;
 }
 .settings-repository h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--type-section);
   overflow-wrap: anywhere;
 }
 .settings-facts a {
+  min-height: 24px;
   color: var(--primary);
+  text-decoration: none;
   text-underline-offset: 3px;
+}
+.settings-facts a:hover {
+  text-decoration: underline;
 }
 .settings-facts a svg {
   width: 14px;
@@ -114,14 +136,16 @@
 }
 .settings-facts {
   margin: 0;
-  padding-inline: 24px;
+  padding: 4px 16px;
+  background: var(--canvas);
+  border-radius: 12px;
 }
 .settings-facts > div {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
+  grid-template-columns: 116px minmax(0, 1fr);
   align-items: baseline;
   gap: 8px 16px;
-  padding-block: 13px;
+  padding-block: 10px;
 }
 .settings-facts > div + div {
   border-top: 1px solid var(--line);
@@ -129,7 +153,7 @@
 .settings-facts dt,
 .settings-action-row p {
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-control);
 }
 .settings-facts dd,
 .settings-action-row {
@@ -141,6 +165,8 @@
 }
 .settings-facts dd {
   margin: 0;
+  font-size: var(--type-control);
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .settings-facts code {
@@ -151,19 +177,32 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 5px 10px;
-  font-size: 13px;
-  margin-block-end: 10px;
-}
-.settings-snapshot time {
+  font-size: var(--type-small);
   font-variant-numeric: tabular-nums;
 }
 .settings-snapshot > span:has(time),
 .settings-snapshot > span:has(code) {
   color: var(--muted);
 }
-.settings-members {
-  margin-block: 20px 26px;
-  padding: 18px 24px;
+.project-settings h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 630;
+  line-height: 1.45;
+}
+.settings-members p {
+  overflow-wrap: anywhere;
+}
+.collector-settings {
+  font-size: var(--type-control);
+}
+.collector-settings p {
+  color: var(--muted);
+  margin: 6px 0 14px;
+}
+.collector-settings [role='status'] {
+  color: var(--text);
+  margin-bottom: 0;
 }
 .project-skill-card {
   display: grid;
@@ -171,15 +210,11 @@
   justify-items: start;
   overflow-wrap: anywhere;
 }
-.project-skill-card .skill-summary h2 {
-  margin: 0;
-  font-size: 18px;
-}
 .project-skill-capabilities,
 .project-skill-prompt-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-control);
 }
 .project-skill-capabilities {
   display: grid;
@@ -203,10 +238,9 @@
   align-items: center;
   gap: 6px;
   padding: 3px 4px 3px 10px;
-  border: 1px solid var(--line);
   border-radius: var(--control-radius);
   background: var(--canvas);
-  color: var(--ink);
+  color: var(--text);
   user-select: text;
 }
 .copy-prompt-icon {
@@ -238,7 +272,7 @@
   gap: 4px 8px;
   min-width: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .project-skill-meta {
   justify-content: space-between;
@@ -257,22 +291,20 @@
 }
 .project-skill-usage .error {
   margin-block-start: 4px;
-  font-size: 13px;
+  font-size: var(--type-small);
 }
 .project-skill-count strong {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.settings-action-row h2 {
-  margin: 0;
-  font-size: 18px;
-}
 .settings-action-row p {
   margin: 3px 0 0;
 }
 .collector-settings fieldset {
-  display: grid;
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  min-width: 0;
   border: 0;
   margin: 0;
   padding: 0;
@@ -293,7 +325,18 @@
 .collector-settings fieldset > div {
   display: grid;
   gap: 8px;
-  max-width: 36rem;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.collector-settings fieldset > div p {
+  font-size: var(--type-small);
+  margin: 0;
+}
+.collector-settings input:not([type='radio']) {
+  width: 100%;
+  max-width: 32rem;
 }
 .collector-settings fieldset > div label {
   display: grid;
@@ -331,7 +374,7 @@
   padding: 6px 10px;
   border-bottom: 2px solid transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--type-control);
 }
 .snippet-tabs button:hover {
   background: var(--canvas);
@@ -343,7 +386,7 @@
 }
 .snippet-toolbar > .secondary {
   margin-block-end: 4px;
-  font-size: 13px;
+  font-size: var(--type-small);
   min-height: 30px;
 }
 .settings-prompt {
@@ -359,10 +402,6 @@
   font: 13px/1.7 var(--mono);
 }
 .settings-removal {
-  border: 1px solid var(--line);
-  border-radius: var(--panel-radius);
-  background: var(--paper);
-  padding: 18px 24px;
   gap: 12px 24px;
 }
 .settings-removal > div {
@@ -389,15 +428,36 @@
   font: 13px/1.6 var(--mono);
 }
 @container (max-width: 600px) {
-  .settings-repository,
-  .settings-facts,
-  .settings-members,
-  .settings-removal {
-    padding-inline: 16px;
+  .settings-facts {
+    padding-inline: 14px;
   }
   .settings-facts > div {
+    grid-template-columns: 110px minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  .settings-facts dt {
+    font-size: var(--type-small);
+  }
+  .project-settings [role='tabpanel'] > section {
+    padding-block: 16px;
+  }
+}
+@container (max-width:420px) {
+  .settings-facts > div {
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
+  }
+  .settings-repository {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .settings-repository > button {
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+  .snippet-tabs {
+    flex-wrap: wrap;
+  }
+  .appearance-control {
+    flex-wrap: wrap;
   }
 }
 @container (max-width: 360px) {

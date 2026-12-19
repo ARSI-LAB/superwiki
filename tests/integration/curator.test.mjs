@@ -707,6 +707,8 @@ test('Dreaming 发布真实 Git 编辑，并发更新后从人工版本重试', 
     return '整理了恢复步骤';
   });
   assert.equal(g(f.repo, ['rev-parse', 'main']), result.commit);
+  assert.deepEqual(result.counts, { added: 1, updated: 1, verified: 1 });
+  assert.ok(Number.isFinite(Date.parse(result.preparedAt)));
   assert.match(g(f.repo, ['show', 'main:' + page]), /members\/demo\/abc.md/);
   assert.equal(g(f.repo, ['rev-parse', 'main:' + source]), g(f.repo, ['rev-parse', f.branch + ':' + source]));
   assert.deepEqual(await dream(slug, 'storefront', f.stateDir, f.host, false, () => assert.fail()), result);

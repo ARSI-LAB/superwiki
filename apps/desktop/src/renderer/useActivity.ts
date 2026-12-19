@@ -32,7 +32,12 @@ export function useActivity(source: ActivitySource, cached: ActivitySnapshot | n
   useEffect(() => {
     const unsubscribe = source === 'personal' ? api.onPersonalActivity(accept) : undefined;
     void refresh(linked);
-    return unsubscribe;
+    const resume = () => void refresh(true);
+    window.addEventListener('focus', resume);
+    return () => {
+      unsubscribe?.();
+      window.removeEventListener('focus', resume);
+    };
   }, [source, accept, refresh, linked]);
 
   useEffect(() => {

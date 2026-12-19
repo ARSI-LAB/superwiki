@@ -6,7 +6,7 @@ import { readDreamReport } from './dreaming.js';
 import { owner } from './worker-process.js';
 import { paths, readJson, type Options, type Status } from './state.js';
 
-function pollInterval(opts: Options, schedule: Schedule) {
+export function pollInterval(opts: Options, schedule: Schedule) {
   if (schedule.mode === 'daily') return undefined;
   const interval = Number(opts.pollIntervalMs ?? schedule.intervalMinutes * 60_000);
   return Number.isSafeInteger(interval) && interval >= 100 ? interval : undefined;
@@ -96,7 +96,8 @@ export async function workerStatus(repoInput: string, opts: Options): Promise<St
     ),
   };
   if (lock && !lock.configuring && !lock.once) {
-    if (stopRequested(dir.root, lock.token)) status.stopping = true;
+    if (stopRequested(dir.root, lock.token) || !Object.values(status.tasks).some(Boolean))
+      status.stopping = true;
     status.pid = lock.pid;
     status.startedAt = lock.startedAt;
     if (sameWorker) {
@@ -108,6 +109,9 @@ export async function workerStatus(repoInput: string, opts: Options): Promise<St
     Object.assign(status, scheduleStatus(status.tasks, config, status.intervals, false));
   }
   if (snapshot?.lastPollAt) status.lastPollAt = snapshot.lastPollAt;
-  if (snapshot?.lastError) status.lastError = snapshot.lastError;
+  if (snapshot?.lastError) {
+    status.lastError = snapshot.lastError;
+    status.failedTasks = snapshot.failedTasks;
+  }
   return status;
 }

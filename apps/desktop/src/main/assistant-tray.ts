@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { app, dialog, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron';
 import { reviewScope, type Settings } from './settings.js';
-import { appIcon } from './app-icon.js';
+import trayWindows from './superwiki-tray-win.png?inline';
 import { ensureToolPath } from './environment.js';
 import { findBinding, matchesSelection, withProjectSelection } from '@superwiki/core';
 import {
@@ -10,7 +10,7 @@ import {
   curatorStatus,
   startCurator,
   controlCurator,
-  setCuratorTask,
+  toggleCuratorTask,
 } from '@superwiki/curator';
 import trayIcon from './superwiki-tray.png?inline';
 import trayIconRetina from './superwiki-tray@2x.png?inline';
@@ -18,7 +18,7 @@ import trayIconRetina from './superwiki-tray@2x.png?inline';
 export const keepWindowInTray = process.platform === 'win32' || process.platform === 'darwin';
 
 function assistantTrayImage() {
-  if (process.platform === 'win32') return appIcon;
+  if (process.platform === 'win32') return nativeImage.createFromDataURL(trayWindows);
 
   const image = nativeImage.createFromDataURL(trayIcon);
   image.addRepresentation({ scaleFactor: 2, dataURL: trayIconRetina });
@@ -146,12 +146,13 @@ export function assistantTray(settings: () => Settings, open: () => Promise<void
                   : kind === 'dreaming'
                     ? '自动整理团队知识库'
                     : '自动跟进提问',
-            checked: tasks[kind],
+            checked: running && tasks[kind],
+            enabled: !stopping && !once,
             click: action(team, async () => {
-              await setCuratorTask(
+              await toggleCuratorTask(
                 team.repo,
                 kind,
-                !tasks[kind],
+                !(running && tasks[kind]),
                 reviewScope(settings(), team.repo, team.projectId),
               );
             }),

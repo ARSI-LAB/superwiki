@@ -33,4 +33,4 @@ Windows PowerShell 5.1: read Markdown and JSON with `Get-Content -Raw -Encoding 
 
 - 团队资料缺失时，用 `superwiki question list` 和 `superwiki question show <编号>` 查已有讨论。新提问保存为含 `title` 和 `body` 的 JSON，写明已查证据和待核实问题。成员要求提交时用 `superwiki question create <文件>`。等待期间继续独立工作，恢复时按编号取回结论并核对适用范围。
 - 查收待办用 `superwiki task list --json`，先看 `stale`。`mine` 是本人待办，`team` 是可认领的团队待办。开放、非草稿且带 `needs-human` 的事项进入人工队列。查看原帖后按授权用 `superwiki task claim <编号>` 认领，或 `superwiki task finish <编号>` 完成本人部分。必须本人裁决或审批时保留待办，不能代签。
-- 成员提供 Codex 会话文件并要求提炼经验时，运行 `superwiki collect "<会话路径>"`，按会话的工作目录和 Git 仓库定位项目。查看返回的 `draftPath` 或多文件的 `changeSets`，空结果表示本次没有可保留的经验。未配置时使用本机 Codex 登录，可在「项目设置 → 个人经验模型」选择模型或第三方 Responses 服务。
+- 成员提供 Codex 会话文件并要求提炼经验时，运行 `superwiki collect "<会话路径>"`，按会话的工作目录和 Git 仓库定位项目。查看返回的 `draftPath` 或多文件的 `changeSets`，空结果表示本次没有可保留的经验。未配置时使用本机 Codex 登录，可在「设置 → 本机 → 个人经验模型」选择模型或第三方 Responses 服务。

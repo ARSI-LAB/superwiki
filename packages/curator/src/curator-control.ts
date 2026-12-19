@@ -1,28 +1,50 @@
 import { resolve } from 'node:path';
 import { requestCommand } from './curator-mailbox.js';
 import { setTimeout as wait } from 'node:timers/promises';
-import { binding, repoSlug } from '@superwiki/core';
+import { binding, locked, repoSlug } from '@superwiki/core';
 import { kinds, updateConfig, type ScheduleChange } from './config.js';
 import { ensureState, paths, readJson, storeJson, type Task, type Status, type Options } from './state.js';
 import { rememberReviewProject, reviewSkillStatus } from './review-skill.js';
 import { acquire, owner, spawnWorker } from './worker-process.js';
 import { curatorStatus } from './curator-status.js';
 
+export async function toggleCuratorTask(
+  repo: string,
+  kind: Task,
+  enabled: boolean,
+  opts: Options & { projectDir?: string },
+) {
+  const dir = await ensureState(repoSlug(repo), opts);
+  return locked(dir.config + '.toggle', async () => {
+    const state = await curatorStatus(repo, opts);
+    if (state.stopping || state.scanningOnce) throw Error('团队自动化正在处理其他请求，请稍后重试');
+    if (!state.running && !enabled) return state;
+    const next = await setCuratorTask(repo, kind, enabled, opts, !state.running);
+    return state.running ? next : startCurator(repo, opts);
+  });
+}
+
 export async function setCuratorTask(
   repoInput: string,
   kind: Task,
   enabled: boolean,
   opts: Options & { projectDir?: string },
+  exclusive = false,
 ) {
   if (!kinds.includes(kind) || typeof enabled !== 'boolean') throw Error('任务设置无效');
   const dir = await ensureState(repoSlug(repoInput), opts);
-  const lock = await owner(dir.lock);
   if (kind === 'reviewSkill' && enabled)
     await rememberReviewProject(
       { repo: repoInput, projectId: opts.projectId, projectDir: opts.projectDir },
       'enable',
     );
-  await updateConfig(dir.config, { kind, enabled });
+  await updateConfig(dir.config, { kind, enabled, exclusive });
+  await refreshWorker(dir);
+  return curatorStatus(repoInput, opts);
+}
+
+async function refreshWorker(dir: ReturnType<typeof paths>) {
+  const lock = await owner(dir.lock);
   if (lock && !lock.configuring && !lock.once) {
     try {
       await requestCommand(dir.root, lock.token, 'refresh');
@@ -30,14 +52,18 @@ export async function setCuratorTask(
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  return curatorStatus(repoInput, opts);
 }
 export async function configureCurator(repoInput: string, config: ScheduleChange, opts: Options) {
   const dir = await ensureState(repoSlug(repoInput), opts);
+  if ('enabled' in config) throw Error('任务设置无效');
+  if (!('reviewSkillViaFork' in config)) {
+    await updateConfig(dir.config, config);
+    await refreshWorker(dir);
+    return;
+  }
   const lease = await acquire(dir.lock, 'configuring');
   if (!lease) throw Error('请先停止本机自动处理，再更改触发配置');
   try {
-    if ('enabled' in config) throw Error('任务设置无效');
     await updateConfig(dir.config, config);
   } finally {
     await lease.release();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -12,6 +12,17 @@ test('从已安装的 CLI 压缩包初始化并接入临时 Wiki', async (t) => 
   assert.ok(executable && path.isAbsolute(executable), '请指定已安装的 CLI 绝对路径');
   const run = promisify(execFile);
   const windowsShim = process.platform === 'win32' && path.extname(executable).toLowerCase() === '.cmd';
+  const installed = windowsShim
+    ? path.join(path.dirname(executable), 'node_modules/superwiki')
+    : path.resolve(await realpath(executable), '../..');
+  const readme = await readFile(path.join(installed, 'README.md'), 'utf8');
+  const images = [...readme.matchAll(/<img src="([^"]+)"|!\[[^\]]*\]\(([^)]+)\)/g)];
+  assert.ok(images.some(([, src]) => src?.endsWith('superwiki-dock.png')));
+  for (const [, src, markdown] of images) {
+    const file = src ?? markdown;
+    assert.ok(file.startsWith('dist/assets/readme/'), file);
+    assert.ok((await readFile(path.join(installed, file))).length, file);
+  }
   const call = async (...args) => {
     if (!windowsShim) return (await run(executable, args, { cwd: project, env })).stdout.trim();
     // npm's Windows launcher runs under cmd.exe. Keep paths and test arguments out of the command text.

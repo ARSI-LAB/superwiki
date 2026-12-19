@@ -69,7 +69,7 @@ export function Welcome() {
                 ? '上次连接的「' +
                   unavailable.title +
                   '」需要重新连接。请选择当前的本地项目仓库，或打开其他项目。'
-                : '把本地项目仓库连到团队知识库，就能查看这个项目的文档和团队经验。'}
+                : '先选择 GitHub 上的团队知识库和库中的项目，再指定本机的代码目录。'}
           </p>
         </header>
         <div className="access-board">
@@ -132,6 +132,13 @@ const repoModes = [
 
 export function Onboarding() {
   const { run, error, busy } = useWorkbench();
+  const failure = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error && !busy) {
+      failure.current?.focus({ preventScroll: true });
+      failure.current?.closest('footer')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [error, busy]);
   const navigate = useNavigate();
   const { initializeSelected, ...context }: AccessState & { initializeSelected?: boolean } =
     useLocation().state ?? {};
@@ -275,7 +282,7 @@ export function Onboarding() {
               )
             )}
             {error && (
-              <div className="error" role="alert">
+              <div ref={failure} tabIndex={-1} className="error" role="alert">
                 {error}
               </div>
             )}

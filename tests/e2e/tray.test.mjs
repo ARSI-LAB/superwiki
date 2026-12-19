@@ -91,6 +91,7 @@ test(
     const review = await page.evaluate(() => window.superwiki.reviewSkillStatus());
     assert.equal(review.enabled, true);
     assert.equal(review.target, 'example/code');
+    await page.evaluate((repo) => window.superwiki.controlCurator(repo, 'stop'), fixture.repo);
     // The fixture can start hidden. Show without focus so this tests a real hide transition.
     const visible = await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0];
@@ -109,8 +110,8 @@ test(
     );
     await app.evaluate(() => globalThis.testTrayMenu.items[0].click());
     assert.equal(await index.innerText(), 'PROJECT.md');
-    await page.getByRole('button', { name: '项目设置', exact: true }).click();
-    await page.getByRole('heading', { name: '项目设置', exact: true }).waitFor();
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
     if (fixture.env.SUPERWIKI_TEST_BACKGROUND !== '1')
       assert.equal(
         await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),

@@ -178,7 +178,7 @@ function connectionState(
     if (conflict) return '连接后会覆盖此目录原有的 ' + project?.repo + ' 绑定。';
     if (bound) return '打开此目录已连接的项目。';
     if (!canJoin && !pending) return '请在下方查看本机环境，处理提示后重新检查。';
-    if (switching) return '原项目的个人草稿会保留。你可以随时在项目设置中切换回来。';
+    if (switching) return '原项目的个人草稿会保留。你可以随时在「设置 → 当前项目」中切换回来。';
     return selected && project ? '同步后即可打开项目首页、知识库和个人工作区。' : '';
   }
   return {

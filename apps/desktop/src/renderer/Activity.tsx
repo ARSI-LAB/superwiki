@@ -12,9 +12,10 @@ import {
   type ActivityView,
   type TaskKind,
 } from './activity-list';
+import { SubmissionDetail } from './SubmissionDetail';
 import { useActivity } from './useActivity';
-import { api, errorText, labels, states, when } from './model';
-import { Button, CopyPrompt, Empty, External, Heading, Modal, Status } from './ui';
+import { api, errorText, labels, states } from './model';
+import { Button, CompactTime, CopyPrompt, Empty, External, Heading, Modal, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { markdown } from './markdown';
 import { AskTeam } from './AskTeam';
@@ -22,6 +23,7 @@ import { Icon } from './Icon';
 import { useSelectionMarker } from './useSelectionMarker';
 
 const activityKinds = { submission: '分享 PR', bounty: '团队提问', conflict: '争议 Issue' };
+const activityIcons = { submission: 'git', bounty: 'bounty', conflict: 'warning' };
 const pages = {
   tasks: ['当前需要你回复、修改或验证的事项', '目前没有待办', '需要你处理的问题或分享会出现在这里。'],
   submissions: [
@@ -34,15 +36,23 @@ const pages = {
     '此列表暂无问题',
     '遇到知识库没有覆盖的问题时，可以向团队提问。',
   ],
-  teamTasks: ['当前项目中等待认领的人工事项', '暂无待认领事项', '需要团队接手的 Issue 和 PR 会出现在这里。'],
+  teamTasks: [
+    '认领后在「我的待办」继续处理，PR 审阅在 GitHub 完成',
+    '暂无待认领事项',
+    '需要团队接手的 Issue 和 PR 会出现在这里。',
+  ],
 };
-function ActivityStatus({ state }: { state: Activity['state'] }) {
+function ActivityStatus({ item }: { item: Activity }) {
+  const { state } = item;
   const tone = ['changes-requested', 'review'].includes(state)
     ? 'warning'
-    : ['merged', 'closed'].includes(state)
+    : ['approved', 'merged', 'closed'].includes(state)
       ? 'success'
       : 'neutral';
-  return <Status tone={tone}>{states[state] || state}</Status>;
+  let label = states[state] || state;
+  if (item.myAction && item.kind === 'bounty' && state === 'assigned') label = '待我验证';
+  if (item.myAction && state === 'changes-requested') label = '需要我修改';
+  return <Status tone={tone}>{label}</Status>;
 }
 
 function ActivityDetail({
@@ -170,17 +180,21 @@ function ActivityDetail({
                 : '在 GitHub 中查看 Issue'}
           </External>
           {item.entryUrl && (
-            <External kind={review ? 'secondary' : 'primary'} url={item.entryUrl}>
+            <External kind="secondary" url={item.entryUrl}>
               打开合入内容
             </External>
           )}
         </>
       }
     >
-      <p className="meta">
+      <div className="activity-detail-meta meta">
+        <span className="record-icon" data-kind={item.kind}>
+          <Icon name={activityIcons[item.kind]} />
+        </span>
         {activityKinds[item.kind]} #{item.number}
         {item.author && '　@' + item.author}
-      </p>
+        <ActivityStatus item={item} />
+      </div>
       {failure && (
         <p role="alert" className="error">
           {failure}
@@ -208,8 +222,8 @@ function ActivityDetail({
           </Button>
         </form>
       )}
-      <ActivityStatus state={item.state} />
-      <p>{item.next}</p>
+      {submission && <SubmissionDetail key={item.number + ':' + item.head + ':' + item.state} item={item} />}
+      {item.state !== 'merged' && <p className="activity-next">{item.next}</p>}
       {item.kind === 'bounty' && item.authoredByMe && item.state !== 'closed' && (
         <p className="meta">点「在 GitHub 中查看 Issue」，即可补充证据或回复同事。</p>
       )}
@@ -231,9 +245,9 @@ function ActivityDetail({
   );
 }
 
-function ActivityRows({ items, select }: { items: Activity[]; select(number: number): void }) {
+export function ActivityRows({ items, select }: { items: Activity[]; select(number: number): void }) {
   return (
-    <div className="item-list">
+    <div className="record-list">
       {items.map((a) => (
         <button
           type="button"
@@ -242,15 +256,21 @@ function ActivityRows({ items, select }: { items: Activity[]; select(number: num
           data-act="activity-item"
           onClick={() => select(a.number)}
         >
-          <span>
+          <span className="record-icon" data-kind={a.kind}>
+            <Icon name={activityIcons[a.kind]} />
+          </span>
+          <span className="record-caption">
             <strong>{a.title}</strong>
             <small>
-              {activityKinds[a.kind]} #{a.number}
-              {a.author && '　@' + a.author}　{a.next}
+              <span>
+                {activityKinds[a.kind]} #{a.number}
+              </span>
+              {a.author && <span>@{a.author}</span>}
+              <span>{a.next}</span>
             </small>
           </span>
           <span className="row-end">
-            <ActivityStatus state={a.state} /> <Icon name="right" />
+            <ActivityStatus item={a} /> <Icon name="right" />
           </span>
         </button>
       ))}
@@ -260,6 +280,12 @@ function ActivityRows({ items, select }: { items: Activity[]; select(number: num
 
 function emptyMessage(view: ActivityView, unavailable: boolean, searching: boolean, kind: TaskKind) {
   if (unavailable) return { icon: 'refresh', title: '暂时无法加载列表', hint: '请检查 GitHub 连接后刷新。' };
+  if (searching && view !== 'bounties')
+    return {
+      icon: 'search',
+      title: '没有匹配的记录',
+      hint: '换个关键词，或清除搜索查看当前列表。',
+    };
   if (searching)
     return {
       icon: 'bounty',
@@ -316,9 +342,7 @@ function ActivityPage({
   const term = query.trim();
   const matches = searchActivities(items, term);
   const selectedItem = selectedActivity(items, selected, linkedQuestion?.item);
-  const meta = activity?.refreshedAt
-    ? (stale ? 'GitHub 暂时不可读 · 上次刷新 ' : '最近刷新 ') + when(activity.refreshedAt)
-    : '';
+  const refreshedAt = activity?.refreshedAt;
   const unavailable = !!error && !activity?.refreshedAt;
   const repo = 'https://github.com/' + home.team?.repo;
   const [desc] = pages[view];
@@ -331,15 +355,26 @@ function ActivityPage({
   );
   return (
     <>
-      <Heading title={labels[view]} desc={desc}>
-        {view === 'bounties' ? (
-          <AskTeam kind="primary" checked={checked} onSubmitted={() => void refresh(true)} />
-        ) : (
-          refreshButton
-        )}
+      <Heading title={labels[view]} count={activity && !unavailable ? matches.length : undefined} desc={desc}>
+        <div className="activity-actions actions">
+          <span className="activity-refresh meta" role="status">
+            {refreshing
+              ? '正在刷新列表…'
+              : !stale &&
+                refreshedAt && (
+                  <>
+                    刷新于 <CompactTime value={refreshedAt} />
+                  </>
+                )}
+          </span>
+          {refreshButton}
+          {view === 'bounties' && (
+            <AskTeam kind="primary" checked={checked} onSubmitted={() => void refresh(true)} />
+          )}
+        </div>
       </Heading>
-      {taskPage && (
-        <div className="activity-toolbar flex flex-wrap items-center">
+      <div className="activity-toolbar">
+        {taskPage && (
           <div className="filters" role="group" aria-label="待办类型">
             {taskKinds.map((key) => (
               <button
@@ -353,10 +388,8 @@ function ActivityPage({
               </button>
             ))}
           </div>
-        </div>
-      )}
-      {view === 'bounties' && (
-        <div className="activity-toolbar flex flex-wrap items-center">
+        )}
+        {view === 'bounties' && (
           <div className="filters" role="group" aria-label="团队问题筛选">
             {Object.entries(bountyFilters).map(([key, label]) => (
               <button
@@ -369,27 +402,9 @@ function ActivityPage({
               </button>
             ))}
           </div>
-          <input
-            ref={search}
-            type="search"
-            aria-label="搜索团队问题"
-            placeholder="搜当前列表的标题、内容或编号"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {refreshButton}
-        </div>
-      )}
-      <div className="activity-list-status">
-        <div className={'activity-refresh meta ' + (stale ? 'warning' : '')}>
-          <span style={{ visibility: refreshing ? 'hidden' : undefined }}>{meta}</span>
-          <span role="status">{refreshing && '正在刷新列表…'}</span>
-        </div>
-        {view === 'bounties' && (
-          <label
-            className="checkbox-choice"
-            style={{ visibility: filter === 'assigned' ? undefined : 'hidden' }}
-          >
+        )}
+        {view === 'bounties' && filter === 'assigned' && (
+          <label className="checkbox-choice">
             <input
               type="checkbox"
               checked={openAssigned}
@@ -398,11 +413,30 @@ function ActivityPage({
             <span>仅看开放问题</span>
           </label>
         )}
+        <label className="workbench-search">
+          <Icon name="search" />
+          <input
+            ref={search}
+            type="search"
+            aria-label={view === 'bounties' ? '搜索团队问题' : '搜索' + labels[view]}
+            placeholder="搜标题、内容或编号"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
       </div>
-      {error && (
-        <p className="error" role="status">
-          {error}
-        </p>
+      {(error || (stale && refreshedAt)) && (
+        <div className="activity-warning" role="status">
+          <Icon name="warning" />
+          <div>
+            {stale && refreshedAt && (
+              <p>
+                GitHub 暂时不可读 · 上次刷新 <CompactTime value={refreshedAt} />
+              </p>
+            )}
+            {error && <p className="error">{error}</p>}
+          </div>
+        </div>
       )}
       {matches.length ? (
         <ActivityRows items={matches} select={setSelected} />
@@ -418,11 +452,26 @@ function ActivityPage({
               清除搜索
             </Button>
           )}
-          {!unavailable && view === 'submissions' && (
+          {unavailable && (
+            <Button disabled={refreshing} action={() => void refresh(true)}>
+              重新加载
+            </Button>
+          )}
+          {!unavailable && !term && kind === '全部' && view === 'tasks' && (
+            <Button action={() => go('/teamTasks')}>查看团队待认领事项</Button>
+          )}
+          {!unavailable && !term && kind === '全部' && view === 'teamTasks' && (
+            <Button action={() => go('/tasks')}>返回我的待办</Button>
+          )}
+          {!unavailable && !term && view === 'submissions' && (
             <Button action={() => go('/drafts')}>去待分享查看草稿</Button>
           )}
         </Empty>
-      ) : null}
+      ) : (
+        <p className="list-progress" role="status">
+          正在读取 GitHub 记录…
+        </p>
+      )}
       {!taskPage && home.team && activity?.limited && (
         <footer className="list-footer actions">
           <p className="meta">历史记录最多显示 100 条，另含开放的人工待办</p>

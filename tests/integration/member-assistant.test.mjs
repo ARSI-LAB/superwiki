@@ -435,6 +435,8 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   assert.equal(dreamed.progress.scanManualAt, failedScan.progress.scanManualAt);
   assert.ok(Date.parse(dreamed.progress.reviewManualAt));
   assert.match(dreamed.progress.result, /1 份经验草稿/);
+  assert.deepEqual(dreamed.progress.reviewCounts, { drafts: 1, submitted: 0 });
+  assert.equal(dreamed.progress.reviewStartedAt, dreamed.progress.lastReview);
   assert.equal(Object.keys((await store()).pulls).length, 0);
   // Restore a previously enabled daily schedule after a simulated offline period.
   const configFile = path.join(stateDir, 'config.json');
@@ -529,6 +531,7 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
     30_000,
   );
   assert.match(reviewed.progress.result, /已提交 2 份供团队审阅。1 份草稿留在本机，待核对。/);
+  assert.equal(reviewed.progress.reviewCounts.submitted, 2);
   assert.match(reviewed.progress.errors.review, /JSONL/);
   assert.equal(reviewed.runs[0].status, 'partial');
   assert.ok(JSON.parse(await readFile(workerProgress, 'utf8')).reviewSince);
@@ -640,7 +643,20 @@ test('后台助手整理、分享预览、定时和手动检查、版本检查�
   const recovered = (await store()).issues[0];
   assert.ok(recovered.labels.some((l) => l.name === 'needs-human'));
   assert.deepEqual(recovered.comments, handoff.issues[0].comments);
-  await scan();
+  const upstream = path.join(temp, 'upstream');
+  await run('git', ['clone', '-q', bare, upstream]);
+  await mkdir(path.join(upstream, 'storefront/members/demo'), { recursive: true });
+  await writeFile(path.join(upstream, 'storefront/members/demo/merged.md'), '# 已合入的经验');
+  const gitUpstream = (...args) => run('git', ['-C', upstream, ...args]);
+  await gitUpstream('add', '.');
+  await gitUpstream('-c', 'user.name=demo', '-c', 'user.email=demo@example.com', 'commit', '-qm', 'merge');
+  await gitUpstream('push', '-q', 'origin', 'main');
+  const empty = await scan();
+  assert.match(empty.runs.find((r) => r.task === 'scan').message, /暂无可自动处理的分派/);
+  assert.equal(
+    (await call('wiki', 'search', '已合入的经验')).snapshot.commit,
+    (await gitUpstream('rev-parse', 'HEAD')).stdout.trim(),
+  );
   assert.equal((await store()).issues[0].comments.length, held.comments.length);
   const resolved = await store();
   resolved.issues[0].labels = resolved.issues[0].labels.filter((l) => l.name !== 'needs-human');

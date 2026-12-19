@@ -1,26 +1,18 @@
+import { DraftPreview, type Preview } from './DraftPreview';
 import { SessionDraftPrompt } from './SessionDraftPrompt';
 import type { draftsLoader } from './loaders';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLoaderData, useLocation, useNavigate, useRevalidator } from 'react-router-dom';
-import { api, errorText, pendingDrafts, when } from './model';
+import { api, errorText, pendingDrafts } from './model';
 import { Icon } from './Icon';
 import { DraftDiff } from './DraftDiff';
 import { MarkdownArticle } from './SharePreview';
-import { Button, Empty, Heading, Modal, Refresh } from './ui';
+import { Button, CompactTime, Empty, Heading, Modal, moveSearchFocus, Refresh } from './ui';
 import { useWorkbench } from './workbench';
 
-const draftTime = new Intl.DateTimeFormat('zh-CN', {
-  month: 'numeric',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
-
 type Draft = Awaited<ReturnType<typeof api.draft>>;
-type Preview = Awaited<ReturnType<typeof api.preview>>;
-function Editor({ draft }: { draft: Draft }) {
-  const { busy, run, report, save, shares } = useWorkbench();
+function Editor({ draft, count }: { draft: Draft; count: number }) {
+  const { busy, run, report, save, shares, go } = useWorkbench();
   const publishing = shares.some((s) => s.file === draft.file && !s.error && !s.result);
   const navigate = useNavigate();
   const location = useLocation();
@@ -118,10 +110,36 @@ function Editor({ draft }: { draft: Draft }) {
     window.addEventListener('beforeunload', unload);
     return () => window.removeEventListener('beforeunload', unload);
   }, [flush, report]);
+  const more = useRef<HTMLDivElement>(null);
+  const discard = (
+    <Button
+      icon="trash"
+      kind="link draft-discard"
+      disabled={publishing || busy || (skill && !attachmentHash)}
+      action={() => {
+        more.current?.hidePopover();
+        setConfirmDelete(true);
+      }}
+    >
+      {draft.readOnly ? '放弃改稿' : '删除草稿'}
+    </Button>
+  );
   return (
     <section className="detail draft-detail" aria-label="草稿详情">
       <div className="draft-toolbar flex flex-wrap items-center justify-between">
-        <div className="draft-identity">
+        <h1 className="sr-only">待分享</h1>
+        <Button
+          kind="link draft-back"
+          icon="back"
+          disabled={busy}
+          action={() => go('/drafts?list=1&file=' + encodeURIComponent(draft.file))}
+        >
+          草稿列表（{count}）
+        </Button>
+        <div
+          className="draft-identity"
+          data-titled={(!skill && draft.body.trimStart().startsWith('# ' + draft.title)) || undefined}
+        >
           <h2 title={draft.title}>{draft.title}</h2>
           <span
             className={conflict ? 'meta warning' : 'meta'}
@@ -136,6 +154,7 @@ function Editor({ draft }: { draft: Draft }) {
           {!draft.readOnly && (
             <Button
               icon={editing ? 'git' : 'rename'}
+              label={editing ? undefined : '编辑草稿'}
               disabled={publishing || busy}
               action={() =>
                 run(async () => {
@@ -146,17 +165,21 @@ function Editor({ draft }: { draft: Draft }) {
                 })
               }
             >
-              {editing ? '预览正文' : '编辑草稿'}
+              {editing ? '预览正文' : '编辑'}
             </Button>
           )}
-          <Button
-            icon="trash"
-            kind="link draft-discard"
-            disabled={publishing || busy || (skill && !attachmentHash)}
-            action={() => setConfirmDelete(true)}
+          <button
+            type="button"
+            className="link draft-more"
+            popoverTarget="draft-options"
+            aria-label="更多"
+            title="更多草稿操作"
           >
-            {draft.readOnly ? '放弃改稿' : '删除草稿'}
-          </Button>
+            <Icon name="more" />
+          </button>
+          <div popover="auto" ref={more} id="draft-options">
+            {discard}
+          </div>
           <Button
             icon="reviews"
             kind="primary"
@@ -245,54 +268,7 @@ function Editor({ draft }: { draft: Draft }) {
           </p>
         </Modal>
       )}
-      {preview && (
-        <Modal
-          title="确认分享草稿"
-          close={() => setPreview(null)}
-          preventCancel={busy}
-          actions={
-            <>
-              <button type="button" className="secondary" disabled={busy} onClick={() => setPreview(null)}>
-                继续编辑
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await api.startShare(preview.token);
-                    setPreview(null);
-                  })
-                }
-              >
-                {preview.pr?.kind === 'issue' ? '确认分享并创建 Issue' : '确认分享并提交 PR'}
-              </button>
-            </>
-          }
-        >
-          <div className="draft-confirm">
-            <header>
-              <span className="meta">
-                <Icon name="git" />
-                {preview.repo} / {preview.projectId}
-                {preview.diff.length > 1 &&
-                  preview.pr?.kind !== 'issue' &&
-                  ` · 共提交 ${preview.diff.length} 个文件`}
-              </span>
-              {preview.pr?.kind === 'issue' && <h3>{preview.pr.title}</h3>}
-            </header>
-            {preview.pr?.kind === 'issue' ? (
-              <section className="draft-issue">
-                <h4>Issue 说明</h4>
-                <MarkdownArticle body={preview.pr.body} label="Issue 正文" />
-              </section>
-            ) : (
-              <DraftDiff files={preview.diff} pr={preview.pr} initialPath={readingPath} />
-            )}
-          </div>
-        </Modal>
-      )}
+      <DraftPreview preview={preview} close={() => setPreview(null)} readingPath={readingPath} />
     </section>
   );
 }
@@ -313,37 +289,57 @@ export function Drafts() {
     .filter((item) => titleMatches(item) || item.body.toLowerCase().includes(term))
     .sort((a, b) => Number(titleMatches(b)) - Number(titleMatches(a)));
   const selected = drafts.find((item) => item.file === loaded.draft?.file);
-  const editing = new URLSearchParams(location.search).has('edit');
+  const params = new URLSearchParams(location.search);
+  const editing = params.has('edit');
+  const listOpen = params.has('list') && !editing;
+  const workspace = useRef<HTMLDivElement>(null);
+  const wasListing = useRef(true);
+  useLayoutEffect(() => {
+    if (busy) return;
+    if (listOpen) search.current?.focus();
+    else if (!editing && wasListing.current)
+      workspace.current?.querySelector<HTMLButtonElement>('.draft-back')?.focus();
+    wasListing.current = listOpen;
+  }, [listOpen, busy, editing]);
   const draft = selected && (editing || visibleDrafts.includes(selected)) ? loaded.draft : visibleDrafts[0];
   const navigate = useNavigate();
   const [showPrompt, setShowPrompt] = useState(false);
+  const hasDrafts = drafts.length > 0;
+  const tools = (
+    <div className={hasDrafts ? 'draft-tools' : 'actions'}>
+      <Button
+        icon="conversation"
+        label={hasDrafts ? '整理单个会话' : undefined}
+        kind={hasDrafts ? 'link' : 'primary'}
+        action={() => setShowPrompt(true)}
+      >
+        {hasDrafts ? '整理会话' : '整理单个会话'}
+      </Button>
+      <Button
+        icon="plus"
+        label={hasDrafts ? '新建经验草稿' : undefined}
+        kind={hasDrafts ? 'link' : 'secondary'}
+        disabled={busy}
+        action={() =>
+          run(async () => {
+            const file = await api.createExampleDraft();
+            setFilter('');
+            await navigate('/drafts?edit=1&file=' + encodeURIComponent(file));
+          })
+        }
+      >
+        {hasDrafts ? '新建' : '新建经验草稿'}
+      </Button>
+      <Refresh to={'/drafts' + location.search} compact={hasDrafts} />
+    </div>
+  );
   return (
     <>
-      <Heading title="待分享" desc="核对草稿内容，预览后再提交给团队审阅。">
-        <div className="actions">
-          <Button
-            icon="conversation"
-            kind={draft ? 'secondary' : 'primary'}
-            action={() => setShowPrompt(true)}
-          >
-            整理单个会话
-          </Button>
-          <Button
-            icon="plus"
-            disabled={busy}
-            action={() =>
-              run(async () => {
-                const file = await api.createExampleDraft();
-                setFilter('');
-                await navigate('/drafts?edit=1&file=' + encodeURIComponent(file));
-              })
-            }
-          >
-            新建经验草稿
-          </Button>
-          <Refresh to={'/drafts' + location.search} />
-        </div>
-      </Heading>
+      {!hasDrafts && (
+        <Heading title="待分享" desc="核对草稿内容，预览后再提交给团队审阅。">
+          {tools}
+        </Heading>
+      )}
       {!!loaded.imports.length && (
         <details className="draft-imports">
           <summary>可导入的 Markdown 草稿（{loaded.imports.length}）</summary>
@@ -432,17 +428,26 @@ export function Drafts() {
           </Button>
         </section>
       )}
-      {drafts.length ? (
-        <div className="draft-workspace">
-          <section className="draft-index" aria-label="草稿列表">
-            <div className="draft-search">
-              <div className="draft-count">
-                <strong>草稿</strong>
-                <span role="status">
-                  {term ? `${visibleDrafts.length} / ${drafts.length}` : drafts.length}
+      {hasDrafts ? (
+        <div ref={workspace} className="draft-workspace" data-list={listOpen || !draft}>
+          <section
+            className="draft-index"
+            aria-label="草稿列表"
+            onKeyDown={(event) => moveSearchFocus(event, search.current, '.draft-results .list-button')}
+          >
+            <Heading
+              title="待分享"
+              besideTitle={
+                <span className="draft-count">
+                  <span role="status">
+                    {term ? `${visibleDrafts.length} / ${drafts.length}` : drafts.length}
+                  </span>
                 </span>
-              </div>
-              <div className="draft-query">
+              }
+            />
+            <div className="draft-search">
+              {tools}
+              <label className="workbench-search draft-query">
                 <Icon name="search" />
                 <input
                   ref={search}
@@ -452,7 +457,7 @@ export function Drafts() {
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 />
-              </div>
+              </label>
             </div>
             <div className="draft-results">
               {!visibleDrafts.length && (
@@ -474,10 +479,12 @@ export function Drafts() {
                   className="list-button"
                   data-act="draft"
                   data-value={item.file}
+                  title={item.title + ' · ' + item.id}
                   aria-current={item.file === draft.file}
                   key={item.file}
                   onClick={() => go('/drafts?file=' + encodeURIComponent(item.file))}
                 >
+                  <strong title={item.title}>{item.title}</strong>
                   <small className="draft-meta">
                     <span>
                       {item.kind === 'issue'
@@ -488,13 +495,8 @@ export function Drafts() {
                             ? 'Skill'
                             : '经验'}
                     </span>
-                    {item.modifiedAt && (
-                      <time dateTime={item.modifiedAt} title={when(item.modifiedAt)}>
-                        {draftTime.format(new Date(item.modifiedAt))}
-                      </time>
-                    )}
+                    {item.modifiedAt && <CompactTime value={item.modifiedAt} />}
                   </small>
-                  <strong title={item.title}>{item.title}</strong>
                   {term && !titleMatches(item) && (
                     <small>
                       {item.body.slice(
@@ -503,15 +505,13 @@ export function Drafts() {
                       )}
                     </small>
                   )}
-                  <small className="draft-id" title={item.id}>
-                    {item.id}
-                  </small>
+                  {term && item.id.toLowerCase().includes(term) && <small>{item.id}</small>}
                 </button>
               ))}
             </div>
           </section>
           {draft ? (
-            <Editor key={location.key + draft.file} draft={draft} />
+            <Editor key={location.key + draft.file} draft={draft} count={drafts.length} />
           ) : (
             <div className="draft-placeholder">
               <Icon name="search" />
@@ -524,7 +524,7 @@ export function Drafts() {
           <Empty
             icon="drafts"
             title="还没有待分享的内容"
-            hint="在刚完成任务的 Agent 会话中整理经验。草稿写好后点「刷新」，选中标题即可预览。也可以点「新建经验草稿」自己填写。"
+            hint="在 Agent 会话中整理经验后，点「刷新」预览草稿。也可以直接新建经验草稿。"
           />
         )
       )}

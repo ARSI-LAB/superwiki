@@ -76,6 +76,7 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
     .getByRole('button', { name: '团队自动化', exact: true })
     .click();
   const card = page.getByRole('region', { name: '改进代码审查规则' });
+  await card.getByRole('button', { expanded: false }).click();
   const settingsSaved = () => page.getByText('正在保存设置…', { exact: true }).waitFor({ state: 'hidden' });
   const config = () => page.evaluate((repo) => window.superwiki.status(repo), fixture.repo);
   assert.equal(await card.getByRole('textbox', { name: '目标代码仓库' }).count(), 0);
@@ -133,9 +134,22 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
   assert.deepEqual(cfg.config.tasks.submission.schedule, { mode: 'poll', intervalMinutes: 3 });
   assert.equal(cfg.config.reviewSkillViaFork, true);
   assert.equal(Object.hasOwn(JSON.parse(await readFile(settingsFile, 'utf8')), 'reviewEntries'), false);
+  await card.getByRole('radio', { name: '每天' }).check();
+  await settingsSaved();
   const toggle = card.getByRole('switch');
   await toggle.click();
   await card.getByRole('switch', { checked: true }).waitFor();
+  const { pid } = await config();
+  assert.ok(pid);
+  await card.getByRole('radio', { name: '按间隔' }).check();
+  await settingsSaved();
+  await t.waitFor(async () => {
+    const current = await config();
+    assert.equal(current.pid, pid);
+    assert.equal(current.activeMode, 'poll');
+    assert.equal(current.intervals.reviewSkill, 1440 * 60000);
+    assert.equal(current.history.reviewSkill.lastRun, undefined);
+  });
   const state = await call('status');
   assert.equal(state.target, 'example/code');
   assert.equal(state.enabled, true);
@@ -147,6 +161,7 @@ test('团队检视自动保存触发配置，并从个人 fork 识别主仓', { 
   await assert.rejects(call('publish', 'other'), /重新预览/);
   await toggle.click();
   await card.getByRole('switch', { checked: false }).waitFor();
+  await page.getByRole('button', { name: '开启团队自动化' }).waitFor();
   assert.equal((await call('status')).target, 'example/code');
   await fixture.git('remote', 'add', 'upstream', 'https://github.com/team/upstream.git');
   assert.equal((await call('enable')).target, 'example/code');
@@ -184,6 +199,7 @@ test('已有检视候选提交失败时，卡片只展示配置和项目主仓',
     .getByRole('button', { name: '团队自动化', exact: true })
     .click();
   const card = page.getByRole('region', { name: '改进代码审查规则' });
+  await card.getByRole('button', { expanded: false }).click();
   const repository = card.getByRole('link', { name: target, exact: true });
   await repository.waitFor();
   assert.equal(await repository.getAttribute('href'), 'https://github.com/' + target);
@@ -197,4 +213,6 @@ test('已有检视候选提交失败时，卡片只展示配置和项目主仓',
   await card.getByRole('switch', { checked: true }).waitFor();
   await page.getByRole('alert').filter({ hasText: '检视 Skill 提交失败，已保留候选' }).waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(), /Command failed: git push/);
+  await toggle.click();
+  await page.getByRole('button', { name: '开启团队自动化' }).waitFor();
 });

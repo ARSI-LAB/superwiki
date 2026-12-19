@@ -20,8 +20,9 @@ test('关闭自动提交的设置写入失败时取消等待中的立即执行�
   const snapshot = await page.evaluate(() => window.superwiki.configureAssistant(false, { autoShare: true }));
   await page.getByRole('button', { name: '个人自动化', exact: true }).click();
   const panel = page.getByRole('region', { name: '从 Agent 会话整理经验' });
+  await panel.getByRole('button', { expanded: false }).click();
   const autoShare = panel.getByLabel('整理后自动提交全部待分享内容');
-  const run = panel.getByRole('button', { name: '立即执行' });
+  const run = panel.getByRole('button', { name: /立即整理经验|整理并提交全部待分享内容/ });
   assert.equal(await autoShare.isChecked(), true);
   await app.evaluate(({ ipcMain }, state) => {
     const first = Promise.withResolvers();
@@ -85,28 +86,40 @@ for (const mode of ['关闭自动分享', '检查未通过', '检查通过']) {
     const button = (name) => page.getByRole('button', { name, exact: true });
     await button('个人自动化').click();
     const panel = page.getByRole('region', { name: '从 Agent 会话整理经验' });
+    await panel.getByRole('button', { expanded: false }).click();
     const autoShare = panel.getByLabel('整理后自动提交全部待分享内容');
     assert.equal(await autoShare.isChecked(), false);
     if (mode !== '关闭自动分享') {
-      await autoShare.check();
+      await autoShare.click();
+      await button('确认开启自动提交').click();
       await panel.getByLabel('分享前检查').waitFor();
       assert.equal(await panel.getByLabel('分享前检查').inputValue(), 'check');
       await page.getByText('正在保存设置…', { exact: true }).waitFor({ state: 'hidden' });
     }
-    assert.equal(await page.locator('h1 + .assistant-project').count(), 0);
-    await panel.getByRole('button', { name: '立即执行' }).click();
+    assert.match(await page.locator('.project-identity small').innerText(), /team-wiki/);
+    await panel
+      .getByRole('button', { name: mode === '关闭自动分享' ? '立即整理经验' : '整理并提交全部待分享内容' })
+      .click();
+    if (mode !== '关闭自动分享') await button('确认整理并提交').click();
     const result =
       mode === '关闭自动分享'
         ? /已整理 2 份经验草稿/
         : mode === '检查未通过'
           ? /1 份草稿留在本机，待核对/
           : /已提交 1 份供团队审阅/;
-    await panel.getByText(result).waitFor();
+    await button('查看整理结果').click();
+    const overview = page.getByRole('region', { name: '整理概览' });
+    await overview.getByText(result).waitFor();
+    assert.deepEqual(await overview.locator('dd').allTextContents(), [
+      mode === '关闭自动分享' ? '2' : '1',
+      mode === '检查通过' ? '1' : '0',
+      mode === '检查未通过' ? '1' : '0',
+    ]);
     assert.equal(await panel.getByRole('switch').isChecked(), false);
     assert.equal(model.requests.length, 1);
     assert.equal(model.managerRequests.length, 1);
     if (mode === '检查未通过') {
-      const pending = panel.getByRole('list', { name: '需要核对的草稿' });
+      const pending = overview.getByRole('list', { name: '需要核对的草稿' });
       await pending.getByText('未通过敏感信息检查，请先核对内容').waitFor();
       await pending.getByText('查看错误详情', { exact: true }).click();
       await pending.getByText(/文件 1 正文：包含非公开客户或业务数据/).waitFor();
@@ -248,7 +261,7 @@ test('逐页追加本项目会话并在后台整理较早的会话', async (t) =
     );
   }
   t.diagnostic('打开列表到选中会话（毫秒）' + durations.map((ms) => ms.toFixed(1)).join(', '));
-  await button('发给原agent整理').click();
+  await button('发给原 Agent 整理').click();
   assert.ok(await button('复制提示词').isVisible());
   assert.equal(await button('整理为草稿').count(), 0);
   await button('自动检测历史对话').click();
@@ -423,7 +436,7 @@ test('索引缺失时手选当前项目会话文件并确认整理', async (t) =
   const methods = modal.getByRole('group', { name: '整理方式' });
   const history = methods.getByRole('button', { name: '自动检测历史对话', exact: true });
   const fromFile = methods.getByRole('button', { name: '选择对话文件', exact: true });
-  const originalAgent = methods.getByRole('button', { name: '发给原agent整理', exact: true });
+  const originalAgent = methods.getByRole('button', { name: '发给原 Agent 整理', exact: true });
   assert.equal(await methods.getByRole('button').count(), 3);
   assert.equal(await history.getAttribute('aria-pressed'), 'true');
   await history.click();

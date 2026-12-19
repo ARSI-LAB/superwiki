@@ -64,6 +64,8 @@ async function snapshot(p: MemberPaths) {
       lastReview: review.lastRun,
       nextReview: workers.review ? review.nextRun : undefined,
       result: review.reviewResult?.summary,
+      reviewCounts: review.reviewResult?.counts,
+      reviewStartedAt: review.reviewResult?.startedAt,
       pendingDrafts: review.reviewResult?.pendingDrafts,
       lastScan: scan.lastScan,
       nextScan:

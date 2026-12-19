@@ -118,14 +118,19 @@ const call=${callAgentTool};
     };
   });
   const question = page.getByRole('textbox', { name: '给 Agent 的消息' });
+  await page.getByRole('button', { name: '问 Agent 助手', exact: true }).click();
   await question.fill('项目约定是什么？');
   await question.press('Enter');
   const chatHeading = page.getByRole('heading', { name: 'Agent 助手', level: 1 });
   await chatHeading.waitFor();
-  if (process.platform === 'darwin') assert.equal((await chatHeading.boundingBox()).y, 30);
+  if (process.platform === 'darwin') {
+    const dragArea = await page.locator('.mac-titlebar').boundingBox();
+    assert.ok((await chatHeading.boundingBox()).y >= dragArea.y + dragArea.height);
+  }
   const answer = page.locator('.chat-turn');
   const link = answer.getByRole('link').first();
   await link.waitFor();
+  assert.equal(await answer.last().getAttribute('data-arrival'), 'reply');
   assert.equal(await question.evaluate((node) => document.activeElement === node), true);
   assert.equal(
     await page.locator('.chat-scroll').evaluate((node) => node.scrollHeight > node.clientHeight),
@@ -147,7 +152,7 @@ const call=${callAgentTool};
   await t.test('项目 Skill 卡片只有一个标题，触发次数持续更新', async () => {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
     await page.waitForFunction(() => innerWidth === 1150);
-    await button('项目设置').click();
+    await button('设置').click();
     const skill = page.getByRole('region', { name: '项目 Skill' });
     const usage = skill.locator('.project-skill-usage');
     await skill.getByText('已安装', { exact: true }).waitFor();
@@ -181,7 +186,10 @@ const call=${callAgentTool};
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 520));
     await page.waitForFunction(() => innerWidth === 760);
     await page.emulateMedia({ colorScheme: null });
+    await page.getByRole('tab', { name: '本机', exact: true }).click();
     await page.getByLabel('外观', { exact: true }).selectOption('dark');
+    await page.getByRole('tab', { name: '当前项目', exact: true }).click();
+
     await page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
     assert.equal(
       await usage.getByRole('status').evaluate((node) => {
@@ -191,7 +199,10 @@ const call=${callAgentTool};
       true,
     );
     assert.equal(await skill.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+    await page.getByRole('tab', { name: '本机', exact: true }).click();
     await page.getByLabel('外观', { exact: true }).selectOption('system');
+    await page.getByRole('tab', { name: '当前项目', exact: true }).click();
+
     await page.waitForFunction(() => !document.querySelector('#desktop-appearance').disabled);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
     await button('Agent 助手').click();
@@ -208,14 +219,17 @@ const call=${callAgentTool};
   await dialog.getByRole('button', { name: '返回对话' }).click();
   assert.equal(await answer.count(), 3);
   const scenarios = page.getByRole('group', { name: '常用场景' });
-  const shortcuts = ['查知识库', '处理pr', '把经验提交到知识库', '修改知识库格式', '向团队提问'];
+  const shortcuts = ['查知识库', '处理 PR', '整理经验', '向团队提问', '修改知识库格式'];
   assert.deepEqual(await scenarios.getByRole('button').allTextContents(), shortcuts);
-  await scenarios.getByRole('button', { name: '处理pr' }).click();
-  await page.keyboard.insertText('#42');
-  assert.match(await question.inputValue(), /PR 链接或编号：#42$/);
-  assert.equal(await answer.count(), 3);
   await scenarios.getByRole('button', { name: '查知识库' }).click();
   assert.equal(await question.inputValue(), '帮我查查知识库，提交代码前要做哪些检查？');
+  await scenarios.getByRole('button', { name: '处理 PR' }).click();
+  await page.keyboard.insertText('#42');
+  const edited = await question.inputValue();
+  assert.match(edited, /PR 链接或编号：#42$/);
+  assert.equal(await answer.count(), 3);
+  await scenarios.getByRole('button', { name: '查知识库' }).click();
+  assert.equal(await question.inputValue(), '帮我查查知识库：' + edited);
   const unfinished = '我还想补充一个细节，';
   await question.fill(unfinished);
   const log = page.getByRole('log', { name: '当前对话' });
@@ -231,17 +245,21 @@ const call=${callAgentTool};
   await chatHeading.waitFor();
   assert.equal(await question.inputValue(), unfinished);
   assert.equal(await answer.count(), 3);
+  assert.equal(await page.locator('.chat-turn[data-arrival]').count(), 0);
   assert.equal(await log.evaluate((node) => node.scrollTop), scrollTop);
 
   await button('首页').click();
   await homeHeading.waitFor();
+  await page.getByRole('button', { name: '问 Agent 助手', exact: true }).click();
   await question.fill('接着刚才的讨论');
   await question.press('Enter');
   await chatHeading.waitFor();
   await answer.last().getByText('正在处理…').waitFor();
+  assert.equal(await answer.last().getAttribute('data-arrival'), 'question');
   assert.equal(await button('新对话').isDisabled(), true);
   await button('首页').click();
   await homeHeading.waitFor();
+  await page.getByRole('button', { name: '问 Agent 助手', exact: true }).click();
   await question.fill('准备追问');
   assert.equal(await button('发送消息').isDisabled(), true);
   await writeFile(fixture.env.QA_RELEASE, '1');
@@ -251,7 +269,7 @@ const call=${callAgentTool};
   assert.equal(await answer.count(), 4);
   assert.equal(await question.inputValue(), '准备追问');
   await button('新对话').click();
-  await page.getByText('今天想做什么？').waitFor();
+  await page.getByText('这次想解决什么问题？').waitFor();
   assert.equal(await question.inputValue(), '准备追问');
   assert.equal(await question.evaluate((node) => document.activeElement === node), true);
   assert.equal(await answer.count(), 0);
@@ -261,9 +279,21 @@ const call=${callAgentTool};
     await page.locator('.sidebar-navigation').evaluate((el) => el.scrollWidth === el.clientWidth),
     '窄屏选中 Agent 助手时，侧栏不应出现横向滚动条',
   );
-  assert.deepEqual(await scenarios.getByRole('button').allTextContents(), shortcuts);
+  const more = scenarios.getByRole('button', { name: '更多' });
+  await more.waitFor();
+  assert.deepEqual(await scenarios.getByRole('button').allTextContents(), [
+    '查知识库',
+    '整理经验',
+    '向团队提问',
+    '更多',
+  ]);
+  await more.click();
+  await scenarios.getByRole('button', { name: '修改知识库格式' }).click();
+  assert.equal(await question.inputValue(), '我想修改知识库的写作规则：准备追问');
+  assert.ok(await question.evaluate((node) => node === document.activeElement));
+  assert.equal(await answer.count(), 0);
   await scenarios.getByRole('button', { name: '查知识库' }).click();
-  assert.equal(await question.inputValue(), '帮我查查知识库，提交代码前要做哪些检查？');
+  assert.equal(await question.inputValue(), '帮我查查知识库：准备追问');
   assert.equal(await question.evaluate((node) => document.activeElement === node), true);
   await question.press('Shift+Enter');
   assert.ok((await question.inputValue()).includes('\n'));
@@ -358,7 +388,7 @@ const call=${callAgentTool};
   });
 
   await t.test('口述经验后，Agent 在对话内整理并提交分享 PR', async () => {
-    await scenarios.getByRole('button', { name: '把经验提交到知识库' }).click();
+    await scenarios.getByRole('button', { name: '整理经验' }).click();
     assert.match(await question.inputValue(), /我想分享一个试过管用的做法/);
     await question.press('Enter');
     await page.getByText('你实际做了什么，观察到什么结果？').waitFor();
@@ -471,7 +501,7 @@ const call=${callAgentTool};
   await page.reload();
   await homeHeading.waitFor();
   await button('Agent 助手').click();
-  await page.getByText('今天想做什么？').waitFor();
+  await page.getByText('这次想解决什么问题？').waitFor();
   assert.equal(await answer.count(), 0);
   await t.test('离线问答在原回复中提示本地副本，恢复同步后新回答不沿用提示', async () => {
     const offline = fixture.gitdir + '.offline';

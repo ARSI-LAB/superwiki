@@ -7,8 +7,9 @@ import { DesktopUpdater } from './DesktopUpdater';
 import { EnvironmentDiagnostics } from './EnvironmentDiagnostics';
 import { Icon } from './Icon';
 import type { settingsLoader } from './loaders';
-import { api, base, errorText, when } from './model';
-import { Button, CopyPrompt, Heading, Modal, Status, SyncKnowledgeButton, useTabs } from './ui';
+import { api, base, errorText } from './model';
+import { Button, CopyPrompt, Heading, Modal, Status, CompactTime, SyncKnowledgeButton, useTabs } from './ui';
+import { useSelectionMarker } from './useSelectionMarker';
 import { useWorkbench } from './workbench';
 
 const onboardingModes = ['桌面客户端 + CLI', '仅 CLI'] as const;
@@ -48,6 +49,8 @@ function OnboardingSnippet({ cliPrompt }: { cliPrompt: string }) {
 }
 
 export function Settings() {
+  const marker = useSelectionMarker('horizontal');
+  const { active, tabProps } = useTabs(2, marker);
   const { home, run, busy } = useWorkbench();
   const navigate = useNavigate();
   const { info, prompt, appearance: initialAppearance } = useLoaderData<typeof settingsLoader>();
@@ -86,147 +89,168 @@ export function Settings() {
   }
   return (
     <div className="project-settings">
-      <Heading title="项目设置" desc="查看这个项目连接的知识库、本地代码目录和 GitHub 账号。" />
-      <section className="settings-members settings-action-row">
-        <div>
-          <h2>
-            <label htmlFor="desktop-appearance">外观</label>
-          </h2>
-          <p>适用于这台设备上的所有 SuperWiki 项目。</p>
+      <Heading title="设置">
+        <div className="filters" role="tablist" aria-label="设置范围">
+          {['当前项目', '本机'].map((label, index) => (
+            <button
+              type="button"
+              key={label}
+              {...tabProps(index)}
+              id={'settings-tab-' + index}
+              aria-controls={'settings-panel-' + index}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        <select
-          id="desktop-appearance"
-          value={appearance}
-          disabled={busy}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (value === 'system' || value === 'light' || value === 'dark')
-              run(async () => {
-                await api.setAppearance(value);
-                setAppearance(value);
-              }, false);
-          }}
-        >
-          <option value="system">跟随系统</option>
-          <option value="light">浅色</option>
-          <option value="dark">深色</option>
-        </select>
-      </section>
-      <section className="settings-connection" aria-label="项目连接">
-        <header className="settings-repository">
-          <Icon name="folder" />
-          <h2>{base(project.dir)}</h2>
-          <Button icon="connection" disabled={busy} action={configureConnection}>
-            配置项目连接
+      </Heading>
+      <div role="tabpanel" id="settings-panel-0" aria-labelledby="settings-tab-0" hidden={active !== 0}>
+        <section className="settings-connection" aria-label="项目连接">
+          <header className="settings-repository">
+            <span className="record-icon">
+              <Icon name="folder" />
+            </span>
+            <h2>{base(project.dir)}</h2>
+            <Button icon="connection" disabled={busy} action={configureConnection}>
+              配置项目连接
+            </Button>
+          </header>
+          <dl className="settings-facts">
+            <div>
+              <dt>团队知识库</dt>
+              <dd>
+                <a
+                  href={url}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    run(() => api.open(url));
+                  }}
+                >
+                  {team} <Icon name="external" />
+                </a>
+              </dd>
+            </div>
+            <div>
+              <dt>本地项目仓库</dt>
+              <dd>
+                <code>{project.dir}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>知识库中的项目</dt>
+              <dd>{home.team?.title ?? project.projectId}</dd>
+            </div>
+            <div>
+              <dt>GitHub 登录账号</dt>
+              <dd>
+                <span data-login aria-live="polite">
+                  {login}
+                  {project.memberLogin &&
+                    login.startsWith('@') &&
+                    login.toLowerCase() !== '@' + project.memberLogin &&
+                    '（本地绑定 @' + project.memberLogin + '，可通过「配置项目连接」重新接入）'}
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>知识同步</dt>
+              <dd>
+                <div className="settings-snapshot">
+                  {snapshot ? (
+                    <>
+                      <Status tone={snapshot.stale ? 'warning' : 'success'}>
+                        {snapshot.stale ? '离线快照' : '已同步'}
+                      </Status>
+                      <span>
+                        最近同步 <CompactTime value={snapshot.syncedAt} />
+                      </span>
+                      <span>
+                        版本 <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
+                      </span>
+                    </>
+                  ) : info.status === 'rejected' ? (
+                    <span className="error" role="alert">
+                      {errorText(info.reason)}
+                    </span>
+                  ) : (
+                    '尚未同步'
+                  )}
+                </div>
+                <SyncKnowledgeButton afterSync={() => navigate('/settings')} />
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="settings-members project-skill-card" aria-labelledby="project-skill-heading">
+          <ProjectSkill key={JSON.stringify([project.dir, project.repo, project.projectId])} />
+        </section>
+        <section className="settings-members" aria-labelledby="onboarding-heading">
+          <header className="settings-action-row">
+            <div>
+              <h2 id="onboarding-heading">成员接入</h2>
+              <p>将提示词发给同事，在项目的 Agent 会话中粘贴即可接入。</p>
+            </div>
+          </header>
+          {prompt.status === 'fulfilled' ? (
+            <OnboardingSnippet cliPrompt={prompt.value} />
+          ) : (
+            <p className="error" role="alert">
+              {errorText(prompt.reason)}
+            </p>
+          )}
+        </section>
+
+        <section className="settings-removal settings-action-row" aria-labelledby="remove-project-heading">
+          <div>
+            <h2 id="remove-project-heading">移除本地项目</h2>
+            <p id="remove-project-hint">保留本地绑定和草稿。可在「连接项目」中重新添加。</p>
+          </div>
+          <Button
+            kind="secondary settings-remove"
+            describedBy="remove-project-hint"
+            disabled={busy}
+            action={() => setConfirmRemoval(true)}
+          >
+            从工作台移除
           </Button>
-        </header>
-        <dl className="settings-facts">
-          <div>
-            <dt>团队知识库</dt>
-            <dd>
-              <a
-                href={url}
-                onClick={(event) => {
-                  event.preventDefault();
-                  run(() => api.open(url));
-                }}
-              >
-                {team} <Icon name="external" />
-              </a>
-            </dd>
-          </div>
-          <div>
-            <dt>本地项目仓库</dt>
-            <dd>
-              <code>{project.dir}</code>
-            </dd>
-          </div>
-          <div>
-            <dt>知识库中的项目</dt>
-            <dd>{home.team?.title ?? project.projectId}</dd>
-          </div>
-          <div>
-            <dt>GitHub 登录账号</dt>
-            <dd>
-              <span data-login aria-live="polite">
-                {login}
-                {project.memberLogin &&
-                  login.startsWith('@') &&
-                  login.toLowerCase() !== '@' + project.memberLogin &&
-                  '（本地绑定 @' + project.memberLogin + '，可通过「配置项目连接」重新接入）'}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt>知识同步</dt>
-            <dd>
-              <div className="settings-snapshot">
-                {snapshot ? (
-                  <>
-                    <Status tone={snapshot.stale ? 'warning' : 'success'}>
-                      {snapshot.stale ? '离线快照' : '已同步'}
-                    </Status>
-                    <span>
-                      最近同步 <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>
-                    </span>
-                    <span>
-                      版本 <code title={snapshot.commit}>{snapshot.commit.slice(0, 12)}</code>
-                    </span>
-                  </>
-                ) : info.status === 'rejected' ? (
-                  <span className="error" role="alert">
-                    {errorText(info.reason)}
-                  </span>
-                ) : (
-                  '尚未同步'
-                )}
-              </div>
-              <SyncKnowledgeButton afterSync={() => navigate('/settings')} />
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="settings-members project-skill-card" aria-labelledby="project-skill-heading">
-        <ProjectSkill key={JSON.stringify([project.dir, project.repo, project.projectId])} />
-      </section>
-      <CollectorModelSettings />
-      <div className="local-settings">
-        <EnvironmentDiagnostics />
-        <DesktopUpdater />
+        </section>
       </div>
-      <section className="settings-members" aria-labelledby="onboarding-heading">
-        <header className="settings-action-row">
+      <div role="tabpanel" id="settings-panel-1" aria-labelledby="settings-tab-1" hidden={active !== 1}>
+        <section className="settings-members settings-action-row">
           <div>
-            <h2 id="onboarding-heading">成员接入</h2>
-            <p>成员可将提示词粘贴到本地代码项目的 Agent 会话，加入团队知识库。</p>
+            <h2>
+              <label htmlFor="desktop-appearance">外观</label>
+            </h2>
+            <p>适用于这台设备上的所有 SuperWiki 项目。</p>
           </div>
-        </header>
-        {prompt.status === 'fulfilled' ? (
-          <OnboardingSnippet cliPrompt={prompt.value} />
-        ) : (
-          <p className="error" role="alert">
-            {errorText(prompt.reason)}
-          </p>
-        )}
-      </section>
-
-      <section className="settings-removal settings-action-row" aria-labelledby="remove-project-heading">
-        <div>
-          <h2 id="remove-project-heading">移除本地项目</h2>
-          <p id="remove-project-hint">
-            项目会从工作台列表移除。之后可在「连接项目」中选择同一个本地仓库，重新添加。
-          </p>
+          <div className="appearance-control">
+            <span className="appearance-preview" aria-hidden="true" />
+            <select
+              id="desktop-appearance"
+              value={appearance}
+              disabled={busy}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (value === 'system' || value === 'light' || value === 'dark')
+                  run(async () => {
+                    await api.setAppearance(value);
+                    setAppearance(value);
+                  }, false);
+              }}
+            >
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
+        </section>
+        <CollectorModelSettings />
+        <div className="local-settings">
+          <EnvironmentDiagnostics />
+          <DesktopUpdater />
         </div>
-        <Button
-          kind="secondary settings-remove"
-          describedBy="remove-project-hint"
-          disabled={busy}
-          action={() => setConfirmRemoval(true)}
-        >
-          从工作台移除
-        </Button>
-      </section>
+      </div>
       {confirmRemoval && (
         <Modal
           title="从工作台移除此项目？"

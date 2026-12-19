@@ -113,6 +113,8 @@ function register() {
       },
       sync: () => core.sync(current()),
       snapshotImage: (commit, path) => core.snapshotImage(current(), commit, path),
+      submissionDiff: (number, head) => core.submissionDiff(current(), number, head),
+      wikiRemoteCommit: () => core.wikiRemoteCommit(current()),
       knowledge: (query) => core.listKnowledge(current(), query),
       wikiEditor: () => core.wikiEditor(current()),
       wikiFile: (revision, path) => core.wikiFile(current(), revision, path),

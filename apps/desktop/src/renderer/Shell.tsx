@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Navigate,
   Outlet,
+  parsePath,
   useLoaderData,
   useLocation,
   useNavigate,
@@ -10,26 +11,34 @@ import {
 } from 'react-router-dom';
 import type { DesktopUpdateStatus, SessionDraftSource, ShareStatus, Workspace } from '../shared';
 import { DesktopUpdater } from './DesktopUpdater';
-import type { SummaryTask } from './workbench';
+import type { ActivityItem } from './activity-list';
+import type { DraftSummary, SummaryTask } from './workbench';
 import type { draftsLoader } from './loaders';
 import { api, errorText, labels, pendingDrafts, type ProjectView } from './model';
 import { WorkbenchContext } from './workbench';
 import { useChatSession } from './useChatSession';
 import { Icon } from './Icon';
-import { Button } from './ui';
+import { Button, useCompactWindow } from './ui';
 import { keepCurrentVisible, useSelectionMarker } from './useSelectionMarker';
+import { SkillUpdatePrompt } from './ProjectSkill';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { ShareIndicator } from './ShareIndicator';
 import { useAutomationStatus, runningLabel, unavailableLabel } from './useAutomationStatus';
 
-function useDraftCount(
+function draftSummaries({ drafts, warnings }: Awaited<ReturnType<typeof api.draftListing>>) {
+  return { files: drafts.map(({ file, id, title }) => ({ file, id, title })), warning: warnings.length > 0 };
+}
+
+function usePendingDrafts(
   dir: string | undefined,
   shares: ShareStatus[],
   lastReview: string | undefined,
   generating: boolean,
 ) {
   const listing = useRouteLoaderData<typeof draftsLoader>('drafts');
-  const [files, setFiles] = useState<{ file: string }[]>([]);
+  const [{ files, warning }, setDrafts] = useState<{ files?: DraftSummary[]; warning: boolean }>({
+    warning: false,
+  });
   const pending = useRef<ReturnType<typeof api.draftListing> | null>(null);
   const submitted = shares.filter((share) => share.result).length;
   useEffect(() => {
@@ -38,13 +47,15 @@ function useDraftCount(
       const request = api.draftListing();
       pending.current = request;
       void request
-        .then(({ drafts }) => {
+        .then((listing) => {
           if (pending.current !== request) return;
           pending.current = null;
-          setFiles(drafts.map(({ file }) => ({ file })));
+          setDrafts(draftSummaries(listing));
         })
         .catch(() => {
-          // Keep the previous count if the draft directory is temporarily unavailable.
+          if (pending.current !== request) return;
+          pending.current = null;
+          setDrafts((previous) => ({ ...previous, warning: true }));
         });
     }
     refresh();
@@ -58,9 +69,9 @@ function useDraftCount(
     if (!listing) return;
     // A new page snapshot supersedes any background read started before an edit.
     pending.current = null;
-    setFiles(listing.drafts.map(({ file }) => ({ file })));
+    setDrafts(draftSummaries(listing));
   }, [listing]);
-  return pendingDrafts(files, shares).length;
+  return { drafts: files && pendingDrafts(files, shares), draftWarning: warning };
 }
 
 export function Shell() {
@@ -74,6 +85,8 @@ export function Shell() {
   );
 }
 
+const sidebarKey = 'superwiki.sidebarCollapsed';
+
 function WorkbenchShell({ home }: { home: Workspace }) {
   const chat = useChatSession(
     JSON.stringify([
@@ -86,17 +99,37 @@ function WorkbenchShell({ home }: { home: Workspace }) {
   );
   const automation = useAutomationStatus(home);
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, key: locationKey } = useLocation();
   const previousPath = useRef(pathname);
   const pane = useRef<HTMLElement>(null);
+  const compactRail = useCompactWindow();
+  const [preferredCollapsed, setPreferredCollapsed] = useState(
+    () => localStorage.getItem(sidebarKey) === 'true',
+  );
+  const [expandedWhileZoomed, setExpandedWhileZoomed] = useState(false);
+  const collapsed = compactRail ? !expandedWhileZoomed : preferredCollapsed;
+  const [navHint, setNavHint] = useState<{ text: string; top: number; left: number }>();
+  function showNavHint(button: HTMLButtonElement) {
+    const text = button.dataset.hint;
+    if (!text) return;
+    const rect = button.getBoundingClientRect();
+    setNavHint({
+      text,
+      top: Math.min(window.innerHeight - 44, Math.max(44, rect.y + rect.height / 2)),
+      left: rect.right + 18,
+    });
+  }
+  const sidebarAction = collapsed ? '展开侧栏' : '收起侧栏';
   const selectedNav = useSelectionMarker('vertical');
   const navigation = useNavigation();
   const [working, setWorking] = useState(false);
+  const [leaving, setLeaving] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const locked = useRef(false);
   const reader = useRef({
-    article: '',
-    collapsed: new Set<string>(),
+    selection: { article: '', query: '', browsingResults: false },
+    position: { key: '', top: 0 },
+    folders: new Map<string, boolean>(),
     visible: true,
     width: Math.max(170, Math.min(245, window.innerWidth * 0.18)),
   });
@@ -140,7 +173,7 @@ function WorkbenchShell({ home }: { home: Workspace }) {
     }
   }
   const [shares, setShares] = useState<ShareStatus[]>([]);
-  const draftCount = useDraftCount(
+  const pendingDraftList = usePendingDrafts(
     home.project?.dir,
     shares,
     automation.lastReview,
@@ -179,16 +212,32 @@ function WorkbenchShell({ home }: { home: Workspace }) {
       }),
     [],
   );
-  const [tasks, setTasks] = useState({ count: 0, team: 0, stale: false });
+  const [tasks, setTasks] = useState<{ items?: ActivityItem[]; team: number; stale: boolean }>({
+    team: 0,
+    stale: false,
+  });
   useEffect(() => {
     if (!home.project?.dir) return;
-    const unsubscribe = api.onPersonalActivity(({ items, teamTasks, stale }) => {
-      setTasks({ team: teamTasks?.length ?? 0, count: items.filter((item) => item.myAction).length, stale });
+    let current = true;
+    const unsubscribe = api.onPersonalActivity(({ items, teamTasks, stale, error }) => {
+      setTasks({
+        team: teamTasks?.length ?? 0,
+        items: items.filter((item) => item.myAction),
+        stale: stale || !!error,
+      });
     });
-    void api.refreshActivity('personal').catch(() => {});
-    return unsubscribe;
+    void api.refreshActivity('personal').catch(() => {
+      if (current) setTasks((previous) => ({ ...previous, stale: true }));
+    });
+    return () => {
+      current = false;
+      unsubscribe();
+    };
   }, [home.project?.dir]);
-  const busy = closing || working || navigation.state !== 'idle';
+  // A filter change keeps the current page and its keyboard focus.
+  const changingPage = navigation.state === 'loading' && navigation.location.pathname !== pathname;
+  const busy = closing || working || (navigation.state !== 'idle' && !changingPage);
+  const navigating = leaving === locationKey || changingPage;
 
   useEffect(
     () =>
@@ -219,10 +268,11 @@ function WorkbenchShell({ home }: { home: Workspace }) {
     previousPath.current = pathname;
   }, [pathname]);
 
-  async function run(task: () => Promise<unknown>, saveFirst = true) {
+  async function run(task: () => Promise<unknown>, saveFirst = true, leavePage = false) {
     if (locked.current) return;
     locked.current = true;
-    setWorking(true);
+    if (leavePage) setLeaving(locationKey);
+    else setWorking(true);
     setError('');
     setNotice('');
     try {
@@ -232,16 +282,19 @@ function WorkbenchShell({ home }: { home: Workspace }) {
       setError(errorText(err));
     } finally {
       locked.current = false;
+      setLeaving(null);
       setWorking(false);
     }
   }
   const go = (path: string) => {
-    void run(() => Promise.resolve(navigate(path)));
+    const target = parsePath(path).pathname ?? pathname;
+    void run(() => Promise.resolve(navigate(path)), true, target !== pathname);
   };
   const entry = (view: ProjectView, icon: string, count = 0) => {
     const selected = pathname === '/' + view || (pathname === '/editor' && view === 'knowledge');
     const status = view === 'assistant' || view === 'curator' ? automation[view] : undefined;
-    let description = status;
+    const warning = view === 'curator' && automation.curatorWarning;
+    let description = warning ? status + ' · ' + warning : status;
     if (view === 'drafts' && count) description = `有 ${count} 项待分享`;
     if (view === 'tasks' || view === 'teamTasks') {
       const action = view === 'tasks' ? '需要你处理' : '待认领';
@@ -255,24 +308,44 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         ref={selected ? selectedNav : undefined}
         data-act="nav"
         data-value={view}
-        title={status ? `${labels[view]}（${status}）` : labels[view]}
+        data-hint={
+          collapsed
+            ? [labels[view], description, home.team?.projectId].filter(Boolean).join(' · ')
+            : undefined
+        }
+        onMouseEnter={(e) => showNavHint(e.currentTarget)}
+        onFocus={(e) => {
+          if (e.currentTarget.matches(':focus-visible')) showNavHint(e.currentTarget);
+        }}
+        onBlur={() => setNavHint(undefined)}
+        onMouseLeave={() => setNavHint(undefined)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setNavHint(undefined);
+        }}
+        title={description ? `${labels[view]}（${description}）` : labels[view]}
         aria-label={labels[view]}
-        onClick={() => go('/' + view)}
+        onClick={() => {
+          setNavHint(undefined);
+          go('/' + view);
+        }}
         aria-current={selected ? 'page' : undefined}
         aria-description={description}
       >
         <Icon name={icon} />
-        <span>{labels[view]}</span>
+        <span className="nav-text">{labels[view]}</span>
         {status && (
           <span
             className="nav-status"
             data-running={status === runningLabel}
             data-unavailable={status === unavailableLabel || undefined}
+            data-warning={!!warning || undefined}
             aria-hidden="true"
-          />
+          >
+            {(warning || status === unavailableLabel) && <Icon name="warning" />}
+          </span>
         )}
         {count > 0 && (
-          <span className="nav-count" aria-hidden="true">
+          <span className="nav-count" data-single={count < 10 || undefined} aria-hidden="true">
             {count > 99 ? '99+' : count}
           </span>
         )}
@@ -293,6 +366,7 @@ function WorkbenchShell({ home }: { home: Workspace }) {
     <WorkbenchContext.Provider
       value={{
         chat,
+        pending: { ...pendingDraftList, tasks: tasks.items, stale: tasks.stale },
         automation: automation.feeds,
         summary,
         summarize,
@@ -312,15 +386,40 @@ function WorkbenchShell({ home }: { home: Workspace }) {
       {projectPage && !home.project ? (
         <Navigate to="/welcome" replace />
       ) : projectPage ? (
-        <div className="shell">
+        <div className="shell" data-collapsed={collapsed}>
           <header
             className={'chrome workbench-bar' + (navigator.platform.startsWith('Mac') ? ' mac-titlebar' : '')}
           >
             {windows && brand}
           </header>
+          {collapsed && navHint && (
+            <span aria-hidden="true" className="nav-hint" style={{ top: navHint.top, left: navHint.left }}>
+              {navHint.text}
+            </span>
+          )}
+          <SkillUpdatePrompt />
           <aside>
-            {!windows && brand}
-            <div className="sidebar-navigation" ref={keepCurrentVisible}>
+            <div className="rail-cap">
+              <button
+                className="rail-toggle"
+                type="button"
+                aria-label={sidebarAction}
+                title={sidebarAction}
+                aria-expanded={!collapsed}
+                aria-controls="sidebar-navigation"
+                onClick={() => {
+                  if (compactRail) setExpandedWhileZoomed(collapsed);
+                  else {
+                    localStorage.setItem(sidebarKey, String(!collapsed));
+                    setPreferredCollapsed(!collapsed);
+                  }
+                }}
+              >
+                <Icon name="panel" />
+              </button>
+            </div>
+            <ProjectSwitcher navigating={navigating} />
+            <div id="sidebar-navigation" className="sidebar-navigation" ref={keepCurrentVisible}>
               <nav className="nav-group" aria-label="项目导航">
                 {entry('home', 'home')}
               </nav>
@@ -328,8 +427,8 @@ function WorkbenchShell({ home }: { home: Workspace }) {
                 <div className="nav-label" aria-hidden="true">
                   我的工作
                 </div>
-                {entry('tasks', 'tasks', tasks.count)}
-                {entry('drafts', 'drafts', draftCount)}
+                {entry('tasks', 'tasks', tasks.items?.length)}
+                {entry('drafts', 'drafts', pendingDraftList.drafts?.length)}
                 {entry('submissions', 'submissions')}
                 {entry('assistant', 'activity')}
               </nav>
@@ -354,13 +453,15 @@ function WorkbenchShell({ home }: { home: Workspace }) {
             <nav className="settings-nav" aria-label="设置">
               {entry('settings', 'admin')}
             </nav>
-            <ProjectSwitcher />
           </aside>
-          <main className="pane min-w-0 min-h-0 overflow-auto flex flex-col" ref={pane}>
-            <div className="page">
-              <Outlet />
-            </div>
-          </main>
+          <div className="surface">
+            <main className="pane min-w-0 min-h-0 overflow-auto flex flex-col" ref={pane}>
+              {/* Freeze only the outgoing page while saving. The new page must accept focus immediately. */}
+              <div className="page" inert={navigating}>
+                <Outlet />
+              </div>
+            </main>
+          </div>
         </div>
       ) : (
         <Outlet />
@@ -370,7 +471,7 @@ function WorkbenchShell({ home }: { home: Workspace }) {
         <div id="notice" role="status" aria-live="polite" hidden={!error && !notice} data-error={!!error}>
           {error || notice}
         </div>
-        <div id="loading" role="status" aria-live="polite" hidden={!busy}>
+        <div id="loading" role="status" aria-live="polite" hidden={!busy && !navigating}>
           正在处理…
         </div>
         {summary && (

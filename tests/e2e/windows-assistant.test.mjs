@@ -42,14 +42,17 @@ test(
     await button('个人自动化').click();
     try {
       await page.getByRole('switch', { name: '自动整理经验' }).click();
-      await button('关闭个人自动化').waitFor({ timeout: 20000 });
+      await button('个人自动化更多操作').waitFor({ timeout: 20000 });
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
       const review = page.getByRole('region', { name: '从 Agent 会话整理经验' });
-      const error = review.locator('details.assistant-task-error');
+      const error = page.locator('details.automation-error');
       await error.locator('summary').click({ timeout: 15000 });
       assert.match(await error.innerText(), /503/);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
-      await review.getByText(/已整理 1 份经验草稿/).waitFor();
+      await button('查看整理结果').click();
+      const overview = page.getByRole('region', { name: '整理概览' });
+      await overview.getByText(/已整理 1 份经验草稿/).waitFor();
+      await review.getByRole('button', { expanded: false }).click();
       assert.equal(model.requests.length, 2);
       await button('查看待分享草稿').click();
       await button('预览分享').click();
@@ -59,14 +62,18 @@ test(
       );
       await button('继续编辑').click();
       await button('个人自动化').click();
-      await page.getByLabel('整理后自动提交全部待分享内容').check();
+      await review.getByRole('button', { expanded: false }).click();
+      await page.getByLabel('整理后自动提交全部待分享内容').click();
+      await button('确认开启自动提交').click();
       await page.waitForFunction(async () => (await window.superwiki.assistant()).config.autoShare);
       await page.evaluate(() => window.superwiki.requestAssistant('review'));
-      const held = review.getByRole('list', { name: '需要核对的草稿' }).getByRole('listitem');
+      await button('查看整理结果').click();
+      const held = overview.getByRole('list', { name: '需要核对的草稿' }).getByRole('listitem');
       await held.getByText('自动提交失败，请打开草稿重试', { exact: true }).waitFor();
       assert.equal(await held.count(), 1);
       await held.getByText('查看错误详情', { exact: true }).click();
       await held.getByText(/退出状态 2/).waitFor();
+      await button('运行记录').click();
       const history = page.getByRole('region', { name: '任务运行历史' });
       await history.getByText('部分失败', { exact: true }).waitFor();
 
@@ -80,6 +87,7 @@ test(
       }
       const pid = Number(await readFile(state + '.pid', 'utf8'));
       assert.ok(Number.isInteger(pid) && pid > 0);
+      await button('个人自动化更多操作').click();
       await button('关闭个人自动化').click();
       await button('开启个人自动化').waitFor({ timeout: 20000 });
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });

@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { repositoryFileUrl } from './wiki-links.js';
 import { hasLabel, openRepositoryIssues } from './github-items.js';
 import { issueTimeline, assignmentReplies, humanStep } from './issue-replies.js';
-import { checkMemberLogin, currentLogin, github, repoSlug } from './adapters.js';
+import { checkMemberLogin, currentLogin, git, repoURL, github, repoSlug } from './adapters.js';
 import { binding, local, locked, readJson, sameRepository, sameWikiProject, writeJson } from './local.js';
 import { memberDirectory, validWikiSegment } from './wiki-format.js';
 import { parseCuratorReceipt, type CuratorReceipt } from './curator-receipt.js';
@@ -20,6 +20,9 @@ export interface ActivityItem {
   next: string;
   updatedAt?: string;
   entryUrl?: string;
+  head?: string;
+  approved?: boolean;
+  reviews?: { login: string; state: string; body: string; outdated: boolean }[];
   assignees?: string[];
   recentReply?: string;
   draftId?: string;
@@ -76,7 +79,7 @@ interface Issue extends Fields {
 }
 
 const prFields =
-  'number,url,title,state,updatedAt,labels,comments,author,isCrossRepository,mergeCommit,files,reviewDecision,isDraft,assignees';
+  'number,url,title,state,updatedAt,labels,comments,author,isCrossRepository,mergeCommit,files,reviewDecision,isDraft,assignees,headRefOid,reviews';
 const issueFields = 'number,url,title,state,updatedAt,labels,comments,author,assignees,body';
 const listLimit = 100;
 // gh paginates filtered open queues to exhaustion. History views have a separate display limit.
@@ -120,6 +123,42 @@ function cleanReply(comment?: Comment) {
   if (comment) return (commentReceipt(comment)?.summary ?? comment.body.trim()).slice(0, 2000);
 }
 
+export async function wikiRemoteCommit(projectDir: string) {
+  const p = await binding(projectDir);
+  const ref = await git(projectDir, ['ls-remote', repoURL(p.repo) + '.git', 'HEAD']);
+  const commit = /^([a-f0-9]{40,64})\s+HEAD$/m.exec(ref)?.[1];
+  if (!commit) throw Error('无法核对远端版本');
+  return commit;
+}
+
+export async function submissionDiff(projectDir: string, number: number, head: string) {
+  if (
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    typeof head !== 'string' ||
+    !/^[a-f0-9]{40,64}$/.test(head)
+  )
+    throw Error('请刷新分享列表后重试。');
+  const p = await binding(projectDir);
+  checkMemberLogin(p.memberLogin, await currentLogin());
+  const verify = async () => {
+    const pr: PR = JSON.parse(
+      await github(p.repo, ['pr', 'view', String(number), '--json', 'number,headRefOid,files,labels']),
+    );
+    if (
+      pr.number !== number ||
+      pr.headRefOid !== head ||
+      !belongsToProject(pr, p.projectId) ||
+      pr.files.some((f) => !f.path.startsWith(p.projectId + '/'))
+    )
+      throw Error('投稿版本或项目范围已变化，请刷新列表或在 GitHub 核对。');
+  };
+  await verify();
+  const patch = await github(p.repo, ['pr', 'diff', String(number), '--color', 'never']);
+  await verify();
+  return { text: patch.slice(0, 80000), truncated: patch.length > 80000 };
+}
+
 function submission(
   repo: string,
   projectId: string,
@@ -157,6 +196,24 @@ function submission(
         ? '等待合入成员目录。'
         : '等待仓库成员合入。';
   }
+  const decisions = new Map<string, string>();
+  const reviews = (pr.reviews ?? []).map((row) => {
+    const login = row.author?.login ?? '已注销成员';
+    const outdated = !!row.commit?.oid && row.commit.oid !== pr.headRefOid;
+    if (['APPROVED', 'DISMISSED', 'CHANGES_REQUESTED'].includes(row.state))
+      decisions.set(login.toLowerCase(), outdated ? 'OUTDATED' : row.state);
+    return { login, state: row.state, body: row.body?.slice(0, 1500) ?? '', outdated };
+  });
+  const approved =
+    pr.reviewDecision === 'APPROVED' ||
+    (!pr.reviewDecision &&
+      !!pr.headRefOid &&
+      [...decisions.values()].includes('APPROVED') &&
+      !reviewStatus(pr, pr.headRefOid).needsChanges);
+  if (pr.state === 'OPEN' && approved && !pr.isDraft && state === 'submitted') {
+    state = 'approved';
+    next = '已通过审阅，等待合并。';
+  }
   const route = workRoute(pr, login);
   let myAction: string | undefined;
   if (route.queue === 'team') {
@@ -180,6 +237,9 @@ function submission(
     state,
     next: myAction ?? next,
     entryUrl,
+    head: pr.headRefOid,
+    approved,
+    reviews: reviews.slice(-10),
     updatedAt: pr.updatedAt,
     recentReply: cleanReply(pr.comments.at(-1)),
     authoredByMe: isUser(pr.author?.login, login),
@@ -405,13 +465,7 @@ export async function assistantWork(
     } = JSON.parse(
       await github(
         repo,
-        [
-          'pr',
-          'view',
-          String(number),
-          '--json',
-          prFields + ',headRefName,headRefOid,baseRefName,body,reviews',
-        ],
+        ['pr', 'view', String(number), '--json', prFields + ',headRefName,baseRefName,body'],
         { signal },
       ),
     );

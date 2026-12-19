@@ -49,5 +49,19 @@ for (const file of (await readdir(engine, { recursive: true, withFileTypes: true
 }
 await writeFile(path.join(engine, 'version.txt'), digest.digest('hex'));
 await chmod(path.join(out, 'cli.js'), 0o755);
-await copyFile(path.join(root, 'README.md'), path.join(target, 'README.md'));
+// Both the npm package and the desktop CLI ship dist/ alongside their README.
+const images = path.join(out, 'assets/readme');
+await mkdir(images, { recursive: true });
+for (const name of await readdir(path.join(root, 'docs/img'))) {
+  if (name.endsWith('.png')) await copyFile(path.join(root, 'docs/img', name), path.join(images, name));
+}
+const icon = 'apps/desktop/src/main/superwiki-dock.png';
+await copyFile(path.join(root, icon), path.join(images, path.basename(icon)));
+const readme = await readFile(path.join(root, 'README.md'), 'utf8');
+await writeFile(
+  path.join(target, 'README.md'),
+  readme
+    .replaceAll('docs/img/', 'dist/assets/readme/')
+    .replaceAll(icon, 'dist/assets/readme/superwiki-dock.png'),
+);
 if (target !== cli) await copyFile(path.join(cli, 'package.json'), path.join(target, 'package.json'));

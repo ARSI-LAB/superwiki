@@ -521,7 +521,8 @@ export async function scanAssignments(
   const login = await verifyMember(p, signal);
   const read = () => assignedWork(p.project.repo, p.project.projectId, login, signal);
   const targets = recheckEmpty ? await recheckEmptyQueue(read, signal) : await read();
-  if (targets.length) await sync(p.project.projectDir);
+  // Merged submissions leave the queue before their contents reach the local snapshot.
+  await sync(p.project.projectDir);
   const assigned = new Set(targets.map((t) => t.number));
   const errors: string[] = [];
   // A list can temporarily omit an assignment. Only dismiss after checking the item itself.

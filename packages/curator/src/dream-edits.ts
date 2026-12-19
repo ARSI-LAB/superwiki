@@ -37,7 +37,8 @@ export async function validateDreamTree(
       .split('\0')
       .filter(Boolean),
   );
-  if (!changed.size && !revisedSources.size) return;
+  const counts = { added: 0, updated: 0, verified: 0 };
+  if (!changed.size && !revisedSources.size) return counts;
   for (const path of changed) {
     if (!formalPath(projectId, path)) throw Error('Dreaming 编辑超出正式知识范围：' + path);
   }
@@ -67,6 +68,7 @@ export async function validateDreamTree(
     }
   }
   const active = evidenceAt(dir, repo, projectId, base);
+  const verified = new Set<string>();
   const originals = (await git(dir, ['ls-tree', '-r', '-z', base, '--', projectId + '/members'])).split('\0');
   const renames = (
     await git(dir, ['diff', '--name-status', '-M100%', '-z', base, tree, '--', projectId])
@@ -101,9 +103,11 @@ export async function validateDreamTree(
     let supported = false;
     const links = markdownLinks(body);
     if (edited) for (const url of links) retained.add(url);
-    if (edited && !adjudicated.has(entry.path)) {
+    if (edited) {
       const previous = await git(dir, ['ls-tree', base, '--', entry.path]);
-      if (previous) {
+      if (previous) counts.updated++;
+      else counts.added++;
+      if (previous && !adjudicated.has(entry.path)) {
         const old = markdownLinks(await git(dir, ['show', base + ':' + entry.path]));
         const authority = decisionLinks(old);
         if (authority.some((link) => links.has(link))) supported = true;
@@ -122,7 +126,10 @@ export async function validateDreamTree(
       if ((edited || dependent) && discussions.has(link)) {
         supported = true;
       } else if ((edited || dependent) && link.toLowerCase().startsWith(fixedPrefix.toLowerCase())) {
-        if ((await active(link)) && fixedSource(repo, link)?.path !== entry.path) supported = true;
+        if ((await active(link)) && fixedSource(repo, link)?.path !== entry.path) {
+          verified.add(link);
+          supported = true;
+        }
       } else if (!/^(?:[a-z][a-z\d+.-]*:|#|\/\/)/i.test(link)) {
         const relative = decodeURIComponent(link.split('#')[0]!);
         if (!relative) continue;
@@ -158,4 +165,6 @@ export async function validateDreamTree(
   }
   if ([...removedAuthorities].some((link) => !retained.has(link)))
     throw Error('移除已有人工裁决的页面前请保留裁决依据，或提交团队争议。');
+  counts.verified = verified.size;
+  return counts;
 }

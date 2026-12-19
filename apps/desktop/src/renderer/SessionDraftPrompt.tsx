@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from './model';
 import { Button, CopyPrompt, Modal } from './ui';
+import { useSelectionMarker } from './useSelectionMarker';
 import { useWorkbench } from './workbench';
 
 type SessionPage = Awaited<ReturnType<typeof window.superwiki.recentSessions>>;
@@ -14,7 +15,7 @@ function mergePage(previous: SessionPage | null, result: SessionPage): SessionPa
 const methods = [
   ['history', '自动检测历史对话'],
   ['file', '选择对话文件'],
-  ['agent', '发给原agent整理'],
+  ['agent', '发给原 Agent 整理'],
 ] as const;
 
 function SessionLoading({ children }: { children: string }) {
@@ -30,6 +31,7 @@ export function SessionDraftPrompt({ close }: { close(): void }) {
   const { home, summary, summarize, go } = useWorkbench();
   const api = window.superwiki;
   const [page, setPage] = useState<SessionPage | null>(null);
+  const marker = useSelectionMarker('horizontal');
   const [method, setMethod] = useState<(typeof methods)[number][0]>('history');
   const more = useRef<HTMLDivElement>(null);
   const requesting = useRef(false);
@@ -126,7 +128,13 @@ export function SessionDraftPrompt({ close }: { close(): void }) {
       <div className="session-draft-content">
         <div className="filters" role="group" aria-label="整理方式">
           {methods.map(([id, title]) => (
-            <button key={id} type="button" aria-pressed={method === id} onClick={() => setMethod(id)}>
+            <button
+              key={id}
+              ref={method === id ? marker : undefined}
+              type="button"
+              aria-pressed={method === id}
+              onClick={() => setMethod(id)}
+            >
               {title}
             </button>
           ))}

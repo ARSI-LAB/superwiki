@@ -10,11 +10,13 @@ export function AskTeam({
   checked = '',
   question = '',
   kind,
+  icon,
   onSubmitted,
 }: {
   checked?: string;
   question?: string;
   kind?: string;
+  icon?: string;
   onSubmitted?(): void;
 }) {
   const { home, run, busy, go } = useWorkbench();
@@ -69,6 +71,7 @@ export function AskTeam({
     <>
       <Button
         kind={kind}
+        icon={icon}
         action={() =>
           run(async () => {
             setReceipt(undefined);
@@ -179,7 +182,7 @@ export function AskTeam({
                 <input
                   name="title"
                   readOnly={busy}
-                  defaultValue={saved?.title ?? question.slice(0, 247)}
+                  defaultValue={saved?.title ?? question.split('\n', 1)[0].slice(0, 247)}
                   required
                   maxLength={247}
                   placeholder="用一句话概括想请同事解决的问题"

@@ -59,13 +59,18 @@ export async function readConfig(file: string): Promise<Config> {
     }),
   };
 }
-export function updateConfig(file: string, change: ScheduleChange | { kind: Task; enabled: boolean }) {
+export function updateConfig(
+  file: string,
+  change: ScheduleChange | { kind: Task; enabled: boolean; exclusive?: boolean },
+) {
   return locked(file + '.lock', async () => {
     const config = await readConfig(file);
     if (!kinds.includes(change.kind)) throw Error('任务设置无效');
     const task = config.tasks[change.kind];
-    if ('enabled' in change && typeof change.enabled === 'boolean') task.enabled = change.enabled;
-    else if ('mode' in change) task.schedule = defaultSchedule(change.kind, change.mode);
+    if ('enabled' in change && typeof change.enabled === 'boolean') {
+      if (change.exclusive) for (const kind of kinds) config.tasks[kind].enabled = false;
+      task.enabled = change.enabled;
+    } else if ('mode' in change) task.schedule = defaultSchedule(change.kind, change.mode);
     else if ('schedule' in change) task.schedule = validate(change.schedule);
     else if (
       'reviewSkillViaFork' in change &&

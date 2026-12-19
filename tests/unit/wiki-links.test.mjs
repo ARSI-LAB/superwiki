@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { knowledgeSource, searchKnowledge, wikiCitation } from '../../packages/core/src/wiki-links.ts';
+import {
+  knowledgeMatch,
+  knowledgeSource,
+  searchKnowledge,
+  wikiCitation,
+} from '../../packages/core/src/wiki-links.ts';
 
 test('中文问句和技术标识能命中正文，缺少关键词或仅有零散单字时不召回', () => {
   const article = { path: 'workflow/build.md', title: '排查 CI 缓存未命中', body: '别名 Cache_Miss。' };
@@ -61,4 +66,19 @@ test('固定版本链接可还原原始路径，仅接受同团队的具体 Git 
     );
     assert.equal(wikiCitation(source.url + '%', snapshot.repo, 'storefront'), null);
   }
+});
+
+test('搜索摘要标出实际匹配范围，精确短语优先，技术名别名与多词定位一致', () => {
+  const body = 'CI 记录中的 Cache_Miss，参考 CI 记录。';
+  for (const [term, expected] of [
+    ['ci 记录', 'CI 记录'],
+    ['cache-miss', 'Cache_Miss'],
+    ['ci 如何查 cache_miss？', 'Cache_Miss'],
+    ['CI 记录中的', 'CI 记录中的'],
+  ]) {
+    const match = knowledgeMatch(body, term);
+    assert.equal(body.slice(match.start, match.end), expected);
+  }
+  assert.equal(knowledgeMatch(body, '文件路径'), null);
+  assert.equal(knowledgeMatch(body, '  '), null);
 });

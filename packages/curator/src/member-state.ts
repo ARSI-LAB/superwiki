@@ -82,7 +82,12 @@ export interface MemberProgress {
   retryAt?: string;
   activity?: string;
   error?: string;
-  reviewResult?: { summary: string; pendingDrafts: DraftRequiringReview[] };
+  reviewResult?: {
+    summary: string;
+    pendingDrafts: DraftRequiringReview[];
+    counts: { drafts: number; submitted: number };
+    startedAt: string;
+  };
   nextRun?: string;
 }
 export async function memberPaths(cwd: string) {

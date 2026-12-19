@@ -161,7 +161,12 @@ async function runOwnedMember(
               ]
                 .filter(Boolean)
                 .join('。') + '。';
-            progress.reviewResult = { summary, pendingDrafts };
+            progress.reviewResult = {
+              summary,
+              pendingDrafts,
+              counts: { drafts: count, submitted: sharing?.shared.PR ?? 0 },
+              startedAt: now.toISOString(),
+            };
             if (run) {
               run.message = [summary, ...failures].join('\n');
               if (failures.length)
@@ -188,7 +193,10 @@ async function runOwnedMember(
             await rm(requestFile, { force: true });
             await verifyBinding();
             const checked = await scanAssignments(p, controller.signal, report, !once && fullScan);
-            if (run) run.message = checked ? '已检查 ' + checked + ' 项分派' : '没有分派给我的 Issue 和 PR';
+            if (run)
+              run.message = checked
+                ? '已检查 ' + checked + ' 项分派'
+                : '暂无可自动处理的分派，人工事项请查看「我的待办」';
             progress.lastScan = now.toISOString();
             progress.error = undefined;
             delete progress.retryAt;

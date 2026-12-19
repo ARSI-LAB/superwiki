@@ -150,26 +150,32 @@ function ProjectChoices({ dismiss }: { dismiss: () => void }) {
   );
 }
 
-export function ProjectSwitcher() {
+export function ProjectSwitcher({ navigating = false }: { navigating?: boolean }) {
   const { home, busy } = useWorkbench();
   const popup = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const name = home.team?.title ?? '打开已有项目';
   return (
-    <div className="project-switch" role="group" aria-label="当前项目">
+    <div className="project-switch" role="group" aria-label="当前项目" inert={navigating}>
       <button
         type="button"
         className="project-trigger"
         aria-label={'切换项目 · ' + name}
+        aria-description={home.team?.repo}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls="project-popup"
         popoverTarget="project-popup"
         disabled={busy}
-        title={['切换项目', home.team?.repo, home.project?.dir].filter(Boolean).join(' · ')}
+        title={['切换项目', home.team?.title, home.team?.repo, home.project?.dir].filter(Boolean).join(' · ')}
       >
-        <Icon name={home.project ? 'folder' : 'book'} />
-        <strong>{name}</strong>
+        <span className="mark">
+          <Icon name="brand" />
+        </span>
+        <span className="project-identity">
+          <strong>{name}</strong>
+          {home.team && <small>{home.team.repo}</small>}
+        </span>
         <Icon name="chevrons" />
       </button>
       <div

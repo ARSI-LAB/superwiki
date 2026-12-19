@@ -44,6 +44,16 @@ export function DraftDiff({
         </details>
       )}
       <div className="draft-reader-bar">
+        {file.text !== undefined && (
+          <div role="group" aria-label="阅读方式" className="draft-modes">
+            <button type="button" aria-pressed={!compare} onClick={() => setCompare(false)}>
+              正文
+            </button>
+            <button type="button" aria-pressed={compare} onClick={() => setCompare(true)}>
+              差异
+            </button>
+          </div>
+        )}
         <strong data-status={file.status}>{file.status}</strong>
         {files.length > 1 ? (
           <label className="draft-picker">
@@ -70,16 +80,6 @@ export function DraftDiff({
           <code>{file.path}</code>
         )}
         {file.mode === '100755' && <span className="meta">可执行</span>}
-        {file.text !== undefined && (
-          <div role="group" aria-label="阅读方式" className="draft-modes">
-            <button type="button" aria-pressed={!compare} onClick={() => setCompare(false)}>
-              正文
-            </button>
-            <button type="button" aria-pressed={compare} onClick={() => setCompare(true)}>
-              差异
-            </button>
-          </div>
-        )}
       </div>
       <div className="draft-paper" key={file.path}>
         {files.length > 1 && folder && file.path.startsWith(folder) && (

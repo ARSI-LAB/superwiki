@@ -1,7 +1,23 @@
+@property --rail-collapse {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
+/* Dropping the duration alone leaves Chromium's in-flight display and overlay
+   transitions active if the system preference changes during dismissal. */
+@media (prefers-reduced-motion: reduce) {
+  [popover] {
+    transition: none;
+  }
+}
+
 /* State is committed immediately. Only its visual feedback is animated. */
 @media (prefers-reduced-motion: no-preference) {
   :is(
     .nav-item,
+    .home-shortcuts button,
+    .chat-suggestions button,
     .workflow-toggle,
     .workflow-icon,
     .row-action,
@@ -9,6 +25,7 @@
     .list-button,
     .choice,
     .filters button,
+    .draft-modes button,
     .ide-tool,
     .status,
     .secondary,
@@ -25,55 +42,113 @@
   :is(.primary, .secondary, .project-trigger):active:not(:disabled) {
     transform: translateY(1px);
   }
+  .draft-modes {
+    position: relative;
+    isolation: isolate;
+  }
+  .draft-modes::before {
+    content: '';
+    position: absolute;
+    inset: 3px auto 3px 3px;
+    width: calc(50% - 4px);
+    z-index: -1;
+    background: var(--paper);
+    box-shadow: 0 1px 3px #14233720;
+    border-radius: 5px;
+    transition: transform 165ms var(--motion-ease);
+  }
+  .draft-modes:has(button:last-child[aria-pressed='true'])::before {
+    transform: translateX(calc(100% + 2px));
+  }
+  .draft-modes button[aria-pressed='true'] {
+    background: transparent;
+    box-shadow: none;
+  }
+  .shell {
+    transition: --rail-collapse 180ms var(--motion-ease);
+  }
+  .snippet-tabs button {
+    transition:
+      color 110ms ease-out,
+      border-color 125ms ease-out,
+      background-color 110ms ease-out;
+  }
+  .nav-item > .app-icon {
+    transition: color 110ms ease-out;
+  }
   .workflow-tabs::after {
     transition: transform 185ms var(--motion-ease);
   }
   .workflow-panels > section:not([inert]) {
     animation: content-arrive 150ms var(--motion-ease);
   }
-  .home-question-form {
+  .home-composer,
+  .workbench-search,
+  .chat-compose .home-question-form {
     transition:
       border-color 120ms ease-out,
       box-shadow 120ms ease-out;
   }
   .project-popup {
-    opacity: 0;
-    transform: translateY(5px) scale(0.985);
-    transform-origin: bottom left;
-    transition:
-      opacity 110ms ease,
-      transform 145ms var(--motion-ease),
-      display 145ms allow-discrete,
-      overlay 145ms allow-discrete;
+    --popup-origin: top left;
   }
-  .project-popup:popover-open {
+  .chat-menu,
+  #share-panel {
+    --popup-origin: bottom right;
+    --popup-offset: 5px;
+  }
+  [popover] {
+    opacity: 0;
+    transform: translateY(var(--popup-offset, -5px)) scale(0.985);
+    transform-origin: var(--popup-origin, top right);
+    pointer-events: none;
+    transition:
+      opacity 100ms ease,
+      transform 100ms var(--motion-ease),
+      display 100ms allow-discrete,
+      overlay 100ms allow-discrete;
+  }
+  [popover]:popover-open {
+    pointer-events: auto;
+    transition-duration: 110ms, 145ms, 145ms, 145ms;
     opacity: 1;
     transform: none;
   }
   @starting-style {
-    .project-popup:popover-open {
+    [popover]:popover-open {
       opacity: 0;
-      transform: translateY(5px) scale(0.985);
+      transform: translateY(var(--popup-offset, -5px)) scale(0.985);
     }
   }
   .nav-item[aria-current='page']::before,
-  .filters button[aria-pressed='true']::before,
+  .filters button:is([aria-pressed='true'], [aria-selected='true'])::before,
   .ide-tab.current::after {
     animation: selection-move 165ms var(--motion-ease);
   }
+  details > summary::before,
+  .task-toggle > .app-icon,
+  .automation-error summary .app-icon:last-child,
+  .report-row .link[aria-expanded] svg,
+  .share-toast-chevron svg,
   .ide-row i,
   .ide-outline i,
   .assistant-switch-track::before,
   .row-end .app-icon {
     transition: transform 145ms var(--motion-ease);
   }
+  .row-action::before,
+  .assistant-switch-track {
+    transition: background-color 130ms ease;
+  }
   .row-action:hover .row-end .app-icon {
     transform: translateX(2px);
   }
   .knowledge-article[data-opened],
   .copy-prompt-label[data-copied] > [aria-live],
-  .chat-answer,
-  .chat-sources,
+  .chat-turn[data-arrival='reply'] :is(.chat-answer, .chat-sources),
+  .assistant-task-form:not([hidden]),
+  .report-detail:not([hidden]),
+  .automation-history:not([hidden]),
   .ask-team-receipt,
   .submission-receipt,
   .ide-review-body,
@@ -84,6 +159,32 @@
   #notice:not([hidden]) {
     animation: content-arrive 150ms var(--motion-ease);
   }
+  details[open] > :not(summary),
+  .draft-paper > :is(.wiki-diff, .markdown, pre, p) {
+    animation: fade-in 135ms ease-out;
+  }
+  .ide[data-directory] .ide-explorer {
+    animation: directory-arrive 145ms var(--motion-ease);
+  }
+  @keyframes directory-arrive {
+    from {
+      opacity: 0.6;
+      transform: translateX(-5px);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0.55;
+    }
+  }
+  .modal-exit {
+    animation: dismiss 100ms ease-out forwards;
+  }
+  @keyframes dismiss {
+    to {
+      opacity: 0;
+    }
+  }
   .share-toast {
     animation: toast-arrive 180ms var(--motion-ease);
   }
@@ -93,15 +194,9 @@
   #save-status[data-saved] {
     animation: save-complete 650ms ease-out;
   }
-  dialog[open]:has(.modal),
-  #share-panel:popover-open {
-    animation: inspect-panel 165ms var(--motion-ease);
-  }
   dialog[open]:has(.modal) {
+    animation: inspect-panel 165ms var(--motion-ease);
     transform-origin: var(--dialog-origin, center);
-  }
-  #share-panel:popover-open {
-    transform-origin: bottom right;
   }
   dialog[open]:has(.modal)::backdrop {
     animation: backdrop-arrive 125ms ease-out;

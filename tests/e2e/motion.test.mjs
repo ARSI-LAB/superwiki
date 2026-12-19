@@ -1,3 +1,4 @@
+import { expectMotion } from './motion-events.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { desktopFixture, prepareWorkspace } from './desktop-fixture.mjs';
@@ -42,6 +43,7 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
   const tabs = page.getByRole('tablist', { name: '快速开始' });
   const indicatorDuration = () => tabs.evaluate((el) => getComputedStyle(el, '::after').transitionDuration);
   assert.notEqual(await indicatorDuration(), '0s');
+  await page.getByRole('button', { name: '问 Agent 助手', exact: true }).click();
   const send = await page.getByRole('button', { name: '发送消息' }).boundingBox();
   assert.ok(send && send.y + send.height <= 700);
 
@@ -63,7 +65,7 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
   await page.keyboard.press('Escape');
   assert.ok(await switcher.evaluate((el) => el === document.activeElement));
 
-  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   const modes = page.getByRole('tablist', { name: '接入方式' });
   await modes.getByRole('tab').first().focus();
   for (const [key, name] of [
@@ -76,4 +78,145 @@ test('快速切换标签即时隐藏旧面板，系统减少动态效果时保�
     assert.ok(await selected.evaluate((el) => el === document.activeElement && el.tabIndex === 0));
     assert.ok(await page.getByRole('tabpanel', { name, exact: true }).isVisible());
   }
+});
+
+test('侧栏切页时图标直接过渡到选中色，页面按钮不随导航变暗', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { page, app } = await fixture.openProfile(fixture.data);
+  await page.locator('.nav-item[aria-current]').waitFor();
+  for (const [colorScheme, reducedMotion, size] of [
+    ['light', 'no-preference', [1150, 800]],
+    ['dark', 'no-preference', [760, 520]],
+    ['light', 'reduce', [760, 520]],
+  ]) {
+    await app.evaluate(
+      ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size),
+      size,
+    );
+    await page.emulateMedia({ colorScheme, reducedMotion });
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, size);
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a instanceof CSSTransition)
+          .map((a) => a.finished.catch(() => {})),
+      ),
+    );
+    for (const view of ['drafts', 'assistant', 'settings', 'home']) {
+      const frames = await page.evaluate(async (view) => {
+        const target = document.querySelector('.nav-item[data-value="' + view + '"]');
+        const icon = target.querySelector('svg');
+        const buttons = [...document.querySelectorAll('.page button:enabled')];
+        const read = () => ({
+          color: getComputedStyle(icon).color.match(/\d+/g).map(Number),
+          visible:
+            icon.isConnected && icon.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+          dimmed: buttons.some((b) => b.isConnected && b.disabled),
+        });
+        const frames = [read()];
+        target.click();
+        const deadline = performance.now() + 5000;
+        let selected;
+        while (performance.now() < deadline) {
+          await new Promise(requestAnimationFrame);
+          frames.push(read());
+          if (target.hasAttribute('aria-current')) selected ??= performance.now();
+          if (selected && performance.now() - selected > 200) return frames;
+        }
+        throw Error('切页未完成 ' + view);
+      }, view);
+      const first = frames[0].color,
+        last = frames.at(-1).color;
+      assert.notDeepEqual(first, last);
+      for (const frame of frames) {
+        assert.ok(frame.visible && !frame.dimmed, view);
+        frame.color.forEach((value, i) => {
+          assert.ok(
+            value >= Math.min(first[i], last[i]) && value <= Math.max(first[i], last[i]),
+            view + ' 图标出现过渡范围外的颜色 ' + frame.color,
+          );
+        });
+      }
+    }
+  }
+});
+
+test('菜单、侧栏、目录、任务和设置在实际交互时产生动效，减少动态效果时立即切换', async (t) => {
+  const fixture = await desktopFixture(t);
+  await prepareWorkspace(fixture);
+  const { page, app } = await fixture.openProfile(fixture.data);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.locator('.project-home').waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 520));
+  await page.waitForFunction(() => innerWidth === 760);
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  const rail = page.locator('.rail-toggle');
+  const initialWidth = await page.locator('aside').evaluate((el) => el.offsetWidth);
+  await expectMotion(rail, '.shell', '--rail-collapse');
+  await page.waitForFunction((w) => document.querySelector('aside').offsetWidth < w, initialWidth);
+  await rail.press('Enter');
+  await page.waitForFunction((w) => document.querySelector('aside').offsetWidth === w, initialWidth);
+  await button('知识库').click();
+  await expectMotion(button('目录与搜索'), '.ide-explorer', 'directory-arrive');
+  await button('Agent 助手').click();
+  const more = page.locator('.chat-more');
+  await expectMotion(more, '.chat-menu', 'transform');
+  await page
+    .locator('.chat-menu')
+    .evaluate((node) => Promise.all(node.getAnimations().map((a) => a.finished)));
+  await expectMotion(more, '.chat-menu', 'opacity', 'Escape');
+  await page.locator('.chat-menu').waitFor({ state: 'hidden' });
+  await button('个人自动化').click();
+  await expectMotion(page.locator('.task-toggle').first(), '.assistant-task-form', 'content-arrive');
+  await expectMotion(button('运行记录'), '.automation-history', 'content-arrive');
+  await button('整理单个会话').click();
+  const method = button('选择对话文件');
+  await expectMotion(method, '.filters button', 'selection-move');
+  assert.match(
+    await method.evaluate((el) => el.style.getPropertyValue('--marker-from')),
+    /translateX\(-[1-9]/,
+  );
+  await page.locator('dialog').evaluate(async (node) => {
+    await Promise.all(node.getAnimations().map((a) => a.finished));
+    const { x, y } = node.getBoundingClientRect();
+    window.exitShift = new Promise((resolve) => {
+      document.addEventListener('animationstart', function measure(event) {
+        if (event.animationName !== 'dismiss') return;
+        document.removeEventListener('animationstart', measure);
+        const panel = event.target.querySelector('.modal').getBoundingClientRect();
+        resolve(Math.hypot(panel.x - x, panel.y - y));
+      });
+    });
+  });
+  await expectMotion(method, '.modal-exit', 'dismiss', 'Escape');
+  assert.ok((await page.evaluate(() => window.exitShift)) < 1, '退场时弹窗不应偏移');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.ok(await button('整理单个会话').evaluate((el) => el === document.activeElement));
+  await page.locator('.modal-exit').waitFor({ state: 'detached' });
+  await button('设置').click();
+  await expectMotion(page.locator('#onboarding-tab-1'), '.snippet-tabs button', 'border-bottom-color');
+  const local = page.locator('#settings-tab-1');
+  await expectMotion(local, '.filters button', 'selection-move');
+  assert.match(
+    await local.evaluate((el) => el.style.getPropertyValue('--marker-from')),
+    /translateX\(-[1-9]/,
+  );
+  await button('待分享').click();
+  await button('新建经验草稿').click();
+  await expectMotion(page.locator('.draft-more'), '#draft-options', 'transform');
+  await page.keyboard.press('Escape');
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await rail.press('Enter');
+  assert.equal(await page.locator('.shell').evaluate((el) => el.getAnimations().length), 0);
+  await page.locator('.draft-more').press('Enter');
+  const popup = page.locator('#draft-options:popover-open');
+  assert.deepEqual(
+    await popup.evaluate((el) => el.getAnimations().map((a) => a.transitionProperty ?? a.animationName)),
+    [],
+  );
+  await page.keyboard.press('Escape');
+  assert.equal(await popup.count(), 0);
+  assert.equal(await page.locator('#draft-options').isVisible(), false);
 });

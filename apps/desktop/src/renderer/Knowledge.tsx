@@ -1,20 +1,43 @@
 import {
   searchKnowledge,
+  knowledgeMatch,
   knowledgeSource,
   wikiCitation,
   type SnapshotRevision,
 } from '@superwiki/core/wiki-links';
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useLoaderData, useRevalidator } from 'react-router-dom';
-import { api, base, when, type Article } from './model';
-import { Modal, Button, Tool, SyncKnowledgeButton, Empty, External, Status } from './ui';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useLoaderData, useLocation, useRevalidator } from 'react-router-dom';
+import { api, base, type Article } from './model';
+import { Modal, Button, Tool, CompactTime, SyncKnowledgeButton, Empty, External, Status } from './ui';
 import { useWorkbench } from './workbench';
 import { AskTeam } from './AskTeam';
-import { WikiLayout, WikiPath } from './WikiLayout';
-import { FileGlyph } from './EditorExplorer';
+import { WikiLayout } from './WikiLayout';
 import { markdown } from './markdown';
 
 const order = new Intl.Collator('zh-CN', { numeric: true });
+// Cache by snapshot entry, so each matching Markdown document is decoded at most once.
+const excerpts = new WeakMap<Article, string>();
+function resultSnippet(article: Article, term: string) {
+  let text = excerpts.get(article);
+  if (text === undefined) {
+    const plain = new DOMParser().parseFromString(markdown(article.body), 'text/html').body;
+    plain.querySelector(':scope > h2:first-child')?.remove();
+    text = plain.textContent.trim().replace(/[^\S\n]+/g, ' ');
+    excerpts.set(article, text);
+  }
+  const hit = knowledgeMatch(text, term);
+  if (!hit) return '';
+  const line = text.lastIndexOf('\n', hit.start - 1) + 1;
+  const start = Math.max(line, hit.start - 10);
+  return (
+    (start > line ? '…' : '') +
+    text
+      .slice(start, start + 76)
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
+}
+
 function ArticleBody({
   article,
   snapshot,
@@ -90,6 +113,18 @@ function ArticleBody({
   }
   return (
     <article className="markdown knowledge-article" data-opened={opened || undefined}>
+      <div className="article-meta">
+        <span className="knowledge-path">
+          {snapshot.projectId} <span aria-hidden="true">/</span>{' '}
+          <span className="source">{article.path}</span>
+        </span>
+        <span className="snapshot-meta">
+          快照 <code>{snapshot.commit.slice(0, 8)}</code>
+        </span>
+        <External url={url} kind="link">
+          查看来源
+        </External>
+      </div>
       {parsed.title ? (
         <h2
           id={parsed.titleId}
@@ -101,16 +136,7 @@ function ArticleBody({
       ) : (
         <h2 className="knowledge-title">{base(article.path)}</h2>
       )}
-      <div className="article-meta">
-        <span className="source knowledge-path">{article.path}</span>
-        <span className="snapshot-meta">
-          快照 <code>{snapshot.commit.slice(0, 8)}</code>
-        </span>
-        <External url={url} kind="link">
-          查看来源
-        </External>
-      </div>
-      {!!parsed.outline.length && (
+      {parsed.outline.length > 1 && (
         <nav className="article-outline" aria-label="本页目录">
           {parsed.outline.map((label, i) => (
             <button
@@ -139,11 +165,15 @@ export function Knowledge() {
   const { entries, snapshot } = useLoaderData<typeof api.knowledge>();
   const { run, reader, report, go } = useWorkbench();
   const { revalidate } = useRevalidator();
-  const [query, setQuery] = useState('');
+  const { search } = useLocation();
+  const requested = new URLSearchParams(search).get('q');
+  const [selection, setSelection] = useState(() => {
+    const saved = reader.current.selection;
+    return requested === null ? saved : { ...saved, query: requested, browsingResults: !!requested.trim() };
+  });
+  const { query, article, browsingResults } = selection;
   const [unreadable, setUnreadable] = useState<{ path: string; url: string } | null>(null);
-  const [selected, select] = useState(reader.current.article);
-  const [resultPath, setResultPath] = useState('');
-  const [openedPath, setOpenedPath] = useState('');
+  const viewport = useRef<HTMLElement>(null);
   const prefix = snapshot.projectId + '/';
   const citation = wikiCitation(query.trim(), snapshot.repo, snapshot.projectId);
   const citationPath = citation?.path;
@@ -155,9 +185,31 @@ export function Knowledge() {
     if (!term) return entries;
     return searchKnowledge(entries, term);
   }, [entries, term, citationPath, otherVersion]);
-  const active = matches.find((e) => e.path === (term ? resultPath : selected)) ?? matches[0];
-  const files = useMemo(() => matches.map(({ path }) => ({ path: prefix + path })), [matches, prefix]);
+  // A live preview must not replace the last article the reader explicitly opened.
+  const active = browsingResults ? matches[0] : (matches.find((e) => e.path === article) ?? matches[0]);
+  const files = useMemo(
+    () =>
+      matches.map((entry) => {
+        const snippet = term && !citationPath ? resultSnippet(entry, term) : '';
+        return { path: prefix + entry.path, title: entry.title, snippet };
+      }),
+    [matches, prefix, term, citationPath],
+  );
   const path = active ? prefix + active.path : '';
+  useLayoutEffect(() => {
+    reader.current.selection = selection;
+  }, [reader, selection]);
+
+  useLayoutEffect(() => {
+    const frame = viewport.current;
+    if (!frame) return;
+    const saved = reader.current;
+    const key = JSON.stringify([snapshot.commit, path, term]);
+    frame.scrollTop = saved.position.key === key ? saved.position.top : 0;
+    return () => {
+      saved.position = { key, top: frame.scrollTop };
+    };
+  }, [reader, snapshot.commit, path, term]);
   const members = useMemo(
     () =>
       [...new Set(entries.flatMap((e) => /^members\/([^/]+)\//.exec(e.path)?.slice(1) ?? []))].sort(
@@ -165,11 +217,13 @@ export function Knowledge() {
       ),
     [entries],
   );
-  function pick(path: string) {
+  function searchFor(value: string) {
     setUnreadable(null);
-    setOpenedPath(path);
-    reader.current.article = path;
-    select(path);
+    setSelection({ article, query: value, browsingResults: !!value.trim() });
+  }
+  function pick(path: string, filter = query) {
+    setUnreadable(null);
+    setSelection({ article: path, query: filter, browsingResults: false });
   }
   function follow(href: string) {
     if (href.startsWith('https://github.com/')) {
@@ -200,8 +254,7 @@ export function Knowledge() {
       setUnreadable({ path, url: knowledgeSource(snapshot, { path, title: path }).url });
       return;
     }
-    setQuery('');
-    pick(path);
+    pick(path, '');
     if (url.hash) {
       let id: string;
       try {
@@ -223,9 +276,45 @@ export function Knowledge() {
       );
   }
   const [external, setExternal] = useState('');
-  const syncLabel = snapshot.stale ? '离线快照' : '已同步';
-  const syncBadge = <Status tone={snapshot.stale ? 'warning' : 'success'}>{syncLabel}</Status>;
-  const syncTime = <time dateTime={snapshot.syncedAt}>{when(snapshot.syncedAt)}</time>;
+  const [remote, setRemote] = useState<{ base: string; head: string }>();
+  useEffect(() => {
+    let active = true;
+    let request = 0;
+    const check = () => {
+      const id = ++request;
+      void api
+        .wikiRemoteCommit()
+        .then((head) => {
+          if (active && request === id) setRemote({ base: snapshot.commit, head });
+        })
+        .catch(() => {
+          if (active && request === id) setRemote({ base: snapshot.commit, head: '' });
+        });
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', check);
+    };
+  }, [snapshot.commit, snapshot.syncedAt]);
+  const checked = remote?.base === snapshot.commit ? remote.head : undefined;
+  const changed = !!checked && checked !== snapshot.commit;
+  const syncLabel = snapshot.stale
+    ? '离线快照'
+    : changed
+      ? '有更新'
+      : checked === undefined
+        ? '核对中…'
+        : checked
+          ? '已同步'
+          : '未核实';
+  const syncBadge = (
+    <Status tone={snapshot.stale || changed || checked === '' ? 'warning' : checked ? 'success' : 'neutral'}>
+      {syncLabel}
+    </Status>
+  );
+  const syncTime = <CompactTime value={snapshot.syncedAt} />;
   return (
     <>
       {external && (
@@ -285,42 +374,20 @@ export function Knowledge() {
           active: path,
           snapshotPrefix: prefix,
           value: query,
-          change(value) {
-            setOpenedPath('');
-            setQuery(value);
-            setResultPath('');
-            setUnreadable(null);
-          },
-          select(p) {
-            const file = p.slice(prefix.length);
-            if (term) {
-              setOpenedPath(file);
-              setResultPath(file);
-              setUnreadable(null);
-            } else pick(file);
-          },
-          open: (p) => pick(p.slice(prefix.length)),
+          showResults: browsingResults,
+          change: searchFor,
+          select: (p) => pick(p.slice(prefix.length)),
         }}
-        tabs={
-          <div className="ide-tabscroll" aria-label="已打开的文件">
-            {active && (
-              <div className="ide-tab current">
-                <span title={path}>
-                  <FileGlyph path={path} />
-                  {base(path)}
-                </span>
-              </div>
-            )}
-          </div>
-        }
         tabTools={
           <>
+            {syncBadge}
+            {syncTime}
             <SyncKnowledgeButton toolbar afterSync={revalidate} />
             <Tool
               label="编辑知识库"
               icon="rename"
               action={() => {
-                if (active) reader.current.article = active.path;
+                if (active) pick(active.path);
                 go(active ? '/editor?file=' + encodeURIComponent(path) : '/editor');
               }}
             />
@@ -329,16 +396,29 @@ export function Knowledge() {
         status={
           <>
             <span>正式知识 · 仅预览</span>
-            {syncBadge}
-            {syncTime}
             <div />
             <span>{matches.length} 篇</span>
           </>
         }
       >
-        {active && <WikiPath path={path} />}
         <div className="ide-panes">
-          <section className="ide-preview detail knowledge-detail" aria-label="阅读区" tabIndex={0}>
+          <section
+            ref={viewport}
+            className="ide-preview detail knowledge-detail"
+            aria-label="阅读区"
+            tabIndex={0}
+          >
+            {changed && (
+              <div className="knowledge-notice remote-change" role="status">
+                远端版本已变化，当前仍在阅读本地快照。
+                <SyncKnowledgeButton label="同步新版本" afterSync={revalidate} />
+              </div>
+            )}
+            {checked === '' && !snapshot.stale && (
+              <p className="knowledge-notice" role="status">
+                暂时无法核对远端版本，仍可阅读本地快照。请恢复连接后刷新知识。
+              </p>
+            )}
             {(unreadable || (snapshot.stale && snapshot.syncError)) && (
               <div className="knowledge-notices">
                 {unreadable && (
@@ -385,7 +465,7 @@ export function Knowledge() {
                 )}
                 <ArticleBody
                   key={active.path}
-                  opened={openedPath === active.path}
+                  opened={!browsingResults && article === active.path}
                   article={active}
                   snapshot={snapshot}
                   follow={follow}
@@ -397,7 +477,7 @@ export function Knowledge() {
                 title={otherVersion ? '引用的版本和你电脑上的版本不同' : '你电脑上的知识库里没有这篇内容'}
                 hint="打开 Agent 引用的 GitHub 原文，可以核对当时的内容。"
               >
-                <Button action={() => setQuery('')}>清除搜索</Button>
+                <Button action={() => searchFor('')}>清除搜索</Button>
                 <External url={citation.url} kind="primary">
                   查看引用时的原文
                 </External>
@@ -413,7 +493,7 @@ export function Knowledge() {
                 }
               >
                 {term ? (
-                  <Button action={() => setQuery('')}>清除搜索</Button>
+                  <Button action={() => searchFor('')}>清除搜索</Button>
                 ) : (
                   <Button action={() => go('/drafts')}>去写第一份草稿</Button>
                 )}

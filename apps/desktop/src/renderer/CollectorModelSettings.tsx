@@ -54,7 +54,7 @@ export function CollectorModelSettings() {
   return (
     <section aria-labelledby="collector-model-heading" className="settings-members collector-settings">
       <h2 id="collector-model-heading">个人经验模型</h2>
-      <p>应用于本机各项目的经验提取和成员 Inbox 整理，包括定时任务。</p>
+      <p>用于本机所有项目的经验提取和成员收件箱整理，也适用于定时任务。</p>
       {form && (
         <fieldset disabled={saving} onChange={() => setMessage('')}>
           <legend>模型来源</legend>
@@ -132,7 +132,7 @@ export function CollectorModelSettings() {
               <p>凭据保存在本机用户目录。服务需支持 Responses API 和文件工具调用。</p>
             </div>
           )}
-          <Button action={save} disabled={saving}>
+          <Button kind="primary" action={save} pending={saving} pendingLabel="正在保存…">
             保存模型设置
           </Button>
         </fieldset>

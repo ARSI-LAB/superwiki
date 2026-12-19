@@ -1,12 +1,68 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useWorkbench } from './workbench';
 import { Icon } from './Icon';
-import { api } from './model';
+import { api, when } from './model';
 
-export function useTabs(count: number) {
+function mediaQuery(query: string) {
+  const media = window.matchMedia(query);
+  function subscribe(listener: () => void) {
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
+  }
+  return function useMediaQuery() {
+    return useSyncExternalStore(subscribe, () => media.matches);
+  };
+}
+
+export const useNarrowWindow = mediaQuery('(max-width: 900px)');
+export const useCompactWindow = mediaQuery('(max-width: 700px)');
+export const useWideEditor = mediaQuery('(min-width: 1050px)');
+
+export function isSearchShortcut(event: globalThis.KeyboardEvent, key: 'k' | 'p') {
+  return (
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.altKey &&
+    !event.shiftKey &&
+    (navigator.platform.startsWith('Mac') ? event.metaKey : event.ctrlKey) &&
+    event.key.toLowerCase() === key &&
+    !document.querySelector('dialog[open], :popover-open')
+  );
+}
+
+export function moveSearchFocus(
+  event: KeyboardEvent<HTMLElement>,
+  input: HTMLInputElement | null,
+  selector: string,
+) {
+  if (!input || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const results = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)];
+  const items = [input, ...results];
+  const index = items.findIndex((node) => node === event.target);
+  if (index < 0 || (index === 0 && event.key === 'ArrowUp')) return;
+  event.preventDefault();
+  items[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+}
+
+export function useTabs(count: number, marker?: (node: HTMLElement) => (() => void) | undefined) {
   const [active, setActive] = useState(0);
   const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useLayoutEffect(() => {
+    const current = tabs.current[active];
+    if (current) return marker?.(current);
+  }, [active, marker]);
 
   function tabProps(index: number) {
     return {
@@ -76,12 +132,46 @@ export function TriggerModes<T extends string>({
   );
 }
 
-export function Heading({ title, desc, children }: { title: string; desc?: string; children?: ReactNode }) {
+export function CompactTime({ value }: { value: string }) {
+  const date = new Date(value);
+  const day = new Date();
+  const localDay = (d: Date) => d.toDateString();
+  const today = localDay(day);
+  day.setDate(day.getDate() - 1);
+  const label =
+    localDay(date) === today
+      ? '今天'
+      : localDay(date) === localDay(day)
+        ? '昨天'
+        : date.toLocaleDateString('zh-CN');
+  const clock = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   return (
-    <header className="heading flex items-start justify-between">
+    <time dateTime={value} title={when(value)}>
+      {label} {clock}
+    </time>
+  );
+}
+
+export function Heading({
+  title,
+  desc,
+  count,
+  besideTitle,
+  children,
+}: {
+  title: ReactNode;
+  desc?: string;
+  count?: number;
+  besideTitle?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <header className="heading">
       <div>
         <h1 tabIndex={-1}>{title}</h1>
-        {desc && <p>{desc}</p>}
+        {count !== undefined && <span className="heading-count">{count}</span>}
+        {besideTitle}
+        {desc && <p className="heading-description">{desc}</p>}
       </div>
       {children}
     </header>
@@ -175,6 +265,7 @@ export function Button({
   children,
   action,
   icon,
+  label,
   kind = 'secondary',
   value,
   disabled,
@@ -185,6 +276,7 @@ export function Button({
   form,
 }: {
   icon?: string;
+  label?: string;
   kind?: string;
   value?: string;
   disabled?: boolean;
@@ -201,6 +293,8 @@ export function Button({
       type={type}
       form={form}
       className={kind}
+      aria-label={label}
+      title={label}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
       onClick={action}
@@ -271,9 +365,11 @@ export function Tool({
 export function SyncKnowledgeButton({
   afterSync,
   toolbar = false,
+  label = '刷新知识',
 }: {
   afterSync(): void | Promise<void>;
   toolbar?: boolean;
+  label?: string;
 }) {
   const { run, report } = useWorkbench();
   const [syncing, setSyncing] = useState(false);
@@ -289,22 +385,65 @@ export function SyncKnowledgeButton({
       }
     });
   return toolbar ? (
-    <Tool label="刷新知识" icon="refresh" pending={syncing} action={sync} />
+    <Tool label={syncing ? '正在更新团队知识…' : label} icon="refresh" pending={syncing} action={sync} />
   ) : (
-    <Button icon="refresh" pending={syncing} disabled={syncing} action={sync}>
-      刷新知识
+    <Button
+      icon="refresh"
+      pendingLabel="正在更新团队知识…"
+      pending={syncing}
+      disabled={syncing}
+      action={sync}
+    >
+      {label}
     </Button>
   );
 }
 
-export function Refresh({ to }: { to: string }) {
+export function Refresh({ to, compact }: { to: string; compact?: boolean }) {
   const { go } = useWorkbench();
   return (
-    <Button action={() => go(to)} icon="refresh">
-      刷新
+    <Button
+      action={() => go(to)}
+      icon="refresh"
+      kind={compact ? 'link' : undefined}
+      label={compact ? '刷新' : undefined}
+    >
+      {!compact && '刷新'}
     </Button>
   );
 }
+// The real dialog must release focus immediately. Keep only a non-interactive
+// visual copy for the fade, without duplicate IDs or an extra modal in the top layer.
+function dismissDialog(node: HTMLDialogElement) {
+  if (!node.open || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+    node.close();
+    return;
+  }
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-exit';
+  overlay.inert = true;
+  overlay.setAttribute('aria-hidden', 'true');
+  const copy = node.querySelector('.modal')!.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll('[id]').forEach((item) => item.removeAttribute('id'));
+  overlay.append(copy);
+  const { top, left, width, height } = node.getBoundingClientRect();
+  const opacity = getComputedStyle(node).opacity;
+  Object.assign(copy.style, {
+    opacity,
+    top: top + 'px',
+    left: left + 'px',
+    width: width + 'px',
+    height: height + 'px',
+  });
+  document.body.append(overlay);
+  copy.querySelector('.modal-body')!.scrollTop = node.querySelector('.modal-body')!.scrollTop;
+  node.close();
+  const remove = () => overlay.remove();
+  const [fade] = overlay.getAnimations();
+  if (fade) void fade.finished.then(remove, remove);
+  else remove();
+}
+
 export function Modal({
   title,
   children,
@@ -332,6 +471,8 @@ export function Modal({
     const trigger = document.activeElement;
     const bounds =
       trigger instanceof HTMLElement && trigger !== document.body ? trigger.getBoundingClientRect() : null;
+    // A rapid reopen supersedes the outgoing visual, including its form labels.
+    document.querySelectorAll('.modal-exit').forEach((overlay) => overlay.remove());
     node.showModal();
     if (bounds && window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
       const box = node.getBoundingClientRect();
@@ -339,7 +480,7 @@ export function Modal({
       const y = Math.max(0, Math.min(box.height, bounds.top + bounds.height / 2 - box.top));
       node.style.setProperty('--dialog-origin', x + 'px ' + y + 'px');
     }
-    return () => node?.close();
+    return () => dismissDialog(node);
   }, []);
   useLayoutEffect(() => {
     // Disabling a pending action can leave focus on the document body.

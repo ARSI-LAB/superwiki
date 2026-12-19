@@ -8,7 +8,20 @@ export interface SummaryTask {
   message: string;
   targets: { file: string; label: string }[];
 }
+export interface DraftSummary {
+  file: string;
+  id: string;
+  title: string;
+}
+
 export interface Workbench {
+  pending: {
+    drafts?: DraftSummary[];
+    draftWarning: boolean;
+    tasks?: import('./activity-list').ActivityItem[];
+    stale: boolean;
+  };
+
   summary: SummaryTask | null;
   summarize(source: SessionDraftSource): void;
   dismissSummary(): void;
@@ -22,7 +35,14 @@ export interface Workbench {
   report(message: string): void;
   go(path: string): void;
   run(task: () => Promise<unknown>, saveFirst?: boolean): void;
-  reader: RefObject<{ article: string; collapsed: Set<string>; visible: boolean; width: number }>;
+  reader: RefObject<{
+    selection: { article: string; query: string; browsingResults: boolean };
+    position: { key: string; top: number };
+    preview?: Partial<Record<'narrow' | 'wide', boolean>>;
+    folders: Map<string, boolean>;
+    visible: boolean;
+    width: number;
+  }>;
   save: RefObject<(() => Promise<void>) | null>;
 }
 // React Refresh can replace consumers before the existing provider remounts.

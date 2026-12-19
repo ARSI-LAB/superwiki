@@ -68,6 +68,8 @@ export { snapshotState, mirror } from './knowledge.js';
 export { atomicWrite, maybeRead, writeNewFile } from './local.js';
 export { publish } from './submissions.js';
 export {
+  submissionDiff,
+  wikiRemoteCommit,
   listActivity,
   readCachedActivity,
   listBounties,

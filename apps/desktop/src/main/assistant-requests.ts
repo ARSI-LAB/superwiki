@@ -15,7 +15,7 @@ import {
   rememberReviewProject,
   requestMemberTask,
   reviewSkillStatus,
-  setCuratorTask,
+  toggleCuratorTask,
   startCurator,
 } from '@superwiki/curator';
 import type { DesktopHandlers } from '../shared.js';
@@ -50,7 +50,7 @@ export function assistantRequests(
     },
     setCuratorTask: async (repo, kind, enabled) => {
       const team = allowedTeam(repo);
-      const state = await setCuratorTask(
+      const state = await toggleCuratorTask(
         team,
         kind,
         enabled,

@@ -1,5 +1,13 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import type { DesktopApi, DesktopRequests } from '../shared.js';
+
+// The native traffic lights keep their size when the document zoom changes.
+if (process.platform === 'darwin') {
+  const syncWindowScale = () =>
+    document.documentElement.style.setProperty('--window-scale', String(webFrame.getZoomFactor()));
+  window.addEventListener('DOMContentLoaded', syncWindowScale, { once: true });
+  window.addEventListener('resize', syncWindowScale);
+}
 
 // Each renderer document keeps its original project session. A delayed editor
 // callback from an old document cannot act on the next selection.
@@ -102,6 +110,8 @@ const api: DesktopApi = {
   stopAgentTurn: request('stopAgentTurn'),
   agentTurn: request('agentTurn'),
   snapshotImage: request('snapshotImage'),
+  submissionDiff: request('submissionDiff'),
+  wikiRemoteCommit: request('wikiRemoteCommit'),
   knowledge: request('knowledge'),
   wikiUsage: request('wikiUsage'),
   wikiEditor: request('wikiEditor'),

@@ -6,6 +6,10 @@ import { createAutomationFeed, type AutomationFeed } from './automation-feed';
 export const runningLabel = '本机运行中';
 export const unavailableLabel = '暂无法读取本机状态';
 
+export function teamFailures(status: Awaited<ReturnType<typeof api.status>>) {
+  return status.lastError ? [...new Set(status.failedTasks)] : [];
+}
+
 export function useAutomationStatus(home: Workspace) {
   const dir = home.project?.dir;
   const repo = home.team?.repo;
@@ -33,13 +37,19 @@ export function useAutomationStatus(home: Workspace) {
   const curatorLabel = useSyncExternalStore(curator.subscribe, () => {
     const { value, error } = curator.snapshot();
     if (error) return unavailableLabel;
-    if (value) return value.running ? runningLabel : '团队自动化尚未运行';
+    if (value) return value.running ? runningLabel : '团队自动化已关闭';
+  });
+  const curatorWarning = useSyncExternalStore(curator.subscribe, () => {
+    const { value, error } = curator.snapshot();
+    if (!value?.lastError || error) return;
+    const count = teamFailures(value).length;
+    return count ? count + ' 项失败' : '团队任务异常';
   });
   const lastReview = useSyncExternalStore(
     assistant.subscribe,
     () => assistant.snapshot().value?.progress.lastReview,
   );
-  return { feeds, assistant: assistantLabel, curator: curatorLabel, lastReview };
+  return { feeds, assistant: assistantLabel, curator: curatorLabel, curatorWarning, lastReview };
 }
 
 export function useAutomationPage<T>(feed: AutomationFeed<T>, initial: T) {

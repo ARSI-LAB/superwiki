@@ -20,7 +20,8 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   for (const [file, body] of [
     [
       coast,
-      '# 站点笔记\n\n潮位观测记录。\n\n![现场截图](sample.png)\n\n[外部手册](https://example.org/reference)\n\n[失效原文](missing.md)\n\n[内陆对照](../内陆/notes.md#河谷-1)\n',
+      '# 站点笔记\n\n潮位观测记录。\n\n![现场截图](sample.png)\n\n[外部手册](https://example.org/reference)\n\n[失效原文](missing.md)\n\n[内陆对照](../内陆/notes.md#河谷-1)\n' +
+        '\n实测与复核记录。\n'.repeat(40),
     ],
     [
       '观测/海岸/sample.png',
@@ -82,7 +83,7 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   assert.equal(await file(coast).isVisible(), false);
 
   const search = page.getByRole('searchbox');
-  assert.equal(await search.getAttribute('placeholder'), '查找文件');
+  assert.equal(await search.getAttribute('placeholder'), '搜团队知识');
   for (const label of ['刷新知识', '编辑知识库']) {
     const tool = page.locator('.ide-tabtools').getByTitle(label);
     await tool.waitFor();
@@ -100,14 +101,23 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
     assert.equal(await search.inputValue(), '河谷观测记录');
     assert.ok(await search.evaluate((field) => field === document.activeElement));
   }
+  await search.press('ArrowDown');
+  assert.equal(await tree.locator('button.file:focus').count(), 1);
+  await page.keyboard.press('ArrowUp');
+  assert.ok(await search.evaluate((el) => el === document.activeElement));
   await search.press('Enter');
-  assert.equal(await search.inputValue(), '');
+  assert.equal(await search.inputValue(), '河谷观测记录');
   assert.equal(await page.locator('.detail .source').innerText(), inland);
+  await search.fill('外部手册');
+  const excerpt = file(coast).locator('.ide-snippet');
+  assert.equal(await excerpt.locator('mark').innerText(), '外部手册');
+  assert.doesNotMatch(await excerpt.innerText(), /\]\(|https?:\/\//);
   await search.fill('观测 潮位');
-  assert.equal(await folder('观测').getAttribute('aria-expanded'), 'true');
-  assert.equal(await folder('观测/海岸').getAttribute('aria-expanded'), 'true');
   assert.equal(await file(coast).isVisible(), true);
-  assert.equal(await folder('观测/内陆').isVisible(), false);
+  assert.equal(await file(inland).count(), 0);
+  assert.equal(await file(coast).locator('strong').innerText(), '站点笔记');
+  assert.match(await file(coast).locator('span').last().innerText(), /^潮位观测记录/);
+  assert.ok((await file(coast).innerText()).includes(coast));
 
   await page.waitForFunction(() => document.querySelector('img[alt="现场截图"]')?.naturalWidth === 1);
   await article.getByRole('link', { name: '外部手册' }).click();
@@ -119,6 +129,7 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   await article.getByRole('link', { name: '内陆对照' }).click();
   await page.waitForFunction(() => document.activeElement?.id === 'wiki-section-河谷-1');
   assert.equal(await search.inputValue(), '');
+  assert.equal(await article.getByRole('navigation', { name: '本页目录' }).getByRole('button').count(), 2);
   assert.equal(await folder('观测/内陆').getAttribute('aria-expanded'), 'true');
   assert.match(await file(inland).getAttribute('aria-current'), /^(true|page)$/);
   assert.match(await article.innerText(), /河谷观测记录/);
@@ -136,6 +147,62 @@ test('知识文件树可折叠、按正文检索并沿链接打开另一目录�
   await article.getByRole('link', { name: '现场经验' }).click();
   await page.getByRole('heading', { name: '知识库', level: 1 }).waitFor();
   assert.match(await article.innerText(), /潮位观测记录/);
+  const setWidth = (width) =>
+    app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 600), width);
+  await setWidth(760);
+  const directory = button('目录与搜索');
+  await directory.waitFor();
+  assert.equal(await tree.isVisible(), false);
+  await directory.click();
+  await search.fill('不存在的观测站');
+  await page.getByText('没有匹配的条目').waitFor();
+  await search.press('Escape');
+  assert.ok(await directory.evaluate((node) => node === document.activeElement));
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+p' : 'Control+p');
+  await search.fill('站点笔记');
+  const results = tree.locator('button.file');
+  assert.equal(await results.count(), 2);
+  await file(coast).click();
+  await article.getByText('潮位观测记录。').waitFor();
+  await directory.click();
+  assert.equal(await search.inputValue(), '站点笔记');
+  assert.equal(await results.count(), 2);
+  assert.equal(await file(coast).getAttribute('aria-current'), 'page');
+  await file(coast).click();
+  const reading = page.getByRole('region', { name: '阅读区' });
+  const scroll = await reading.evaluate((el) => {
+    el.scrollTop = 460;
+    return el.scrollTop;
+  });
+  assert.ok(scroll > 0);
+  await directory.click();
+  await directory.click();
+  assert.equal(await reading.evaluate((el) => el.scrollTop), scroll);
+  await button('首页').click();
+  await page.getByLabel('搜索团队知识').waitFor();
+  await button('知识库').click();
+  await article.getByText('潮位观测记录。').waitFor();
+  assert.equal(await reading.evaluate((el) => el.scrollTop), scroll);
+  await directory.click();
+  assert.equal(await search.inputValue(), '站点笔记');
+  assert.equal(await file(coast).getAttribute('aria-current'), 'page');
+  await search.fill('河谷观测记录');
+  await search.fill('');
+  await directory.click();
+  await article.getByText('潮位观测记录。').waitFor();
+  await directory.click();
+  await search.fill('潮位观测记录');
+  await file(coast).click();
+  assert.equal(await tree.isVisible(), false);
+  await article.getByText('潮位观测记录。').waitFor();
+  await setWidth(1150);
+  await tree.waitFor();
+  await button('隐藏资源管理器').click();
+  await setWidth(760);
+  await directory.click();
+  await search.press('Escape');
+  await setWidth(1150);
+  await button('显示资源管理器').click();
   await rename(gitdir, gitdir + '.offline');
   try {
     await button('刷新知识').click();
@@ -260,7 +327,7 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
   const name = await page.locator('.detail .source').innerText();
   const divider = page.getByRole('separator', { name: '调整资源管理器宽度' });
   await divider.press('ArrowRight');
-  const layout = () => page.locator('.ide-crumb').boundingBox();
+  const layout = () => page.locator('.ide-stage').boundingBox();
   const previewBounds = await layout();
   await page.locator('.ide-preview article').waitFor();
   assert.equal(await button('新建文件').count(), 0);
@@ -338,7 +405,13 @@ test('从文章直接编辑两份文件，保存、预览差异并创建普通 P
     return innerWidth <= 760 && active.left >= bounds.left - 1 && active.right <= bounds.right + 1;
   });
   await button('关闭改动视图').click();
+  await page.locator('.ide-code').waitFor();
+  assert.equal(await button('预览 Markdown').getAttribute('aria-pressed'), 'false');
+  await button('预览 Markdown').click();
+  await page.getByRole('region', { name: 'Markdown 预览' }).waitFor();
+  assert.equal(await page.locator('.ide-code').isVisible(), false);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1150, 800));
+  await page.locator('.ide-code').waitFor();
   await page.getByRole('heading', { name: '关闭标签前的补充' }).waitFor();
   const separator = page.getByRole('separator', { name: '调整资源管理器宽度' });
   const width = Number(await separator.getAttribute('aria-valuenow'));

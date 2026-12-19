@@ -9,7 +9,7 @@ pnpm dev
 
 `pnpm dev` 使用 electron-vite 打开桌面工作台。界面代码支持热更新，主进程代码变更后会重新构建并重启 Electron，preload 变更后会重新构建并刷新窗口。构建后，可从源码目录运行 `node apps/cli/dist/cli.js --help` 检查 CLI。
 
-在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。桌面起始页会自动显示 Git、gh 和 Codex 的版本、路径及 gh 登录状态，项目设置中也可手动检查。创建、初始化或加入表单会在提交前列出缺项，修复后可点「重新检查」。普通成员首次接入需要 Git 和已登录的 gh。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
+在 Windows 上，从 PowerShell 或命令提示符进入源码目录，使用 Windows 版 Node.js、pnpm、Git 和 GitHub CLI。安装工具后重新打开终端，运行 `gh auth login` 登录团队账号。运行 Curator 的机器还需要已登录的 Agent CLI，支持 PATH 中的原生程序或 npm 全局安装入口。桌面起始页会自动显示 Git、gh 和 Codex 的版本、路径及 gh 登录状态，「设置 → 本机」中也可手动检查。创建、初始化或加入表单会在提交前列出缺项，修复后可点「重新检查」。普通成员首次接入需要 Git 和已登录的 gh。具体依赖见 [Agent CLI 启动实现](../packages/curator/src/agent.ts)。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -127,7 +127,9 @@ python3 tests/e2e/member-session.py B ./artifacts/team-control --control --out .
 
 个人助手按本地检出、Wiki 仓库、项目标识和成员账号分别保存配置。桌面恢复自动化时会核对项目绑定，当前打开的项目还会核对会话中的成员账号。常驻和单次任务都由[启动进程](../packages/curator/src/member-process.ts)传递这四项信息。[工作器](../packages/curator/src/run.ts)在读取配置和取锁前校验绑定，发现改绑就退出。配置中的 `enabled` 必须是布尔值，`login` 必须与绑定成员一致，否则个人自动化按关闭处理。
 
-Curator 从已绑定项目读取团队知识库和项目标识。桌面端与 CLI 共用项目目录下的 Curator 配置。默认位置为 `~/.superwiki/curator/<owner>/<repo>/<projectId>/config.json`。`tasks` 中每项任务单独保存 `enabled` 和 `schedule`，每日任务使用本机时间 `time`，间隔任务使用 `intervalMinutes`（1 到 10080 分钟）。运行中可以切换任务开关，修改日程前先停止团队自动化。切换触发方式时，每日默认 18:00，间隔默认 3 分钟（合入、提问）或 1440 分钟（整理、代码审查）。旧版独立开关和全局轮询配置不再读取，旧版常驻状态也不会触发自动启动。升级后请重新核对各任务设置，再手动开启团队自动化。
+个人和团队自动化共用[成果概览和任务列表](../apps/desktop/src/renderer/Automation.tsx)。个人任务开关直接启停对应工作器。个人成果取自该轮 `reviewResult`，分别统计本轮新建或更新的草稿文件、提交审阅的 PR 和留下待核对的草稿。团队成果取自 `DreamReport`，按最终校验的 Git 树统计新增和更新的正式 Markdown 页面，以及本轮验证通过的去重固定来源链接。缺少统计的记录只展示已有摘要。
+
+Curator 从已绑定项目读取团队知识库和项目标识。桌面端与 CLI 共用项目目录下的 Curator 配置。默认位置为 `~/.superwiki/curator/<owner>/<repo>/<projectId>/config.json`。`tasks` 中每项任务单独保存 `enabled` 和 `schedule`，每日任务使用本机时间 `time`，间隔任务使用 `intervalMinutes`（1 到 10080 分钟）。在「团队自动化」中打开单个任务开关即可按设定频率运行，关闭最后一项会停止后台。通过「更多操作」关闭团队自动化会保留任务选择，点「开启团队自动化」可一起恢复。后台关闭时单独打开开关只启用该项。运行中可直接修改频率，展开任务也可点「运行一次」。切换触发方式时，每日默认 18:00，间隔默认 3 分钟（合入、提问）或 1440 分钟（整理、代码审查）。旧版独立开关和全局轮询配置不再读取，旧版常驻状态也不会触发自动启动。升级后请重新核对各任务设置，再手动开启团队自动化。
 
 运行快照 `status.json` 保存恢复任务所需的截止时间。CLI 和桌面仅对正在运行且已启用的任务返回有效的 `nextScan`。轮询使用各任务保存的间隔，测试可以显式传入 `pollIntervalMs`。提前手动运行保留原定时间，常驻进程恢复时补跑错过的每日任务，到期执行失败后一分钟重试。显式停止后不会自行恢复。
 

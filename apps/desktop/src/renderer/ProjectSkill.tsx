@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DesktopApi } from '../shared';
 import { api, errorText } from './model';
 import { Icon } from './Icon';
-import { Button, CopyPrompt } from './ui';
+import { Button, CopyPrompt, Modal } from './ui';
 import { useWorkbench } from './workbench';
 
 type SkillStatus = Awaited<ReturnType<DesktopApi['projectSkillStatus']>>;
@@ -67,12 +67,62 @@ function SkillUsage() {
   );
 }
 
-export function ProjectSkill({ setup = false }: { setup?: boolean }) {
+function needsUpdate(status: SkillStatus) {
+  return status.installed && (status.needsInstall || status.conflicts.length > 0);
+}
+
+function updateSkill(status: SkillStatus) {
+  return api.installProjectSkill(status.comparisons.map(({ name, hash }) => ({ name, hash })));
+}
+
+function SkillChanges({
+  status,
+  setStatus,
+}: {
+  status: SkillStatus;
+  setStatus?: (value: SkillStatus) => void;
+}) {
   const { run, busy } = useWorkbench();
+  return (
+    <details className="skill-changes">
+      <summary>已保留 {status.conflicts.length} 个本地修改的文件 · 查看差异</summary>
+      {status.comparisons.map((file) => (
+        <details key={file.name}>
+          <summary>{file.name}</summary>
+          <pre className="wiki-diff">{file.patch}</pre>
+          <details>
+            <summary>查看两份完整文件</summary>
+            <h3>本地版本</h3>
+            <pre>{file.current}</pre>
+            <h3>SuperWiki 提供的版本</h3>
+            <pre>{file.distributed}</pre>
+          </details>
+          <p>
+            替换前将备份到 .superwiki/state/skill-backups/{file.hash}/{file.name}
+          </p>
+          {setStatus && (
+            <div className="actions skill-replace-actions">
+              <Button
+                disabled={busy}
+                action={() =>
+                  run(async () =>
+                    setStatus(await api.installProjectSkill([{ name: file.name, hash: file.hash }])),
+                  )
+                }
+              >
+                备份我的修改并使用 SuperWiki 提供的版本
+              </Button>
+            </div>
+          )}
+        </details>
+      ))}
+    </details>
+  );
+}
+
+function useSkillStatus() {
   const [status, setStatus] = useState<SkillStatus>();
-  const [installing, setInstalling] = useState(false);
   const [error, setError] = useState('');
-  const update = !setup && status?.installed && (status.needsInstall || status.conflicts.length > 0);
   useEffect(() => {
     let current = true;
     api.projectSkillStatus().then(
@@ -87,6 +137,55 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
       current = false;
     };
   }, []);
+  return { status, setStatus, error, setError };
+}
+
+export function SkillUpdatePrompt() {
+  const { run, busy } = useWorkbench();
+  const { status, setStatus } = useSkillStatus();
+  if (!status || !needsUpdate(status)) return null;
+  const close = () => setStatus(undefined);
+  return (
+    <Modal
+      title="更新项目 Skill？"
+      close={close}
+      preventCancel={busy}
+      actions={
+        <>
+          <Button disabled={busy} action={close}>
+            稍后再说
+          </Button>
+          <Button
+            kind="primary"
+            pending={busy}
+            pendingLabel="正在更新…"
+            action={() =>
+              run(async () => {
+                setStatus(await updateSkill(status));
+              })
+            }
+          >
+            {status.conflicts.length ? '备份并更新' : '更新 Skill'}
+          </Button>
+        </>
+      }
+    >
+      <p>项目中的 superwiki Skill 与当前应用提供的版本不一致。你也可以稍后在「设置 → 当前项目」中更新。</p>
+      {!!status.conflicts.length && (
+        <>
+          <p>更新会先备份本地修改，再替换为 SuperWiki 提供的版本。</p>
+          <SkillChanges status={status} />
+        </>
+      )}
+    </Modal>
+  );
+}
+
+export function ProjectSkill({ setup = false }: { setup?: boolean }) {
+  const { run, busy } = useWorkbench();
+  const { status, setStatus, error, setError } = useSkillStatus();
+  const [installing, setInstalling] = useState(false);
+  const update = !setup && status && needsUpdate(status);
   return (
     <>
       <div className="skill-summary">
@@ -112,7 +211,7 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
         </span>
       </div>
       {setup ? (
-        <p>让项目中的 Agent 查阅团队 Wiki、起草经验分享。可稍后在项目设置中管理。</p>
+        <p>让项目中的 Agent 查阅团队 Wiki、起草经验分享。可稍后在「设置 → 当前项目」中管理。</p>
       ) : (
         <>
           <p className="project-skill-prompt-hint">将提示词复制到当前任务的 Agent 会话。</p>
@@ -135,39 +234,7 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
           </div>
         </>
       )}
-      {!!status?.conflicts.length && (
-        <details className="skill-changes">
-          <summary>已保留 {status.conflicts.length} 个本地修改的文件 · 查看差异</summary>
-          {status.comparisons.map((file) => (
-            <details key={file.name}>
-              <summary>{file.name}</summary>
-              <pre className="wiki-diff">{file.patch}</pre>
-              <details>
-                <summary>查看两份完整文件</summary>
-                <h3>本地版本</h3>
-                <pre>{file.current}</pre>
-                <h3>SuperWiki 提供的版本</h3>
-                <pre>{file.distributed}</pre>
-              </details>
-              <p>
-                替换前将备份到 .superwiki/state/skill-backups/{file.hash}/{file.name}
-              </p>
-              <div className="actions skill-replace-actions">
-                <Button
-                  disabled={busy}
-                  action={() =>
-                    run(async () =>
-                      setStatus(await api.installProjectSkill([{ name: file.name, hash: file.hash }])),
-                    )
-                  }
-                >
-                  备份我的修改并使用 SuperWiki 提供的版本
-                </Button>
-              </div>
-            </details>
-          ))}
-        </details>
-      )}
+      {!!status?.conflicts.length && <SkillChanges status={status} setStatus={setStatus} />}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -183,10 +250,7 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
             run(async () => {
               setInstalling(true);
               try {
-                const replacements = update
-                  ? status.comparisons.map(({ name, hash }) => ({ name, hash }))
-                  : [];
-                setStatus(await api.installProjectSkill(replacements));
+                setStatus(await (update ? updateSkill(status) : api.installProjectSkill([])));
                 setError('');
               } catch (cause) {
                 setError(errorText(cause));
@@ -196,7 +260,7 @@ export function ProjectSkill({ setup = false }: { setup?: boolean }) {
             })
           }
         >
-          {update ? '更新 Skill' : '安装 Skill'}
+          {update ? (status?.conflicts.length ? '备份并更新' : '更新 Skill') : '安装 Skill'}
         </Button>
       )}
     </>

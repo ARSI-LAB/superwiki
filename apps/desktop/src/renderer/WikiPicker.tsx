@@ -48,9 +48,8 @@ export function WikiPicker({
           run(async () => select(repo));
         }}
       >
-        <p>
-          请使用团队维护者提供的知识库地址，例如 team/knowledge。本地代码目录（例如
-          storefront）在下一步单独选择。
+        <p id="wiki-address-hint">
+          粘贴团队 Wiki 的 GitHub 地址或填写 owner/repo，下一步再选择本地代码目录。
         </p>
         <label htmlFor="wiki-repo">GitHub 仓库地址</label>
         <div className="wiki-address-row">
@@ -59,14 +58,14 @@ export function WikiPicker({
             required
             value={address}
             aria-invalid={!!addressError}
-            aria-describedby={addressError ? 'wiki-address-error' : undefined}
+            aria-describedby={addressError ? 'wiki-address-error' : 'wiki-address-hint'}
             onChange={(event) => {
               setAddress(event.target.value);
               setAddressError('');
             }}
             autoComplete="off"
             spellCheck={false}
-            placeholder="https://github.com/owner/team-wiki"
+            placeholder="例如 team/knowledge"
           />
           <button type="submit" className="primary" disabled={busy || !address.trim()}>
             使用此知识库

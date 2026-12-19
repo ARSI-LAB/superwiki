@@ -48,6 +48,7 @@ export interface Status {
   pollIntervalMs?: number;
   lastPollAt?: string;
   lastError?: string;
+  failedTasks?: Task[];
   dreaming?: import('./dreaming.js').DreamReport;
   recent: Result[];
   logFile: string;

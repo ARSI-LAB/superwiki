@@ -1,3 +1,4 @@
+import { expectMotion } from './motion-events.mjs';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -24,19 +25,30 @@ test('待分享角标在窗口重新聚焦后更新，窄屏下不遮挡图标�
   await badge.filter({ hasText: '99+' }).waitFor();
   assert.equal(await nav.getAttribute('aria-description'), '有 100 项待分享');
   await nav.click();
+  await page.getByRole('button', { name: /草稿列表/ }).click();
   await page.getByLabel('搜索草稿').fill('第42份记录');
   assert.equal(await page.locator('.draft-count span').innerText(), '1 / 100');
   assert.equal(await badge.innerText(), '99+');
-  const icon = await nav.locator('svg').boundingBox();
-  const count = await badge.boundingBox();
-  const bounds = await nav.boundingBox();
-  assert.ok(
-    icon &&
-      count &&
-      bounds &&
-      icon.x + icon.width < count.x &&
-      count.x + count.width <= bounds.x + bounds.width,
-  );
+  for (const collapsed of [false, true]) {
+    if (collapsed) await page.getByRole('button', { name: '收起侧栏' }).click();
+    assert.equal(await nav.getAttribute('aria-description'), '有 100 项待分享');
+    // Sample all three rectangles in the same frame while the rail is moving.
+    const frames = await nav.evaluate(async (row) => {
+      const shell = row.closest('.shell');
+      const frames = [];
+      do {
+        await new Promise(requestAnimationFrame);
+        const icon = row.querySelector('svg').getBoundingClientRect();
+        const count = row.querySelector('.nav-count').getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        frames.push({ gap: count.left - icon.right, remaining: bounds.right - count.right });
+      } while (shell.getAnimations().length && frames.length < 120);
+      return frames;
+    });
+    for (const { gap, remaining } of frames) {
+      assert.ok(gap > 0 && remaining >= 0, JSON.stringify({ collapsed, gap, remaining }));
+    }
+  }
 });
 
 test('待分享展示一次调查所得的两份改稿，并允许在确认前返回', async (t) => {
@@ -95,7 +107,8 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   await picker.selectOption({ label: 'install.md' });
   await changes.getByRole('heading', { name: '安装说明' }).waitFor();
   await changes.getByText('修改', { exact: true }).waitFor();
-  await changes.getByRole('button', { name: '差异' }).click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expectMotion(changes.getByRole('button', { name: '差异' }), '.draft-modes', 'transform');
   const displayedPatch = await changes.locator('.wiki-diff').textContent();
   assert.match(displayedPatch, /-旧步骤。/);
   assert.match(await changes.innerText(), /\+首次安装前检查目录。/);
@@ -110,7 +123,7 @@ test('待分享展示一次调查所得的两份改稿，并允许在确认前�
   await dialog.getByRole('heading', { name: '恢复说明' }).waitFor();
   await dialog.getByLabel('选择文件').selectOption({ label: 'install.md' });
   await dialog.getByRole('heading', { name: '安装说明' }).waitFor();
-  await dialog.getByRole('button', { name: '差异' }).click();
+  await expectMotion(dialog.getByRole('button', { name: '差异' }), '.wiki-diff', 'fade-in');
   assert.equal(await dialog.locator('.wiki-diff').textContent(), displayedPatch);
   await page.getByRole('button', { name: '继续编辑' }).click();
   assert.equal((await call('draft', 'list')).drafts.length, 1);
@@ -161,13 +174,17 @@ test('批量整理本项目会话，重复整理复用内容指纹', async (t) =
   const { page } = await f.openProfile(f.data);
   const button = (name) => page.getByRole('button', { name, exact: true });
   await button('个人自动化').click();
+  await page
+    .getByRole('region', { name: '从 Agent 会话整理经验' })
+    .getByRole('button', { expanded: false })
+    .click();
   for (let i = 0; i < 2; i++) {
     const previous = await page.evaluate(
       async () => (await window.superwiki.assistant()).progress.lastReview,
     );
     await page
       .getByRole('region', { name: '从 Agent 会话整理经验' })
-      .getByRole('button', { name: '立即执行' })
+      .getByRole('button', { name: '立即整理经验' })
       .click();
     const deadline = Date.now() + 40000;
     for (;;) {
@@ -266,6 +283,7 @@ test('任务历史汇总提问和 PR 状态，并可用键盘继续浏览早期�
   await prepareWorkspace(f);
   const { app, page } = await f.openProfile(f.data);
   await page.getByRole('button', { name: '个人自动化', exact: true }).click();
+  await page.getByRole('button', { name: '运行记录', exact: true }).click();
   await page.getByRole('heading', { name: '任务运行历史' }).waitFor();
   await page.evaluate(() => window.superwiki.configureAssistant(false, {}));
   const [dir] = (await readdir(f.env.SUPERWIKI_MEMBER_HOME, { withFileTypes: true })).filter((entry) =>
@@ -420,6 +438,7 @@ test('争议从待分享进入 Issue，刷新后可从我的分享打开；团�
   await button('刷新').click();
   await page.getByRole('button', { name: /标识符应保留前导零吗.*已关闭/ }).waitFor();
   await button('团队自动化').click();
+  await button('查看整理结果').click();
   await button('查看裁决 Issue #17').click();
   assert.deepEqual(await app.evaluate(() => globalThis.openedWikiLinks), [
     issue.html_url,
@@ -442,7 +461,8 @@ test('模型设置在桌面和 CLI 共用，切换服务时不会沿用其他地
     delete f.env[name];
   f.env.SUPERWIKI_COLLECTOR_CODEX_BIN = settings.SUPERWIKI_COLLECTOR_CODEX_BIN;
   const { app, page } = await f.openProfile(f.data);
-  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('tab', { name: '本机', exact: true }).click();
   const section = page.getByRole('region', { name: '个人经验模型' });
   const account = section.getByRole('radio', { name: '使用已登录的 Codex 账号' });
   const third = section.getByRole('radio', { name: '第三方模型 API' });
@@ -486,7 +506,8 @@ test('模型设置在桌面和 CLI 共用，切换服务时不会沿用其他地
   await section.getByText(/已保存/).waitFor();
   await app.close();
   const reopened = await f.openProfile(f.data);
-  await reopened.page.getByRole('button', { name: '项目设置', exact: true }).click();
+  await reopened.page.getByRole('button', { name: '设置', exact: true }).click();
+  await reopened.page.getByRole('tab', { name: '本机', exact: true }).click();
   const restored = reopened.page.getByRole('region', { name: '个人经验模型' });
   const mode = restored.getByRole('radio', { name: '使用已登录的 Codex 账号' });
   await mode.waitFor();

@@ -110,8 +110,8 @@ export async function exerciseDesktop(action, opts) {
       await button('选择本地仓库').click();
       await button('连接并同步').click();
       await button('进入项目').click();
-      await button('项目设置').click();
-      await waitHeading('项目设置');
+      await button('设置').click();
+      await waitHeading('设置');
       await finish();
       output.projectId = (await page.evaluate(() => window.superwiki.home())).team.projectId;
       output.prompt = await page.getByRole('textbox', { name: '成员接入说明' }).inputValue();
@@ -119,14 +119,17 @@ export async function exerciseDesktop(action, opts) {
       if (opts.start) {
         await openCurator();
         await button('开启团队自动化').click();
-        await page.getByText('运行中', { exact: true }).waitFor({ timeout: 120_000 });
+        await page
+          .locator('.automation-state')
+          .filter({ hasText: /^运行中$/ })
+          .waitFor({ timeout: 120_000 });
       }
       await shoot('admin-ready');
     } else if (action === 'join') {
       if (!opts.project || !opts.repo) throw Error('接入需要 --project 本地代码目录 和 --repo owner/name');
       const home = await page.evaluate(() => window.superwiki.home());
       if (!home.project) {
-        await button('选择知识库').click();
+        await button('填入已有 Wiki 地址').click();
         await page.getByLabel('GitHub 仓库地址').fill(opts.repo);
         await button('使用此知识库').click();
         await app.evaluate(({ dialog }, dir) => {
@@ -172,7 +175,10 @@ export async function exerciseDesktop(action, opts) {
       if (action === 'start') {
         await openCurator();
         if (await button('开启团队自动化').isVisible()) await button('开启团队自动化').click();
-        await page.getByText('运行中', { exact: true }).waitFor();
+        await page
+          .locator('.automation-state')
+          .filter({ hasText: /^运行中$/ })
+          .waitFor();
         await shoot('curator-running');
       } else if (action === 'edit-publish') {
         await button('待分享').click();

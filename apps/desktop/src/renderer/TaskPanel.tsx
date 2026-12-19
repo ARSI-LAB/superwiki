@@ -1,7 +1,6 @@
-import { useId, useState, type ReactNode } from 'react';
-import { TriggerModes } from './ui';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { CompactTime, TriggerModes } from './ui';
 import { Icon } from './Icon';
-import { when } from './model';
 import './assistant.css';
 
 // Invalid drafts never enter the save queue. Check them before starting work,
@@ -18,69 +17,100 @@ export function TaskPanel({
   title,
   icon,
   enabled,
-  switchLabel,
+  controlLabel,
   toggle,
   disabled,
   lastManualAt,
-  error,
   detail,
   children,
   actions,
+  frequency,
+  result,
+  note,
 }: {
   id: string;
   title: string;
   icon: string;
   enabled: boolean;
-  switchLabel: string;
+  controlLabel: string;
   toggle(): void;
   disabled: boolean;
   lastManualAt?: string | null;
-  error?: string;
   detail: string;
-  children?: ReactNode;
+  frequency: string;
+  result?: ReactNode;
+  note?: string;
+  children: ReactNode;
   actions?: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const panel = useId();
+  const task = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!expanded || !task.current) return;
+    const row = task.current;
+    const height = row.closest('main')?.clientHeight ?? window.innerHeight;
+    row.scrollIntoView({ block: row.offsetHeight > height ? 'start' : 'nearest' });
+  }, [expanded]);
+  function changeTask() {
+    if (enabled || validSchedule(task.current)) toggle();
+  }
   return (
-    <section className="assistant-task" aria-labelledby={id + '-heading'} data-task={id}>
+    <section ref={task} className="assistant-task" aria-labelledby={id + '-heading'} data-task={id}>
       <header className="assistant-task-heading">
-        <span className="assistant-task-icon">
-          <Icon name={icon} />
-        </span>
-        <h2 id={id + '-heading'}>{title}</h2>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={panel}
+          className="task-toggle"
+          onClick={(event) => {
+            if (!expanded || validSchedule(event.currentTarget.closest('section'))) setExpanded(!expanded);
+          }}
+        >
+          <span className="assistant-task-icon">
+            <Icon name={icon} />
+          </span>
+          <span className="task-name">
+            <span id={id + '-heading'}>{title}</span>
+            {note && <small>{note}</small>}
+          </span>
+          <span className="task-frequency">
+            <Icon name="clock" />
+            {frequency}
+          </span>
+          <Icon name="right" />
+        </button>
         <button
           type="button"
           className="assistant-switch"
           role="switch"
           aria-checked={enabled}
-          aria-label={switchLabel}
+          aria-label={controlLabel}
+          title={controlLabel}
           disabled={disabled}
-          onClick={(event) => {
-            if (enabled || validSchedule(event.currentTarget.closest('section'))) toggle();
-          }}
+          onClick={changeTask}
         >
-          <span>{switchLabel}</span>
           <span className="assistant-switch-track" aria-hidden="true" />
         </button>
       </header>
-      <div className="assistant-once">
+      <div className="assistant-task-form" hidden={!expanded} id={panel}>
+        {result && <div className="task-result">{result}</div>}
         <p>{detail}</p>
         {actions && <div className="actions">{actions}</div>}
+        {children}
         {lastManualAt !== undefined && (
           <p>
             上次手动启动　
-            {lastManualAt ? <time dateTime={lastManualAt}>{when(lastManualAt)}</time> : '尚无记录'}
+            {lastManualAt ? <CompactTime value={lastManualAt} /> : '尚无记录'}
           </p>
         )}
-        {error && (
-          <details className="assistant-task-error">
-            <summary>上次运行失败，查看详情</summary>
-            <p>{error}</p>
-          </details>
-        )}
       </div>
-      {children && <div className="assistant-task-form">{children}</div>}
     </section>
   );
+}
+
+export function frequencyLabel(mode: 'daily' | 'poll', time: string, minutes: number | string) {
+  return mode === 'daily' ? '每天 ' + time : '每 ' + minutes + ' 分钟';
 }
 
 export function ScheduleFields({
@@ -91,15 +121,15 @@ export function ScheduleFields({
   changeMode,
   changeTime,
   changeMinutes,
+  runLabel = '运行一次',
   runOnce,
   runDisabled = disabled,
   runPending = false,
-  runLabel = '运行一次',
 }: {
+  runLabel?: string;
   runOnce(): void;
   runDisabled?: boolean;
   runPending?: boolean;
-  runLabel?: string;
   mode: 'daily' | 'poll';
   time: string;
   minutes: number | string;
@@ -141,6 +171,7 @@ export function ScheduleFields({
           if (validSchedule(event.currentTarget.closest('section'))) runOnce();
         }}
       >
+        <Icon name="play" />
         {runPending ? '运行中…' : runLabel}
       </button>
     </div>

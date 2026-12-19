@@ -11,7 +11,7 @@ import {
   type Snapshot,
   type WorkSnapshot,
 } from '@superwiki/core';
-import { knowledgeMatchOffset, searchKnowledge } from '@superwiki/core/wiki-links';
+import { knowledgeMatch, searchKnowledge } from '@superwiki/core/wiki-links';
 import { listDrafts, readDraft, saveDraft } from '@superwiki/collector';
 import { digest } from './runtime-files.js';
 
@@ -65,7 +65,7 @@ const wikiPageSize = 16000;
 
 function readStart(body: string, query: string) {
   if (body.length <= wikiPageSize || !query.trim()) return 0;
-  const hit = knowledgeMatchOffset(body, query);
+  const hit = knowledgeMatch(body, query)?.start ?? -1;
   if (hit < 0 || hit + query.length <= wikiPageSize || hit >= body.length) return 0;
   // Include the lead-in to a deep match without reading every preceding page.
   const start = Math.max(0, hit - 400);

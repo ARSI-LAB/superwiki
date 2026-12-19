@@ -1,10 +1,10 @@
-import { planScans, finishScans, nextWake } from './schedule.js';
+import { startSchedule, planScans, finishScans, nextWake } from './schedule.js';
 import { createCuratorScanner } from './curator-scan.js';
 import { listenForCommands, stopRequested } from './curator-mailbox.js';
 import { repoSlug } from '@superwiki/core';
 import { kinds, byTask, readConfig } from './config.js';
 import { controlCurator, residentSince } from './curator-control.js';
-import { curatorStatus, workerStatus, scheduleStatus } from './curator-status.js';
+import { curatorStatus, workerStatus, pollInterval, scheduleStatus } from './curator-status.js';
 import { acquire } from './worker-process.js';
 import { ensureState, storeJson, type Options, type Status, type Task } from './state.js';
 
@@ -62,11 +62,27 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
       );
       await storeJson(dir.resident, { since: status.lastEnabledAt });
       delete status.lastError;
+      delete status.failedTasks;
     }
     let firstPass = true;
     do {
       scanRequested = false;
       const config = await readConfig(dir.config);
+      const intervals = byTask((kind) => pollInterval(opts, config.tasks[kind].schedule));
+      for (const kind of kinds) {
+        const old = status.config.tasks[kind].schedule;
+        const next = config.tasks[kind].schedule;
+        if (
+          previous[kind] &&
+          (intervals[kind] !== status.intervals[kind] ||
+            (next.mode === 'daily' && (old.mode !== 'daily' || old.time !== next.time)))
+        ) {
+          // Reschedule an active task without triggering an extra initial poll.
+          const row = status.history![kind]!;
+          Object.assign(row, startSchedule(next, intervals[kind], Date.now()));
+        }
+      }
+      status.intervals = intervals;
       status.config = config;
       const enabled = byTask((kind) => config.tasks[kind].enabled);
       status.tasks = enabled;
@@ -95,9 +111,13 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
 
       const { errors, attempted } = result;
       if (errors.length) {
+        status.failedTasks = [...result.failed];
         status.lastError = [...new Set(errors)].join('\n').slice(0, 4000);
         if (!opts.once) console.error(new Date().toISOString(), status.lastError);
-      } else if (!signal.aborted && attempted.length) delete status.lastError;
+      } else if (!signal.aborted && attempted.length) {
+        delete status.lastError;
+        delete status.failedTasks;
+      }
       await storeJson(dir.status, status);
       if (opts.once || signal.aborted) break;
       if (!result.pending && !manual.size && !scanRequested)
@@ -117,6 +137,7 @@ export async function runCurator(repoInput: string, opts: Options): Promise<Stat
   } catch (error) {
     const status = await workerStatus(repo, opts);
     status.lastError = (error as Error).message;
+    delete status.failedTasks;
     await storeJson(dir.status, status);
     throw error;
   } finally {

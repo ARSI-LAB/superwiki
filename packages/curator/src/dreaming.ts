@@ -27,6 +27,8 @@ import { checkNewEntrypoints } from './dream-navigation.js';
 import { runDreamAgent } from './dream-workspace.js';
 
 export interface DreamReport {
+  counts?: Awaited<ReturnType<typeof validateDreamTree>>;
+  preparedAt?: string;
   questions?: string[];
   conflicts?: string[];
   commit: string;
@@ -45,11 +47,13 @@ interface Pending {
 }
 type DreamHost = Pick<Host, 'meta' | 'login' | 'openConflicts' | 'teamIssues' | 'comments'>;
 function publicReport(saved: DreamReport): DreamReport {
-  const { commit, discussionVersion, summary, questions, conflicts } = saved;
+  const { commit, discussionVersion, summary, questions, conflicts, counts, preparedAt } = saved;
   return {
     commit,
     discussionVersion,
     summary,
+    counts,
+    preparedAt,
     ...(questions?.length ? { questions } : {}),
     ...(conflicts?.length ? { conflicts } : {}),
   };
@@ -285,7 +289,7 @@ export function dream(
         );
         // Registration must not rewrite a PROJECT.md held by a decision raised in this same run.
         if (!held.has(repositories.indexPath)) official = indexed;
-        await validateDreamTree(
+        const counts = await validateDreamTree(
           mirror,
           base,
           official,
@@ -295,7 +299,7 @@ export function dream(
           new Set(changes.filter((c) => !c.status.startsWith('A')).flatMap((c) => c.paths)),
         );
         await checkNewEntrypoints(mirror, base, official, projectId);
-        return { official, actions };
+        return { official, actions, counts };
       }
       const summary = fileTools
         ? await runDreamAgent(dir, task, materials, audit, async () => {
@@ -305,7 +309,7 @@ export function dream(
         : await (act ?? askDreaming)(dir, task);
       const latest = await checkout(mirror, meta, projectId);
       if (latest !== base) throw Error('默认分支已更新，下轮从新提交重新整理。');
-      const { official, actions } = await inspectEdits();
+      const { official, actions, counts } = await inspectEdits();
       const tree = official;
       const commit =
         tree === (await git(mirror, ['rev-parse', base + '^{tree}']))
@@ -316,7 +320,16 @@ export function dream(
               title: 'Dreaming：整理团队 Wiki',
               login: await host.login(),
             });
-      const report: Checkpoint = { commit, summary, discussionVersion, strategy, issues, completed: true };
+      const report: Checkpoint = {
+        commit,
+        summary,
+        counts,
+        preparedAt: new Date().toISOString(),
+        discussionVersion,
+        strategy,
+        issues,
+        completed: true,
+      };
       const receipt: Pending = {
         base,
         report,
